@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Jrixalo
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Complete local CI verification script for Boreal.
 #
@@ -13,6 +14,8 @@
 #   8. rpmspec --parse (default 6 subpackages & --with qt 7 subpackages)
 #   9. Optional SELinux policy compilation (when selinux-policy-devel is installed)
 #  10. Optional boreal-qt CMake build (when frontends/boreal-qt & Qt6 are present)
+#  11. SPDX, copyright, Cargo dependency license & THIRD-PARTY-NOTICES checks
+#  12. Source provenance & release metadata consistency checks
 #
 # Usage:
 #   ./scripts/verify-all.sh [--packaging-only] [--skip-qt] [--require-qt] [--system-sqlite]
@@ -34,7 +37,7 @@ for arg in "$@"; do
         --require-qt)     REQUIRE_QT=1 ;;
         --system-sqlite)  SYSTEM_SQLITE=1 ;;
         -h|--help)
-            sed -n '2,20p' "$0"
+            sed -n '2,22p' "$0"
             exit 0
             ;;
         *)
@@ -138,6 +141,15 @@ if [[ "${PACKAGING_ONLY}" -eq 0 ]]; then
 else
     record_skip "Rust fmt / clippy / test / zero-GTK (--packaging-only)"
 fi
+
+# ------------------------------------------------------------------------------
+# 11–12. License, dependency compliance & source provenance
+# ------------------------------------------------------------------------------
+run_step "SPDX, dependency license & THIRD-PARTY-NOTICES compliance" \
+    python3 "${ROOT_DIR}/scripts/check-license-compliance.py" --check
+
+run_step "Source provenance & release metadata consistency" \
+    python3 "${ROOT_DIR}/scripts/release-provenance.py" verify-metadata
 
 # ------------------------------------------------------------------------------
 # 5–8. Packaging, Desktop, AppStream, Polkit DTD & RPM Spec Validation

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Zero-DOM pure-Rust streaming AppStream XML parser.
 //!
 //! Designed and verified against the live Fedora 45 AppStream corpus (~65+ MiB uncompressed):

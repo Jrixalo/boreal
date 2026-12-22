@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Honest 4-Pillar Trust, Provenance, Confinement & Hardware-Fit Engine.
 //!
 //! Implements the reconciled Fedora 45 verification rules from Master Plan Part 8:

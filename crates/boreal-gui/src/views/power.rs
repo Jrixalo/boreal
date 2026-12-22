@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Power & Developer Views (Jrixalo Design System v2.0.1):
 //! 1. **CLI & Dev Tools** — independent 16ms debounced + generation-guarded search over
 //!    `/usr/bin/*` binaries & 164 curated CLI tools with `"Show all"` expansion, copyable

@@ -1,3 +1,5 @@
+<!-- SPDX-FileCopyrightText: 2026 Jrixalo -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # Boreal Qt (`frontends/boreal-qt/`)
 
 Thin C++20 + Qt6/QML frontend for **Boreal**, proving Boreal's toolkit-agnostic `dev.boreal.Store1` D-Bus architecture on **KDE Plasma Wayland**.

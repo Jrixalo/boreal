@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! `dev.boreal.Helper1` System D-Bus service, async job objects, repo & RPM staging,
 //! and exit-on-idle lifecycle tracker.
 

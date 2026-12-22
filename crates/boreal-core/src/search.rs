@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! 4-Stage Hybrid Sub-10ms Search & Ranking Engine (Master Plan §10.3).
 //!
 //! 1. **Operator parser**: `bin:`, `rpm:`, `flatpak:`, `installed:`, `verified:`, `cat:`, `cve:`.

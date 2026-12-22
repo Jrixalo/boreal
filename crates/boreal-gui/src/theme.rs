@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Jrixalo Design System v2.0.1 (JX flat palette: Coral & Cream dark / Warm Paper light) theme engine for GTK4 / Libadwaita.
 //!
 //! Source of truth: `Jrixalo/jrixalo-design-system` (`ui/themes.json` -> `"jx"`, `ui/foundations.json`,

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Official vendor app catalogue (ChatGPT, Google Antigravity, ...).
 //!
 //! These apps are not available as Fedora RPMs or Flatpaks in the default catalog, so

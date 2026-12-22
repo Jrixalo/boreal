@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 Jrixalo
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Developer & Packager Makefile for Boreal
 #
@@ -44,7 +45,8 @@ USER_SYSTEMD    := $(HOME)/.config/systemd/user
 .DEFAULT_GOAL := help
 
 .PHONY: help build release test clippy fmt-check qt selinux \
-        install-user uninstall-user release-assets validate-packaging verify-all
+        install-user uninstall-user release-assets validate-packaging verify-all \
+        license-check provenance-check
 
 help:
 	@printf "Boreal Developer & Packager Targets:\n"
@@ -59,6 +61,8 @@ help:
 	@printf "  release-assets      Build user-install release bundle + SHA256SUMS in dist/\n"
 	@printf "  uninstall-user      Remove user-installed Boreal binaries, units & desktop files\n"
 	@printf "  validate-packaging  Validate .desktop, AppStream, Polkit XML, D-Bus XML & .spec\n"
+	@printf "  license-check       Check SPDX headers, dependency licenses & THIRD-PARTY-NOTICES\n"
+	@printf "  provenance-check    Check source provenance & release metadata consistency\n"
 	@printf "  verify-all          Run complete local CI suite (scripts/verify-all.sh)\n"
 
 build:
@@ -248,6 +252,12 @@ validate-packaging:
 
 release-assets:
 	"$(ROOT_DIR)/scripts/build-release-assets.sh"
+
+license-check:
+	cd "$(ROOT_DIR)" && python3 scripts/check-license-compliance.py --check
+
+provenance-check:
+	cd "$(ROOT_DIR)" && python3 scripts/release-provenance.py verify-metadata
 
 verify-all:
 	"$(ROOT_DIR)/scripts/verify-all.sh"

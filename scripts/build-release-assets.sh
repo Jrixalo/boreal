@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Jrixalo
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Build the binary release bundle + SHA256SUMS uploaded to GitHub Releases.
 # Run after `cargo build --release --workspace` (and optionally `make -f packaging/Makefile qt`).
@@ -9,6 +10,8 @@ ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 VERSION="${1:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)}"
+SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || echo 0)}"
+export SOURCE_DATE_EPOCH
 ARCH="$(uname -m)"
 case "$ARCH" in
     x86_64|amd64) ARCH="x86_64" ;;
@@ -70,8 +73,11 @@ cp packaging/systemd/user/boreal-sync.service "$STAGE/systemd/user/boreal-sync.s
 cp packaging/systemd/user/boreal-sync.timer "$STAGE/systemd/user/boreal-sync.timer"
 cp packaging/dbus/dev.boreal.Store1.service "$STAGE/dbus/dev.boreal.Store1.service"
 cp LICENSE "$STAGE/LICENSE"
+cp COPYRIGHT "$STAGE/COPYRIGHT"
+cp THIRD-PARTY-NOTICES.md "$STAGE/THIRD-PARTY-NOTICES.md"
 
-tar -czf "$OUT_TAR" -C "$STAGE_PARENT" "$STAGE_NAME"
+tar --sort=name --mtime="@${SOURCE_DATE_EPOCH}" --owner=0 --group=0 --numeric-owner \
+    -cf - -C "$STAGE_PARENT" "$STAGE_NAME" | gzip -n -9 > "$OUT_TAR"
 cp install.sh "$DIST_DIR/install.sh"
 chmod 0755 "$DIST_DIR/install.sh"
 (

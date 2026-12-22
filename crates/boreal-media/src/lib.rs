@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Sandboxed media pipeline, hybrid GPU wake prevention, HTTP/2 coalescing,
 //! HiDPI WebP thumbnail transcoding, and bounded disk/RAM LRU caches.
 

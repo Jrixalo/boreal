@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Complete Fedora 45 catalog ingestion & atomic WAL generation-swap pipeline (`boreal-sync`).
 //!
 //! Pipeline stages:

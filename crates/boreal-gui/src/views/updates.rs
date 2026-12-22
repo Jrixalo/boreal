@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Two-Lane Updates View — styled to Jrixalo Design System v2.0.1 ("Frosted Espresso"):
 //! - Lane 1 (Ready Now — Zero Reboot): `[Update All Instant]` respecting persisted Skip/Pin state,
 //!   compact CVE badges with full tooltips, per-package Skip/Unskip & Pin/Unpin toggles.

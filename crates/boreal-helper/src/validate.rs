@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Zero-trust input validators and safe FD staging for `boreal-helper`.
 //!
 //! Every untrusted argument crossing `dev.boreal.Helper1` is validated against

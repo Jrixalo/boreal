@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! AppStream (`as_vercmp`) & RPM (`rpmvercmp`)-compatible version comparator.
 //!
 //! Handles:

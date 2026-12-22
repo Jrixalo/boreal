@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Zero-GTK `/usr/bin/boreal` CLI + interactive Ratatui TUI binary entrypoint.
 
 mod blueprint_apply;

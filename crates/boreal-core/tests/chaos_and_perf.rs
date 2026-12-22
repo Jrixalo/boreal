@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Milestone 3 Chaos, Security, I18n/RTL & Search MRR@5 / Latency Regression Suite.
 //!
 //! Run with `--release -- --nocapture` to print exact 10k-catalog MRR@5 and p50/p99 ms metrics:

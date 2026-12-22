@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Loaders & validators for Boreal curated data assets:
 //! - `cli-overlay.json` / `cli-overlay.json.zst` (+ optional `~/.config/boreal/cli-overlay.toml`)
 //! - `id-equivalences.json` (Fedora OCI <-> Flathub ID & case reconciliation)

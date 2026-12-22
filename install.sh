@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Jrixalo
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Easy user-local installer for Boreal (no root required).
 #

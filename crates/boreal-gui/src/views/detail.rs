@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Unified App Detail Page + Source Comparison Switcher + 5-Tab Installed App Lifecycle Cockpit:
 //! - Jrixalo Design System v2.0.1 ("Frosted Espresso") styling, 4px spacing grid, responsive layout
 //! - Hero header with async icon, version, source badge, `[Compare N Sources ⇄]` dialog + 6-phase Migration

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! `FlatpakBackend`: zero-root filesystem reader, Flatseal-grade permission editor,
 //! Warehouse-grade CoW/zstd snapshots & orphan scanner, 6-phase zero-data-loss source migration,
 //! and clean async `flatpak` execution wrappers.

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Unit and headless integration tests for `boreal-cli` & Ratatui TUI.
 
 use crate::cli::*;

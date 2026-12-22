@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! `FwupdBackend` System D-Bus client for `org.freedesktop.fwupd`.
 //!
 //! Handles desktop AC-only `BatteryLevel == 101` (`FWUPD_BATTERY_LEVEL_INVALID`),

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! 3-Stage Canonical Identity & Multi-Source Deduplication Engine.
 //!
 //! Unifies apps across Fedora RPMs, Fedora OCI Flatpaks (`registry.fedoraproject.org`),

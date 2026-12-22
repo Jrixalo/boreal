@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Canonical XDG storage paths & D-Bus constants for Boreal.
 //! Reconciled across all crates and verified against Fedora Linux 45.
 

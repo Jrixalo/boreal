@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Filesystem & boot layout probe (`/proc/self/mountinfo`) for safe OS snapshot classification.
 //!
 //! Live Fedora Workstation uses Btrfs (`subvol=/root`) paired with a separate `ext4` `/boot`

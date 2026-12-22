@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Pre-Commit Transaction Diff & Live Console `adw::Dialog` (Jrixalo Design System v2.0.1).
 //!
 //! Wired into:

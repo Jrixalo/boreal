@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! `AtomicBackend` supporting both `bootc` OCI bootable containers and `rpm-ostree`
 //! (`org.projectatomic.rpmostree1`) deployments.
 

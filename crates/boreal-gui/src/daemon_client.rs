@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Lightweight Session D-Bus client for `dev.boreal.Store1` (`/dev/boreal/Store1`).
 //!
 //! Cold-Start & Zero-Idle-RAM Contract:

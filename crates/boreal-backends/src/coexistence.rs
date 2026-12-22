@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Reconciled Coexistence Manager (`CoexistenceManager`) for GNOME Software 51 & KDE Discover 6.8.
 //!
 //! Strictly user-scoped (zero `/etc` mutation), opt-in, and 1-click reversible (storing original

@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 Jrixalo
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Ultra-minimal privileged System D-Bus helper for Boreal (30s idle exit).
 # Activated exclusively on-demand via System D-Bus (dev.boreal.Helper1).

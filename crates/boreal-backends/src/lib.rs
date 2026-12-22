@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Boreal Fedora multi-backend engine (`dnf5daemon`, Flatpak, `fwupd`, Atomic `bootc`/`rpm-ostree`,
 //! DevTools, AppImage, Two-Lane Update Classifier, Coexistence Manager, and Circuit Breaker).
 

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Unified Installed Library View across Flatpak, explicit RPM, Homebrew, Managed AppImages,
 //! and CLI tools — styled to Jrixalo Design System v2.0.1 ("Frosted Espresso").
 //!

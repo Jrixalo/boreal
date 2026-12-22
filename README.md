@@ -1,8 +1,10 @@
+<!-- SPDX-FileCopyrightText: 2026 Jrixalo -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <div align="center">
 
 <img src="packaging/desktop/icons/dev.boreal.Store.svg" width="96" height="96" alt="Boreal logo" />
 
-# Boreal
+# Boreal™
 
 **A fast, thoughtful app store for Fedora Linux.**
 
@@ -250,8 +252,12 @@ See the full release notes in [CHANGELOG.md](CHANGELOG.md). Highlights of **v0.3
 
 ---
 
-## 📄 License & Credits
+## 📄 License, Copyright & Credits
 
-* Licensed under the **GNU General Public License v3.0 or later ([`GPL-3.0-or-later`](LICENSE))**.
+* Copyright © 2026 Jrixalo. Boreal is free software licensed under the **GNU General Public License v3.0 or later ([`GPL-3.0-or-later`](LICENSE))**; see [COPYRIGHT](COPYRIGHT).
+* Boreal™ and Jrixalo™ branding, logos, and unofficial-distribution rules are covered separately in [TRADEMARK.md](TRADEMARK.md).
+* Contributions use GPL-3.0-or-later with DCO 1.1 sign-off — see [CONTRIBUTING.md](CONTRIBUTING.md). Security reports go through [SECURITY.md](SECURITY.md).
+* Third-party Rust crates and system libraries retain their own licenses and attribution in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md); SPDX and dependency compliance is checked by `./scripts/check-license-compliance.py --check` (run in `./scripts/verify-all.sh`).
+* Release provenance and integrity checks are documented in [docs/RELEASE-INTEGRITY.md](docs/RELEASE-INTEGRITY.md); the boundary for future independent proprietary runtimes is in [docs/RUNTIME-BOUNDARY.md](docs/RUNTIME-BOUNDARY.md).
 * AppStream metadata ([`dev.boreal.Store.metainfo.xml`](packaging/desktop/dev.boreal.Store.metainfo.xml)) is licensed under `CC0-1.0`.
 * UI styling follows the **Jrixalo Design System v2.0.1 (JX)**: flat surfaces, *Coral & Cream* dark and *Warm Paper* light palettes.

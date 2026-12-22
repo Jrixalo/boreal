@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! `boreald` session D-Bus daemon, transaction executor, `boreal-helper` client bridge,
 //! desktop search providers, and `boreal-sync` catalog pipeline.
 

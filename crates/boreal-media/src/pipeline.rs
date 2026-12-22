@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! HTTP/2 coalesced fetcher, streaming 4 MiB download guard, priority semaphores,
 //! safe image decoder & HiDPI WebP transcoder, local Fedora 45 icon resolver,
 //! and Frame-1 `home_cache` precaching.

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! `LocalAppImageBackend`: ELF + Type2 SquashFS/DwarFS inspection, `libfuse.so.2` vs `libfuse3`
 //! runtime probing, safe extraction with strict symlink-escape validation, `.desktop` + icon
 //! integration into `$XDG_DATA_HOME/boreal/appimages/`, and SHA-256 verification.

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Declarative Workstation Blueprints (`boreal-blueprint.yaml`):
 //! deterministic YAML round-trip via `serde-saphyr`, security validation, and live drift auditing.
 

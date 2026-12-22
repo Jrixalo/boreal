@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Live Storage & System Health + System Doctor View (Jrixalo Design System v2.0.1):
 //! - Real Fedora host profile (`HostProbe`) + honest `UnsafeSplitBoot` explanation
 //! - `.jx-stat` summary cards (Reclaimable Space, Flatpak Runtimes, Orphan Folders, Host Health)

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Hybrid NVIDIA dGPU Wake Prevention (GTK 4.24 + Rust 2024 Safe).
 //!
 //! Pure sysfs DRM card scanner (`<0.3 ms`, zero DRM ioctls) that prevents GTK 4 /

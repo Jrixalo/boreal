@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Terminal formatting utilities: ANSI palette, aligned tables, human sizes, badges,
 //! launcher formatters (`rofi`/`fuzzel`/`wofi`), and `--json` / `--yaml` output helpers.
 

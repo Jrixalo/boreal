@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Custom Boreal & Jrixalo Design System v2.0.1 Vector Icon Theme (`boreal-*-symbolic` + `dev.boreal.Store`).
 //!
 //! Eliminates reliance on stock GNOME/GTK placeholder icons across COSMIC, KDE, and GNOME by

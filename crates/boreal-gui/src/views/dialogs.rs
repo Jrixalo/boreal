@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Standard Desktop Application Dialogs for Boreal (Jrixalo Design System v2.0.1):
 //! - **Preferences & Software Sources (`Ctrl+,`)**: Searchable 3-page `adw::PreferencesDialog`
 //!   covering Appearance & Theme (`System` / `Dark` / `Light`), Startup Workspace Mode, Status Bar,

@@ -1,3 +1,5 @@
+<!-- SPDX-FileCopyrightText: 2026 Jrixalo -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # Boreal User Guide
 
 **Boreal** is a fast, native app and program store for **Fedora Linux 45+** covering graphical applications, 76,000+ RPM and CLI developer tools, Flatpak sandboxes, firmware updates, AppImages, and Atomic (`bootc` / `rpm-ostree`) deployments — with **0 MiB idle background RAM** once closed.

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! `boreald` — On-demand Session D-Bus daemon (`dev.boreal.Store1`) with multi-domain
 //! persistent transaction executor, `dev.boreal.Helper1` bridge, and 45s exit-on-idle.
 

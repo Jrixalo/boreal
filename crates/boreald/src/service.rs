@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! `boreald` Session D-Bus Service (`dev.boreal.Store1` at `/dev/boreal/Store1`),
 //! multi-domain persistent transaction executor, `dev.boreal.Helper1` bridge,
 //! startup crash recovery, and 45-second exit-on-idle state machine.

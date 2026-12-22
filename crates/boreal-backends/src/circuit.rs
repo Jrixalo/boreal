@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! 3-state circuit breaker (`Closed -> Open -> HalfOpen`) with per-backend & per-remote
 //! failure isolation, configurable timeouts, and cooldown windows.
 

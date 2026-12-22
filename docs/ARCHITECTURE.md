@@ -1,3 +1,5 @@
+<!-- SPDX-FileCopyrightText: 2026 Jrixalo -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # Boreal Architecture Guide
 
 This document is the developer reference for **Boreal's** crate topology, privilege boundaries, D-Bus contracts, SQLite generation-swap storage model, 4-stage hybrid search pipeline, 4-pillar trust engine, and empirically verified Fedora Linux 45 runtime invariants.

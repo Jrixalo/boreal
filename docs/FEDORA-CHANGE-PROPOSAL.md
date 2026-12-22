@@ -1,3 +1,5 @@
+<!-- SPDX-FileCopyrightText: 2026 Jrixalo -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # Fedora System-Wide Change Proposal: Boreal Software Store
 
 > **Status:** Draft Proposal for Fedora Linux 46 / Rawhide (FESCo, Workstation WG, KDE SIG, COSMIC SIG & Atomic Desktops SIG Review)

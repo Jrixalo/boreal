@@ -1,6 +1,15 @@
+<!-- SPDX-FileCopyrightText: 2026 Jrixalo -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # Changelog
 
 All notable user-facing changes to **Boreal** are documented in this file.
+
+## [Unreleased]
+
+### Added
+- **IP and License Hygiene:** Consistent SPDX copyright/license headers across first-party files, accurate copyright notices, TRADEMARK.md, CONTRIBUTING.md (DCO 1.1), THIRD-PARTY-NOTICES.md, SECURITY.md, automated SPDX/dependency compliance checks, deterministic release provenance/integrity checks, and the documented runtime boundary for future independent proprietary components. GPL-3.0-or-later licensing and Fedora/COPR eligibility are unchanged.
+
+---
 
 ## [0.3.5] — 2026-12-23
 

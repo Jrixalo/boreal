@@ -1,3 +1,4 @@
+# SPDX-FileCopyrightText: 2026 Jrixalo
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Fedora 45+ RPM specification for Boreal — Next-Generation Fedora Linux App & Program Store
 # Built 100% unvendored against Fedora system Rust crates and C shared libraries.
@@ -340,7 +341,7 @@ fi
 
 %files
 %license LICENSE
-%doc README.md
+%doc README.md COPYRIGHT THIRD-PARTY-NOTICES.md TRADEMARK.md SECURITY.md CONTRIBUTING.md
 %{_bindir}/boreal-gui
 %{_datadir}/applications/%{app_id}.desktop
 %{_datadir}/metainfo/%{app_id}.metainfo.xml

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! `boreal-helper` — Minimal root System D-Bus daemon (`dev.boreal.Helper1`).
 //!
 //! Strictly limited to verified upstream Fedora daemon gaps (DNF5 history undo/rollback,

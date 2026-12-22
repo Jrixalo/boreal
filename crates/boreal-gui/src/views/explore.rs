@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Explore Storefront View (Jrixalo Design System v2.0.1 — "Frosted Espresso"):
 //! - Live curated tab strip loaded from `data/curated.d/*.yaml` + `~/.config/boreal/curated.d/`
 //!   respecting `audience: power` disclosure and zero-leak `gio::File::monitor_directory` live

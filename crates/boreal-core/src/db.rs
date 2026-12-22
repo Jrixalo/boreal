@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Two-Database SQLite WAL persistence layer (Master Plan §10.1):
 //!
 //! 1. **`CatalogDb` / `CatalogBuilder`** (`$XDG_CACHE_HOME/boreal/catalog.g<N>.db` + atomic

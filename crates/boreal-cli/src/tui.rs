@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Full interactive `ratatui 0.29` + `crossterm 0.29` Terminal UI for `boreal tui`.
 //!
 //! Architecture:

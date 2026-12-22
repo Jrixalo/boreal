@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Core multi-backend traits and canonical structured types for `boreal-backends`.
 
 use anyhow::Result;

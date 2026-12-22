@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Jrixalo
+# SPDX-License-Identifier: GPL-3.0-or-later
 [D-BUS Service]
 Name=dev.boreal.Helper1
 Exec=/usr/libexec/boreal-helper --idle-timeout-sec=30

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Standalone catalog synchronization for `boreal sync`.
 //!
 //! Attempts to delegate to a sibling `boreal-sync` executable if it advances the active

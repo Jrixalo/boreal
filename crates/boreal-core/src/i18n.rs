@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Zero-dependency Fluent (`.ftl`) localization engine & RTL Unicode Bidi isolation.
 //!
 //! Supports:

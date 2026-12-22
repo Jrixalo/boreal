@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! `Dnf5Backend` over `org.rpm.dnf.v0` (`dnf5daemon-server`) via `zbus`.
 //!
 //! Enforces all Fedora 45 live-verified safety invariants:

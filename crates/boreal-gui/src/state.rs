@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Shared application state, ViewMode / NavPage enums, SearchDebounceState,
 //! Activity Queue model, YAML curated storefront loader, formatting helpers,
 //! and background async/search runtime bridge.

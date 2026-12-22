@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Typed System D-Bus client bridge to `dev.boreal.Helper1` (`boreal-helper`)
 //! and its asynchronous `dev.boreal.Helper1.Job` objects at `/dev/boreal/Helper1/jobs/<uuid>`.
 //!

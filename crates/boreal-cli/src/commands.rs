@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Complete CLI command implementations wired to `boreal-core`, `boreal-appstream`,
 //! and `boreal-backends`.
 

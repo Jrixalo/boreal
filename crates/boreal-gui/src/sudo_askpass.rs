@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Native GTK4 / Libadwaita `SUDO_ASKPASS` IPC bridge and privileged command runner.
 //!
 //! Ensures `sudo` works seamlessly across all desktop environments (including COSMIC Wayland,

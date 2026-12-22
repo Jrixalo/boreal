@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Hardened subprocess runner with Atomic host gating and global concurrency semaphores.
 //!
 //! Security invariants:

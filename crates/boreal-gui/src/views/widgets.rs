@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Reusable Jrixalo Design System v2.0.1 widgets, markup-safe Libadwaita builders,
 //! responsive cards, semantic pills, dialogs, and zero-Frame-0-I/O async icon loaders.
 

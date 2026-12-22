@@ -1,0 +1,19 @@
+SPDX-FileCopyrightText: 2026 Jrixalo
+SPDX-License-Identifier: GPL-3.0-or-later
+
+Boreal
+Copyright (C) 2026 Jrixalo
+
+Boreal is free software: you can redistribute it and/or modify it under the
+terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version.
+
+Boreal is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the GNU General Public License in LICENSE for more
+details.
+
+Third-party components retain their own copyrights and licenses; see
+THIRD-PARTY-NOTICES.md and Cargo.lock. Boreal and Jrixalo names and logos are
+addressed in TRADEMARK.md.

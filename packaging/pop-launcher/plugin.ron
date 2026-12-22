@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 (
     name: "Boreal Software Store",
     description: "Search Fedora apps, Flatpaks, RPMs, and CLI tools via Boreal\nSyntax: store <query>\nExample: store ripgrep",

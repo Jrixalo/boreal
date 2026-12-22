@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Streaming pure-Rust AppStream XML parser, live Fedora catalog discovery,
 //! and curated data loaders for the Boreal Fedora App Store.
 //!

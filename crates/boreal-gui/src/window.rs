@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Complete Desktop Application Shell for Boreal (Jrixalo Design System v2.0.1):
 //! - Left `gtk4::ListBox` Navigation Rail with custom Boreal Aurora vector emblem, live `STD`/`DEV`
 //!   mode badge, custom `boreal-*-symbolic` icons, and `TOOLS` section (`Sideload Package…`,

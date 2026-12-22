@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Actionable "Fix-It" Recovery Dialogs (`adw::Dialog`) — 100% Fedora-Legal Compliant,
 //! styled with Jrixalo Design System v2.0.1 ("Frosted Espresso").
 //!

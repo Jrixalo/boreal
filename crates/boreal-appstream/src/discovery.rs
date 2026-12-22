@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Live Fedora 45 AppStream catalog discovery (RPM + System & User Flatpak)
 //! and fast `(mtime_ns, file_size, blake3_hex)` fingerprinting for incremental sync skipping.
 //!

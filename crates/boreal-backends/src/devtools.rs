@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! `DevToolsBackend`: probes Homebrew, Distrobox, Toolbx, `mise`, and `systemd-sysext`.
 
 use crate::circuit::{CircuitBreaker, CircuitConfig};

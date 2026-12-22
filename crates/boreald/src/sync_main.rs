@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! `boreal-sync` — Oneshot catalog & metadata synchronization worker for Boreal.
 
 use anyhow::Result;

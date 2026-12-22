@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Bounded 256 MiB Disk LRU cache (SQLite `media_cache` + atomic sharded WebP files)
 //! and 32 MiB byte-accounted RGBA texture cache (12 MiB icons + 20 MiB screenshots).
 

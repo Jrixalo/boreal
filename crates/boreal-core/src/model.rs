@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Canonical domain types shared across all Boreal crates.
 
 use bitflags::bitflags;

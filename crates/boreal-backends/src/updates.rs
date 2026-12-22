@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Reconciled Two-Lane Update Classifier (`TwoLaneClassifier`).
 //!
 //! Hard Fedora 45 invariant (`dnf5#2997`):

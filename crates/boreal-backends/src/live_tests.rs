@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Live strictly read-only integration tests against Fedora Linux 45.
 //!
 //! IMPORTANT: Zero system mutations! No package install/remove/upgrade, no repo edits,

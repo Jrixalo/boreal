@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Zero-`zbus_polkit` native `zbus` client for `org.freedesktop.PolicyKit1.Authority`.
 //!
 //! Uses a direct `#[zbus::proxy]` binding to avoid `zbus_polkit` crate version clashes

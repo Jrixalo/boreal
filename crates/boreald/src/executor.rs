@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Persistent Multi-Domain Priority Transaction Queue & Executor (`TxExecutor`).
 //!
 //! Backed by `StateDb` (`tx_journal`, `tx_steps`, `boot_coordination`, `auto_masks`):

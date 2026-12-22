@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Complete `boreal blueprint apply` convergence engine.
 //!
 //! Handles local files and remote URIs (`https://...`, `boreal://blueprint/...`),

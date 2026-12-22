@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Native Desktop Search Providers backed directly by Boreal's sub-10ms `SearchEngine`:
 //! - `org.gnome.Shell.SearchProvider2` at `/dev/boreal/Store1/SearchProvider`
 //! - `org.kde.krunner1` at `/dev/boreal/Store1/KRunner`

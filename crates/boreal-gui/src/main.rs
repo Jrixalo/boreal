@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Boreal — Software Store for Linux (`/usr/bin/boreal-gui`).
 //!
 //! Cold-Start & Hybrid GPU Contract:

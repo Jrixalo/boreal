@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Live Fedora host mode, D-Bus service, developer tool, and Btrfs/split-`/boot` detection.
 
 use boreal_core::paths::OSTREE_BOOTED_MARKER;

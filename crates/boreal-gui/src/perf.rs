@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jrixalo
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Startup performance tracing (`--perf-trace`), smoke-test hook (`--smoke-exit-after-paint`),
 //! and lightweight CLI / URI / sideload argument routing for `boreal-gui`.
 
