@@ -8,9 +8,10 @@
 //!    pins/skips/soaks, media LRU tracking, and coexistence backups.
 
 use crate::model::{
-    AdvisoryPackage, AdvisoryRecord, AntiFeature, AppKind, AppRecord, BinaryRecord, HomeCardDto,
-    InstallScope, PackageRecord, PermissionEntry, ScreenshotAsset, SourceKind, TrustTier, TxRecord,
-    TxState, UpdateLane, normalize_search_key,
+    AdvisoryPackage, AdvisoryRecord, AntiFeature, AppKind, AppRecord, BinaryRecord,
+    CategoryAppPreview, CategoryShowcase, HomeCardDto, InstallScope, PackageRecord,
+    PermissionEntry, ScreenshotAsset, SourceKind, TrustTier, TxRecord, TxState, UpdateLane,
+    normalize_search_key,
 };
 use crate::paths::BorealPaths;
 use crate::vercmp::vercmp;
@@ -816,15 +817,23 @@ impl CatalogDb {
     ) -> Result<Vec<HomeCardDto>, DbError> {
         let fetch = |loc: &str| -> Result<Vec<HomeCardDto>, DbError> {
             let mut stmt = self.conn.prepare(
-                "SELECT payload_json FROM home_cache
-                 WHERE section_key = ?1 AND locale_tag = ?2
-                 ORDER BY rank_order ASC",
+                "SELECT h.payload_json, COALESCE(a.categories_pipe, '')
+                 FROM home_cache h
+                 LEFT JOIN apps a ON a.app_id = h.app_id
+                 WHERE h.section_key = ?1 AND h.locale_tag = ?2
+                 ORDER BY h.rank_order ASC",
             )?;
-            let rows = stmt.query_map(params![section_key, loc], |r| r.get::<_, String>(0))?;
+            let rows = stmt.query_map(params![section_key, loc], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?;
             let mut out = Vec::new();
             for r in rows {
-                let raw = r?;
-                out.push(serde_json::from_str(&raw)?);
+                let (raw, cat_pipe) = r?;
+                let mut card: HomeCardDto = serde_json::from_str(&raw)?;
+                if card.categories.is_empty() && !cat_pipe.is_empty() {
+                    card.categories = decode_pipe_list(&cat_pipe);
+                }
+                out.push(card);
             }
             Ok(out)
         };
@@ -835,6 +844,178 @@ impl CatalogDb {
         } else {
             Ok(cards)
         }
+    }
+
+    /// Counted browse buckets paired with up to 4 curated preview apps each.
+    /// Avoids repeating the same multi-category app across multiple buckets when
+    /// distinct category-specific apps are available.
+    pub fn list_category_showcases(
+        &self,
+        include_libraries: bool,
+    ) -> Result<Vec<CategoryShowcase>, DbError> {
+        use crate::search::{CATEGORY_BUCKETS, bucket_ids_for_app};
+        use std::collections::{HashMap, HashSet};
+
+        #[derive(Clone)]
+        struct Candidate {
+            canonical_id: String,
+            display_name: String,
+            icon_local_path: Option<String>,
+            app_kind: AppKind,
+            icon_on_disk: bool,
+            bucket_span: usize,
+            installed: bool,
+            verified: bool,
+            popularity: f64,
+        }
+
+        let kind_clause = if include_libraries {
+            ""
+        } else {
+            "WHERE app_kind NOT IN ('library','runtime')"
+        };
+        let sql = format!(
+            "SELECT canonical_id, display_name, app_kind, categories_pipe, icon_local_path,
+                    installed_mask, is_verified, popularity_score
+             FROM apps {kind_clause}"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, Option<String>>(4)?,
+                r.get::<_, i64>(5)?,
+                r.get::<_, i64>(6)?,
+                r.get::<_, f64>(7)?,
+            ))
+        })?;
+
+        let mut counts: HashMap<&'static str, i64> = HashMap::new();
+        let mut candidates_by_bucket: HashMap<&'static str, Vec<Candidate>> = HashMap::new();
+
+        for row in rows {
+            let (
+                canonical_id,
+                display_name,
+                kind_s,
+                pipe,
+                icon_path,
+                installed_mask,
+                is_verified,
+                popularity,
+            ) = row?;
+            if pipe.trim().is_empty() {
+                continue;
+            }
+            let kind = AppKind::parse_str(&kind_s);
+            let categories = decode_pipe_list(&pipe);
+            let bucket_ids = bucket_ids_for_app(&categories, kind, include_libraries);
+            if bucket_ids.is_empty() {
+                continue;
+            }
+
+            let span = bucket_ids.len();
+            for &id in &bucket_ids {
+                *counts.entry(id).or_insert(0) += 1;
+            }
+
+            let has_icon_path = icon_path.as_deref().is_some_and(|p| !p.trim().is_empty());
+            if !has_icon_path && kind != AppKind::Font {
+                continue;
+            }
+
+            let icon_on_disk = icon_path.as_deref().is_some_and(|p| Path::new(p).is_file());
+            let cand = Candidate {
+                canonical_id,
+                display_name,
+                icon_local_path: icon_path,
+                app_kind: kind,
+                icon_on_disk,
+                bucket_span: span,
+                installed: installed_mask != 0,
+                verified: is_verified != 0,
+                popularity,
+            };
+
+            for &id in &bucket_ids {
+                candidates_by_bucket
+                    .entry(id)
+                    .or_default()
+                    .push(cand.clone());
+            }
+        }
+
+        let mut used_ids: HashSet<String> = HashSet::new();
+        let mut out = Vec::new();
+
+        for bucket in CATEGORY_BUCKETS {
+            let count = counts.get(bucket.id).copied().unwrap_or(0);
+            if count <= 0 {
+                continue;
+            }
+            let mut list = candidates_by_bucket.remove(bucket.id).unwrap_or_default();
+            // Sort by: real icon on disk > desktop app > lower bucket spam > installed > verified > popularity.
+            list.sort_by(|a, b| {
+                b.icon_on_disk
+                    .cmp(&a.icon_on_disk)
+                    .then_with(|| {
+                        (b.app_kind == AppKind::Desktop).cmp(&(a.app_kind == AppKind::Desktop))
+                    })
+                    .then_with(|| a.bucket_span.cmp(&b.bucket_span))
+                    .then_with(|| b.installed.cmp(&a.installed))
+                    .then_with(|| b.verified.cmp(&a.verified))
+                    .then_with(|| {
+                        b.popularity
+                            .partial_cmp(&a.popularity)
+                            .unwrap_or(Ordering::Equal)
+                    })
+            });
+
+            let mut previews: Vec<CategoryAppPreview> = Vec::with_capacity(4);
+            // Pass 1: unique preview apps across categories
+            for c in &list {
+                if previews.len() >= 4 {
+                    break;
+                }
+                if !used_ids.contains(&c.canonical_id) {
+                    used_ids.insert(c.canonical_id.clone());
+                    previews.push(CategoryAppPreview {
+                        canonical_id: c.canonical_id.clone(),
+                        display_name: c.display_name.clone(),
+                        icon_local_path: c.icon_local_path.clone(),
+                        app_kind: c.app_kind,
+                    });
+                }
+            }
+            // Pass 2: fill up to 4 if needed
+            if previews.len() < 4 {
+                for c in &list {
+                    if previews.len() >= 4 {
+                        break;
+                    }
+                    if !previews.iter().any(|p| p.canonical_id == c.canonical_id) {
+                        previews.push(CategoryAppPreview {
+                            canonical_id: c.canonical_id.clone(),
+                            display_name: c.display_name.clone(),
+                            icon_local_path: c.icon_local_path.clone(),
+                            app_kind: c.app_kind,
+                        });
+                    }
+                }
+            }
+
+            out.push(CategoryShowcase {
+                id: bucket.id.to_string(),
+                label: bucket.label.to_string(),
+                count,
+                previews,
+            });
+        }
+
+        Ok(out)
     }
 
     /// Counted browse buckets over the live catalog (desktop/CLI/add-on rows only;
@@ -3177,5 +3358,73 @@ mod tests {
                 .orig_value,
             "enabled"
         );
+    }
+
+    #[test]
+    fn test_category_showcases_and_home_cache_category_backfill() {
+        let dir = TempDir::new().unwrap();
+        let paths = BorealPaths::from_root(dir.path());
+        let mut builder = CatalogBuilder::begin(&paths).unwrap();
+
+        let mut g1 = sample_app("org.game.One", "Game One", true);
+        g1.categories = vec!["Game".into()];
+        g1.icon_local_path = Some("/tmp/game1.png".into());
+        g1.popularity_score = 95.0;
+        let g1_id = builder.insert_app(&g1).unwrap();
+
+        let mut d1 = sample_app("org.dev.One", "Dev One", false);
+        d1.categories = vec!["Development".into()];
+        d1.icon_local_path = Some("/tmp/dev1.png".into());
+        d1.popularity_score = 90.0;
+        builder.insert_app(&d1).unwrap();
+
+        // Multi-tagged app claiming both buckets shouldn't displace unique previews
+        let mut spam = sample_app("org.multi.Spam", "Multi App", true);
+        spam.categories = vec!["Game".into(), "Development".into()];
+        spam.icon_local_path = Some("/tmp/spam.png".into());
+        spam.popularity_score = 999.0;
+        builder.insert_app(&spam).unwrap();
+
+        // Simulate older home_cache JSON without categories field
+        let stale_json = serde_json::json!({
+            "app_id": g1_id,
+            "canonical_id": "org.game.One",
+            "app_kind": "desktop",
+            "display_name": "Game One",
+            "summary": "Game One summary",
+            "icon_local_path": "/tmp/game1.png",
+            "icon_remote_url": null,
+            "accent_color_hex": null,
+            "trust_tier": "Tier1OfficialOrVerifiedFoss",
+            "is_verified": true,
+            "is_foss": true,
+            "primary_source": "Flathub",
+            "source_count": 1,
+            "installed": true
+        });
+        builder
+            .conn
+            .execute(
+                "INSERT INTO home_cache (section_key, locale_tag, rank_order, app_id, payload_json, generated_at)
+                 VALUES ('featured', 'C', 0, ?1, ?2, 1000)",
+                params![g1_id, stale_json.to_string()],
+            )
+            .unwrap();
+
+        builder.finish().unwrap();
+
+        let db = CatalogDb::open_current(&paths).unwrap();
+        let home = db.get_home_section("featured", "C").unwrap();
+        assert_eq!(home.len(), 1);
+        assert_eq!(home[0].categories, vec!["Game"]);
+
+        let showcases = db.list_category_showcases(false).unwrap();
+        assert_eq!(showcases.len(), 2);
+        assert_eq!(showcases[0].id, "games");
+        assert_eq!(showcases[0].count, 2);
+        assert_eq!(showcases[0].previews[0].canonical_id, "org.game.One");
+        assert_eq!(showcases[1].id, "development");
+        assert_eq!(showcases[1].count, 2);
+        assert_eq!(showcases[1].previews[0].canonical_id, "org.dev.One");
     }
 }

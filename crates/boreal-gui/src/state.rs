@@ -29,7 +29,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 /// Number of decoded card icons swapped onto GTK widgets per frame tick (Frames 2–5).
-pub const ICON_SWAP_CHUNK_SIZE: usize = 4;
+pub const ICON_SWAP_CHUNK_SIZE: usize = 12;
 
 /// Maximum cached textures kept in RAM before evicting the least recently used entries.
 const MAX_TEXTURE_CACHE_ENTRIES: usize = 256;
@@ -448,22 +448,22 @@ fn builtin_fallback_curated_tab() -> CuratedTab {
         schema_version: 1,
         id: "featured".to_string(),
         title: "Featured".to_string(),
-        subtitle: "Verified, Wayland-ready open-source essentials for Fedora Linux".to_string(),
-        icon: Some("starred-symbolic".to_string()),
+        subtitle: "Open-source software tested on Fedora Linux".to_string(),
+        icon: Some("boreal-featured-symbolic".to_string()),
         order: 10,
         audience: "all".to_string(),
         hero: Some(CuratedHero {
             app_id: "org.mozilla.firefox".to_string(),
-            headline: "Fast, Private & Open Software on Fedora".to_string(),
+            headline: "Firefox".to_string(),
             tagline:
-                "Verified open-source builds with strict sandboxing and zero idle background bloat"
+                "Open-source web browser with native Wayland support and built-in tracking protection"
                     .to_string(),
             accent_color: Some("#FF7055".to_string()),
         }),
         sections: vec![CuratedSection {
             id: "editors-picks".to_string(),
-            title: "Editor's Picks".to_string(),
-            subtitle: "Curated Fedora & Flathub essentials".to_string(),
+            title: "Picked for Fedora".to_string(),
+            subtitle: "Well-maintained desktop applications for daily work".to_string(),
             layout: "grid".to_string(),
             badge: Some("Verified FOSS".to_string()),
             apps: vec![
@@ -1917,7 +1917,7 @@ pub fn wayland_badge(fit: WaylandFit) -> (&'static str, &'static str) {
         WaylandFit::WaylandReadyNeedsToggle => ("Wayland Ready", "pill-accent"),
         WaylandFit::XWaylandLegacy => ("XWayland", "pill-warn"),
         WaylandFit::TerminalOrHeadless => ("CLI / Terminal", "pill-muted"),
-        WaylandFit::Unknown => ("Display Unknown", "pill-muted"),
+        WaylandFit::Unknown => ("Host Display", "pill-muted"),
     }
 }
 

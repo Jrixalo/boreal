@@ -1,24 +1,24 @@
-# Boreal Curated Storefront — Creative Studio & Fedora Design Suite Starter Stack
+# Boreal Storefront — Creative Studio
 schema_version: 1
 id: creative
 title: "Creative Studio"
-subtitle: "Illustration, photography, 3D, video, and audio production — 100% open source"
+subtitle: "Illustration, photography, 3D modeling, video, and audio software"
 icon: "applications-graphics-symbolic"
 order: 30
 audience: all
 
 hero:
   app_id: "org.blender.Blender"
-  headline: "Fedora Creative Studio"
-  tagline: "Industry-grade 3D, illustration, RAW photo, nonlinear video, and DAW suites"
+  headline: "Creative Studio"
+  tagline: "Open-source tools for 3D rendering, vector design, RAW photo, video, and music production"
   accent_color: "#e87d0d"
 
 sections:
   - id: design-suite-stack
-    title: "Fedora Design Suite Starter Stack"
-    subtitle: "Vector design, digital painting, raster editing, and desktop publishing"
+    title: "Design & Illustration"
+    subtitle: "Vector art, digital painting, RAW photo processing, and page layout"
     layout: starter_stack
-    badge: "Design SIG"
+    badge: "Design"
     apps:
       - org.gimp.GIMP
       - org.inkscape.Inkscape

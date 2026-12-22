@@ -405,10 +405,10 @@ pub fn open_fixit_hub_dialog(ctx: &Rc<AppContext>) {
         .margin_end(16)
         .build();
 
-    body.append(&jx_section_overline("FEDORA RECOVERY HUB"));
+    body.append(&jx_section_overline("TROUBLESHOOTING"));
     body.append(
         &gtk4::Label::builder()
-            .label("Choose a guided, Fedora-Legal-compliant recovery workflow below. Every action previews changes before touching system state.")
+            .label("Choose a recovery tool below. Every fix previews changes before writing to your system.")
             .xalign(0.0)
             .wrap(true)
             .wrap_mode(gtk4::pango::WrapMode::WordChar)
@@ -416,7 +416,7 @@ pub fn open_fixit_hub_dialog(ctx: &Rc<AppContext>) {
             .build(),
     );
 
-    let group = plain_pref_group("Reconciled Fedora Recovery Workflows", None);
+    let group = plain_pref_group("Recovery Tools", None);
 
     // Filter to ENABLED COPR repositories only
     let enabled_copr_repos: Vec<String> = Dnf5Backend::scan_repo_files()
@@ -427,18 +427,18 @@ pub fn open_fixit_hub_dialog(ctx: &Rc<AppContext>) {
 
     let workflows: Vec<(&str, &str, &str, FixItScenario)> = vec![
         (
-            "1. DNF5 Package Conflict",
-            "Run a generic secondary dry-run swap preview without removing protected desktop packages.",
+            "DNF5 Package Conflict",
+            "Run a dry-run swap preview without removing protected desktop packages.",
             "boreal-package-symbolic",
             FixItScenario::DnfConflict {
                 targets: Vec::new(),
-                summary: "Preview a safe DNF5 conflict resolution using generic dry-run solving."
+                summary: "Preview a safe DNF5 conflict resolution using dry-run solving."
                     .to_string(),
                 problems: Vec::new(),
             },
         ),
         (
-            "2. Low /boot or /var Disk Space",
+            "Low /boot or /var Disk Space",
             "Scan unused Flatpak runtimes, orphaned ~/.var/app residuals, and old kernels to reclaim space.",
             "boreal-storage-symbolic",
             FixItScenario::LowDiskSpace {
@@ -448,8 +448,8 @@ pub fn open_fixit_hub_dialog(ctx: &Rc<AppContext>) {
             },
         ),
         (
-            "3. Untrusted Repository GPG Key",
-            "Inspect host OpenPGP keyrings and preview how Boreal verifies untrusted repository keys before importing.",
+            "Untrusted Repository GPG Key",
+            "Inspect host OpenPGP keyrings and preview how repository signing keys are verified.",
             "boreal-key-symbolic",
             FixItScenario::UntrustedGpgKey {
                 request: GpgKeyImportRequest {
@@ -466,14 +466,14 @@ pub fn open_fixit_hub_dialog(ctx: &Rc<AppContext>) {
             },
         ),
         (
-            "4. Fedora Media Codecs & Third-Party Repos",
-            "Enable Cisco OpenH264 and configure official Fedora Workstation Third-Party repositories.",
+            "Fedora Media Codecs & Third-Party Repos",
+            "Enable Cisco OpenH264 and configure Fedora Workstation third-party repositories.",
             "boreal-media-symbolic",
             FixItScenario::MediaCodecsAndThirdParty { context_note: None },
         ),
         (
-            "5. Blurry Electron App on Scaled Wayland",
-            "Apply safe ELECTRON_OZONE_PLATFORM_HINT=auto + Wayland/fallback-x11 override per Flatpak.",
+            "Blurry Electron App on Scaled Wayland",
+            "Apply ELECTRON_OZONE_PLATFORM_HINT=auto with Wayland and X11 fallback per Flatpak.",
             "boreal-wayland-symbolic",
             FixItScenario::BlurryElectronWayland {
                 app_id: String::new(),
@@ -481,8 +481,8 @@ pub fn open_fixit_hub_dialog(ctx: &Rc<AppContext>) {
             },
         ),
         (
-            "6. Broken / 404 COPR Repo After Upgrade",
-            "Temporarily disable failing enabled COPR repositories blocking updates after a Fedora upgrade.",
+            "Broken / 404 COPR Repo After Upgrade",
+            "Temporarily disable failing COPR repositories blocking updates after a Fedora release upgrade.",
             "boreal-globe-symbolic",
             FixItScenario::BrokenCoprRepo {
                 repo_ids: enabled_copr_repos,
@@ -547,7 +547,7 @@ fn build_dnf_conflict_ui(
     summary: String,
     problems: Vec<String>,
 ) {
-    body.append(&jx_section_overline("WORKFLOW 1 · PACKAGE CONFLICT"));
+    body.append(&jx_section_overline("PACKAGE CONFLICT"));
     body.append(&jx_alert(
         "info",
         "boreal-info-symbolic",
@@ -742,10 +742,10 @@ fn build_low_disk_space_ui(
     detail: String,
     on_retry: Option<Rc<dyn Fn()>>,
 ) {
-    body.append(&jx_section_overline("WORKFLOW 2 · DISK SPACE RECOVERY"));
+    body.append(&jx_section_overline("DISK SPACE RECOVERY"));
     body.append(&jx_alert(
         "warning",
-        "drive-harddisk-symbolic",
+        "boreal-storage-symbolic",
         &format!("Low Disk Space on {mount_point}"),
         Some(&detail),
     ));
@@ -1097,9 +1097,7 @@ fn build_untrusted_gpg_ui(
     request: GpgKeyImportRequest,
     on_decision: Option<Rc<dyn Fn(bool)>>,
 ) {
-    body.append(&jx_section_overline(
-        "WORKFLOW 3 · OPENPGP KEY VERIFICATION",
-    ));
+    body.append(&jx_section_overline("OPENPGP KEY VERIFICATION"));
 
     let is_preview = is_gpg_preview_placeholder(&request);
     if is_preview {
@@ -1274,12 +1272,10 @@ fn build_media_codecs_ui(
     footer: &gtk4::Box,
     context_note: Option<String>,
 ) {
-    body.append(&jx_section_overline(
-        "WORKFLOW 4 · MEDIA CODECS & THIRD-PARTY REPOS",
-    ));
+    body.append(&jx_section_overline("MEDIA CODECS & REPOSITORIES"));
     body.append(&jx_alert(
         "info",
-        "multimedia-player-symbolic",
+        "boreal-media-symbolic",
         "100% Fedora-Legal Media Guidance",
         Some("Uses Fedora's official Cisco OpenH264 repository and fedora-third-party. Flatpak apps from Flathub ship sandboxed FFmpeg/VA-API runtime extensions automatically."),
     ));
@@ -1592,9 +1588,7 @@ fn build_blurry_electron_ui(
     app_id: String,
     display_name: String,
 ) {
-    body.append(&jx_section_overline(
-        "WORKFLOW 5 · WAYLAND FRACTIONAL SCALING",
-    ));
+    body.append(&jx_section_overline("WAYLAND DISPLAY SCALING"));
 
     let intro_text = if !app_id.trim().is_empty() && !display_name.trim().is_empty() {
         format!(
@@ -1827,7 +1821,7 @@ fn build_broken_copr_ui(
     error_detail: String,
     on_retry: Option<Rc<dyn Fn()>>,
 ) {
-    body.append(&jx_section_overline("WORKFLOW 6 · BROKEN COPR REPOSITORY"));
+    body.append(&jx_section_overline("COPR REPOSITORY RECOVERY"));
     body.append(
         &gtk4::Label::builder()
             .label(&error_detail)

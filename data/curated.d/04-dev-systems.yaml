@@ -1,24 +1,24 @@
-# Boreal Curated Storefront — Dev & Systems Engineering (Fedora SIG Starter Stacks)
+# Boreal Storefront — Dev & Systems
 schema_version: 1
 id: dev-systems
 title: "Dev & Systems"
-subtitle: "Compilers, editors, containers, profilers, and essential terminal workflows"
+subtitle: "Compilers, editors, containers, and terminal workflows"
 icon: "applications-engineering-symbolic"
 order: 40
 audience: power
 
 hero:
   app_id: "org.gnome.Builder"
-  headline: "Built by Developers, for Fedora Developers"
-  tagline: "Seamless native RPM, Flatpak SDK, Podman, and CLI toolchains in one storefront"
+  headline: "Developer Workbench"
+  tagline: "Native RPM toolchains, Flatpak SDKs, rootless containers, and CLI utilities"
   accent_color: "#2ec27e"
 
 sections:
   - id: rust-systems-starter-stack
-    title: "Rust & Systems Dev Starter Stack"
-    subtitle: "Fast linkers, compilers, debuggers, and Fedora packaging tools"
+    title: "Rust & Systems Toolchains"
+    subtitle: "Compilers, linkers, debuggers, and Fedora packaging tools"
     layout: starter_stack
-    badge: "Systems SIG"
+    badge: "Systems"
     apps:
       - org.gnome.Builder
       - org.gnome.meld
@@ -43,10 +43,10 @@ sections:
       - rust2rpm
 
   - id: modern-cli-essentials
-    title: "Modern Terminal & CLI Power Pack"
-    subtitle: "Drop-in fast search, fuzzy finders, editors, and multiplexers"
+    title: "Terminal & Shell Utilities"
+    subtitle: "Search tools, fuzzy finders, editors, and multiplexers"
     layout: cli_grid
-    badge: "CLI Curated"
+    badge: "Terminal"
     cli_tools:
       - ripgrep
       - fd-find

@@ -438,6 +438,9 @@ impl SearchEngine {
             // Bucket ids ("games") expand to their raw AppStream categories so browse
             // recall matches the same taxonomy the GUI tiles use.
             if let Some(bucket) = bucket_for_category(cat) {
+                if !filters.cli_only {
+                    sql.push_str(" AND app_kind NOT IN ('console','cli_curated','cli_tool')");
+                }
                 let likes: Vec<String> = bucket
                     .raw_categories
                     .iter()
@@ -920,6 +923,36 @@ impl SearchEngine {
                 score -= 32.0;
             }
 
+            // Category browse ranking: prefer primary-genre apps over multi-category
+            // spammers (apps tagging 10-25+ categories) and secondary Emulator/VM tools.
+            if q.is_empty()
+                && let Some(cat) = parsed.category.as_deref().or(filters.category.as_deref())
+            {
+                if c.categories.len() > 6 {
+                    score -= ((c.categories.len() - 6) as f64 * 6.0).min(64.0);
+                }
+                if let Some(bucket) = bucket_for_category(cat) {
+                    let first_matches = c.categories.first().is_some_and(|first| {
+                        bucket
+                            .raw_categories
+                            .iter()
+                            .any(|raw| raw.eq_ignore_ascii_case(first))
+                    });
+                    if first_matches {
+                        score += 18.0;
+                    }
+                    let primary_tag = bucket.raw_categories[0];
+                    if c.categories
+                        .iter()
+                        .any(|tag| tag.eq_ignore_ascii_case(primary_tag))
+                    {
+                        score += 14.0;
+                    } else if bucket.id == "games" {
+                        score -= 36.0;
+                    }
+                }
+            }
+
             hits.push(SearchHit {
                 app_id: c.app_id,
                 canonical_id: c.canonical_id,
@@ -1267,6 +1300,12 @@ pub fn app_matches_category(categories: &[String], app_kind: AppKind, category: 
         return true;
     }
     if let Some(bucket) = bucket_for_category(category) {
+        if matches!(
+            app_kind,
+            AppKind::CliTool | AppKind::CliCurated | AppKind::Console
+        ) {
+            return false;
+        }
         return categories.iter().any(|c| {
             bucket
                 .raw_categories

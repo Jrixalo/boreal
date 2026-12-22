@@ -654,6 +654,24 @@ pub struct HomeCardDto {
     pub categories: Vec<String>,
 }
 
+/// Lightweight preview entry inside a [`CategoryShowcase`] tile.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CategoryAppPreview {
+    pub canonical_id: String,
+    pub display_name: String,
+    pub icon_local_path: Option<String>,
+    pub app_kind: AppKind,
+}
+
+/// Counted category bucket paired with top representative apps for visual preview strips.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CategoryShowcase {
+    pub id: String,
+    pub label: String,
+    pub count: i64,
+    pub previews: Vec<CategoryAppPreview>,
+}
+
 bitflags! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
     pub struct BackendCaps: u32 {

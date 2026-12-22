@@ -1,24 +1,24 @@
-# Boreal Curated Storefront — Featured Tab (100% Fedora Legal Compliant)
+# Boreal Storefront — Featured Tab
 schema_version: 1
 id: featured
 title: "Featured"
-subtitle: "Verified, Wayland-ready open-source essentials for Fedora Linux"
-icon: "starred-symbolic"
+subtitle: "Open-source software tested on Fedora Linux"
+icon: "boreal-featured-symbolic"
 order: 10
 audience: all
 
 hero:
   app_id: "org.mozilla.firefox"
-  headline: "Fast, Private & Open Browsing on Fedora"
-  tagline: "Verified open-source builds with Wayland native acceleration and hardware video decode"
+  headline: "Firefox"
+  tagline: "Open-source web browser with native Wayland support and built-in tracking protection"
   accent_color: "#e66000"
 
 sections:
   - id: editors-picks
     title: "Editor's Picks"
-    subtitle: "Polished, actively maintained desktop applications"
+    subtitle: "Well-maintained desktop applications for daily work"
     layout: grid
-    badge: "Verified FOSS"
+    badge: "Verified"
     apps:
       - org.mozilla.firefox
       - org.libreoffice.LibreOffice
@@ -30,8 +30,8 @@ sections:
       - org.keepassxc.KeePassXC
 
   - id: everyday-essentials
-    title: "Everyday Essentials"
-    subtitle: "Communication, media, reading, and office tools"
+    title: "Daily Essentials"
+    subtitle: "Email, media playback, reading, and backups"
     layout: row
     apps:
       - org.mozilla.thunderbird

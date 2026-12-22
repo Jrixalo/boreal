@@ -135,7 +135,9 @@ pub fn build_updates_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
     );
     title_col.append(
         &gtk4::Label::builder()
-            .label("Instant user-space updates separated cleanly from atomic offline OS, driver, and firmware updates.")
+            .label(
+                "Live user-space updates separated from offline OS, driver, and firmware updates.",
+            )
             .xalign(0.0)
             .wrap(true)
             .wrap_mode(gtk4::pango::WrapMode::WordChar)

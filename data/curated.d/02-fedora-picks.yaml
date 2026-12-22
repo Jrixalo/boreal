@@ -1,22 +1,22 @@
-# Boreal Curated Storefront — Fedora Picks & Desktop Showcase (100% Fedora Legal Compliant)
+# Boreal Storefront — Fedora Picks
 schema_version: 1
 id: fedora-picks
 title: "Fedora Picks"
-subtitle: "First-class GNOME Circle, KDE Gear, and Fedora SIG community favorites"
+subtitle: "GNOME Circle, KDE Gear, and Fedora community favorites"
 icon: "fedora-logo-icon"
 order: 20
 audience: all
 
 hero:
   app_id: "app.drey.Dialect"
-  headline: "Built for Modern Wayland Desktops"
-  tagline: "Adaptive Libadwaita, Kirigami, and COSMIC-friendly apps curated for Fedora Linux"
+  headline: "Built for Fedora Wayland"
+  tagline: "Native GTK4, Libadwaita, and KDE applications tuned for modern Linux desktops"
   accent_color: "#3c6eb4"
 
 sections:
   - id: gnome-circle-favorites
-    title: "GNOME Circle Favorites"
-    subtitle: "Native GTK4 & Libadwaita craftsmanship with strict portal sandboxing"
+    title: "GNOME Circle"
+    subtitle: "Native GTK4 and Libadwaita apps with portal sandboxing"
     layout: grid
     badge: "GTK4 / Libadwaita"
     apps:
@@ -31,7 +31,7 @@ sections:
 
   - id: kde-plasma-essentials
     title: "KDE & Qt Highlights"
-    subtitle: "Powerhouse creative, document, and productivity apps from the KDE community"
+    subtitle: "Creative, document, and productivity software from KDE"
     layout: grid
     badge: "Qt / Kirigami"
     apps:
@@ -45,10 +45,10 @@ sections:
       - org.kde.ghostwriter
 
   - id: fedora-atomic-friendly
-    title: "Fedora Atomic & Container Starter Pack"
-    subtitle: "Zero-layering tools designed for Silverblue, Kinoite, COSMIC Atomic, and bootc"
+    title: "Containers & Atomic Tools"
+    subtitle: "Tooling for Silverblue, Kinoite, COSMIC Atomic, and bootc"
     layout: starter_stack
-    badge: "Atomic Ready"
+    badge: "Atomic"
     apps:
       - io.podman_desktop.PodmanDesktop
       - io.github.dvlv.boxbuddyrs

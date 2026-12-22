@@ -59,8 +59,8 @@ pub fn open_preferences_dialog(ctx: &Rc<AppContext>, initial_page: Option<&str>)
     ] {
         let subtitle = match scheme {
             UiColorScheme::System => "Automatically match your desktop dark or light appearance",
-            UiColorScheme::Dark => "Warm charcoal #151517 canvas with coral #FF7055 & cream ink",
-            UiColorScheme::Light => "Warm paper #FBF6F5 canvas with vermilion #AE321E & crisp ink",
+            UiColorScheme::Dark => "Warm charcoal surfaces with cream text",
+            UiColorScheme::Light => "Warm paper light surfaces with dark text",
         };
         let row = plain_action_row(scheme.label(), Some(subtitle));
         row.add_prefix(&gtk4::Image::from_icon_name(scheme.icon_name()));
@@ -1066,7 +1066,7 @@ const SHORTCUT_SPECS: &[ShortcutSpec] = &[
     },
     ShortcutSpec {
         group: "Interface & Window",
-        title: "Close Window & Exit (0 MiB Idle RAM)",
+        title: "Close Window & Quit",
         keys: &["Ctrl", "Q"],
     },
 ];
@@ -1250,7 +1250,7 @@ pub fn open_about_dialog(ctx: &Rc<AppContext>) {
         .developer_name("Jrixalo and Boreal Contributors")
         .version(env!("CARGO_PKG_VERSION"))
         .comments(
-            "Fast, provenance-verified software store and package lifecycle cockpit for Fedora Linux — unifying DNF5, Flatpak, AppImages, CLI toolchains, and Atomic workstation blueprints with zero idle background RAM.",
+            "Software center and package manager for Fedora Linux unifying DNF5, Flatpak, AppImages, CLI toolchains, and Atomic workstation blueprints.",
         )
         .license_type(gtk4::License::Gpl30)
         .website("https://github.com/Jrixalo/jrixalo-design-system")
@@ -1258,13 +1258,13 @@ pub fn open_about_dialog(ctx: &Rc<AppContext>) {
         .debug_info(&debug_info)
         .debug_info_filename("boreal-diagnostics.txt")
         .release_notes(
-            "<p>Boreal 0.1 — Frosted Espresso Edition:</p>\
+            "<p>Boreal 0.1:</p>\
              <ul>\
-               <li>Sub-150 ms Frame-1 Wayland cold start with 0 MiB idle RAM on exit</li>\
-               <li>5-Tier Provenance &amp; Anti-Paradox Sandbox ratings across Flatpak and DNF5</li>\
-               <li>Two-Lane Update Engine separating live app updates from reboot-staged OS/firmware</li>\
-               <li>Built-in Flatseal permissions editor, CoW data snapshots, and 6-phase Flatpak migration</li>\
-               <li>Declarative Workstation Blueprints, Sideload Inspector, and Fedora-Legal Fix-It workflows</li>\
+               <li>Fast Wayland native startup backed by an indexed local SQLite catalog</li>\
+               <li>Trust provenance and sandbox inspection across Flatpak and DNF5</li>\
+               <li>Separate live user-space updates from offline OS, driver, and firmware updates</li>\
+               <li>Built-in Flatpak permission overrides, Btrfs data snapshots, and package migration</li>\
+               <li>Workstation blueprint export/audit, sideload inspector, and Fedora recovery helpers</li>\
              </ul>",
         )
         .build();

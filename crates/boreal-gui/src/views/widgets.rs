@@ -1,7 +1,7 @@
 //! Reusable Jrixalo Design System v2.0.1 widgets, markup-safe Libadwaita builders,
 //! responsive cards, semantic pills, dialogs, and zero-Frame-0-I/O async icon loaders.
 
-use crate::icons::app_kind_icon_and_tone_for_categories;
+use crate::icons::app_kind_icon_and_tone_for_item;
 use crate::state::{
     AppContext, DeferredIconRequest, primary_source_badge, source_mask_labels, trust_tier_badge,
 };
@@ -384,7 +384,7 @@ pub fn load_app_icon_into(
     categories: &[String],
     pixel_size: i32,
 ) {
-    let (fallback_icon, _) = app_kind_icon_and_tone_for_categories(app_kind, categories);
+    let (fallback_icon, _) = app_kind_icon_and_tone_for_item(app_kind, &canonical_id, categories);
     // Instant theme-icon fast path: a synchronous IconTheme lookup by canonical ID
     // (no file I/O) covers flatpak-export and system-icon apps immediately, instead
     // of leaving the generic package glyph up until the deferred raster decoder runs.
@@ -458,7 +458,7 @@ pub fn build_app_icon_tile(
     categories: &[String],
     pixel_size: i32,
 ) -> gtk4::Box {
-    let (_, tone_class) = app_kind_icon_and_tone_for_categories(app_kind, categories);
+    let (_, tone_class) = app_kind_icon_and_tone_for_item(app_kind, &canonical_id, categories);
     let size_class = if pixel_size >= 60 {
         "tile-lg"
     } else if pixel_size <= 36 {

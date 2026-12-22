@@ -10,7 +10,11 @@
 
 use boreal_core::AppKind;
 use gtk4::gdk;
+use gtk4::prelude::*;
+use libadwaita as adw;
+use std::cell::RefCell;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 /// Canonical full-color Boreal application icon (`packaging/desktop/icons/dev.boreal.Store.svg`).
 pub const BOREAL_APP_ICON_SVG: &str =
@@ -34,16 +38,18 @@ macro_rules! jx_stroke_symbolic {
     };
 }
 
-/// Multi-part filled emblem: a soft translucent ground disc + a bold stroke glyph on top.
-/// The ground uses `foreground-fill` at low opacity so the category tone shows through.
-macro_rules! jx_emblem_symbolic {
-    ($inner:expr) => {
+/// Bespoke 64x64 full-color rounded category artwork container rendered via SVG in GTKIconTheme.
+macro_rules! jx_cat_art {
+    ($tile_bg:literal, $tile_border:literal, $inner:expr) => {
         concat!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">"##,
-            r##"<circle cx="12" cy="12" r="10" fill-opacity="0.16" class="foreground-fill transparent-fill"/>"##,
-            r##"<g fill="none" stroke="#2e3436" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="transparent-fill foreground-stroke">"##,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">"##,
+            r##"<rect x="2" y="2" width="60" height="60" rx="16" fill=""##,
+            $tile_bg,
+            r##"" stroke=""##,
+            $tile_border,
+            r##"" stroke-opacity="0.34" stroke-width="1.5"/>"##,
             $inner,
-            r##"</g></svg>"##
+            r##"</svg>"##
         )
     };
 }
@@ -208,13 +214,19 @@ pub const CUSTOM_SYMBOLIC_ICONS: &[(&str, &str)] = &[
     (
         "boreal-fixit-symbolic",
         jx_stroke_symbolic!(
-            r#"<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z" class="transparent-fill foreground-stroke"/><path d="M20 3v4" class="transparent-fill foreground-stroke"/><path d="M22 5h-4" class="transparent-fill foreground-stroke"/>"#
+            r#"<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" class="transparent-fill foreground-stroke"/>"#
+        ),
+    ),
+    (
+        "boreal-featured-symbolic",
+        jx_stroke_symbolic!(
+            r#"<polygon points="12 2.5 14.9 8.6 21.6 9.5 16.7 14.2 17.9 20.9 12 17.7 6.1 20.9 7.3 14.2 2.4 9.5 9.1 8.6 12 2.5" class="transparent-fill foreground-stroke"/>"#
         ),
     ),
     (
         "boreal-sparkles-symbolic",
         jx_stroke_symbolic!(
-            r#"<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z" class="transparent-fill foreground-stroke"/>"#
+            r#"<polygon points="12 2.5 14.9 8.6 21.6 9.5 16.7 14.2 17.9 20.9 12 17.7 6.1 20.9 7.3 14.2 2.4 9.5 9.1 8.6 12 2.5" class="transparent-fill foreground-stroke"/>"#
         ),
     ),
     (
@@ -431,68 +443,68 @@ pub const CUSTOM_SYMBOLIC_ICONS: &[(&str, &str)] = &[
     // Category & Browse Emblems (taxonomy mirrors boreal_core::CATEGORY_BUCKETS)
     (
         "boreal-cat-games-symbolic",
-        jx_emblem_symbolic!(
-            r##"<path d="M7.5 16.5 3 22" class="transparent-fill foreground-stroke"/><path d="m3 22 3.5-3.5" class="transparent-fill foreground-stroke"/><path d="M12 8v2" class="transparent-fill foreground-stroke"/><path d="M11 9h2" class="transparent-fill foreground-stroke"/><circle cx="15.5" cy="9.5" r="0.6" fill="#2e3436" class="foreground-fill"/><circle cx="17.5" cy="12" r="0.6" fill="#2e3436" class="foreground-fill"/><path d="M5.5 13.5c-1 .8-1.6 2-1.4 3.4.2 1.6 1.6 2.6 3.1 2.3l1.1-.2c.6-.1 1.2-.5 1.5-1.1l.7-1.3c.3-.6.9-1 1.6-1h1.8c.7 0 1.3.4 1.6 1l.7 1.3c.3.6.9 1 1.5 1.1l1.1.2c1.5.3 2.9-.7 3.1-2.3.2-1.4-.4-2.6-1.4-3.4l-.9-.7c-.9-.7-2-1.1-3.1-1H8.5c-1.1 0-2.2.4-3.1 1z" class="transparent-fill foreground-stroke"/>"##
+        jx_stroke_symbolic!(
+            r##"<line x1="6" y1="11" x2="10" y2="11" class="transparent-fill foreground-stroke"/><line x1="8" y1="9" x2="8" y2="13" class="transparent-fill foreground-stroke"/><circle cx="15" cy="12" r=".7" fill="#2e3436" class="foreground-fill"/><circle cx="18" cy="10" r=".7" fill="#2e3436" class="foreground-fill"/><path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z" class="transparent-fill foreground-stroke"/>"##
         ),
     ),
     (
         "boreal-cat-development-symbolic",
-        jx_emblem_symbolic!(
+        jx_stroke_symbolic!(
             r##"<path d="m8 8-4 4 4 4" class="transparent-fill foreground-stroke"/><path d="m16 8 4 4-4 4" class="transparent-fill foreground-stroke"/><path d="m13.5 5-3 14" class="transparent-fill foreground-stroke"/>"##
         ),
     ),
     (
         "boreal-cat-graphics-symbolic",
-        jx_emblem_symbolic!(
-            r##"<path d="M12 3.5 4 6.5v11l8 3 8-3v-11z" class="transparent-fill foreground-stroke"/><path d="M4 6.5 12 9.5l8-3" class="transparent-fill foreground-stroke"/><path d="M12 9.5v11" class="transparent-fill foreground-stroke"/><circle cx="12" cy="6.5" r="1" fill="#2e3436" class="foreground-fill"/><path d="m9 15 1.5-1.5 2 2 2-2.5 1.5 2" class="transparent-fill foreground-stroke"/>"##
+        jx_stroke_symbolic!(
+            r##"<rect x="3" y="3" width="18" height="18" rx="3" class="transparent-fill foreground-stroke"/><circle cx="9" cy="9" r="1.5" class="transparent-fill foreground-stroke"/><path d="m21 15-4.5-4.5L7 20" class="transparent-fill foreground-stroke"/>"##
         ),
     ),
     (
         "boreal-cat-audio-video-symbolic",
-        jx_emblem_symbolic!(
-            r##"<path d="M9 18V6l10-2v11" class="transparent-fill foreground-stroke"/><circle cx="6.5" cy="18" r="2.8" class="transparent-fill foreground-stroke"/><circle cx="16.5" cy="15" r="2.8" class="transparent-fill foreground-stroke"/><circle cx="6.5" cy="18" r="0.9" fill="#2e3436" class="foreground-fill"/><circle cx="16.5" cy="15" r="0.9" fill="#2e3436" class="foreground-fill"/>"##
+        jx_stroke_symbolic!(
+            r##"<path d="M9 18V5l11-2v12" class="transparent-fill foreground-stroke"/><circle cx="6.5" cy="18" r="2.8" class="transparent-fill foreground-stroke"/><circle cx="17.5" cy="15" r="2.8" class="transparent-fill foreground-stroke"/>"##
         ),
     ),
     (
         "boreal-cat-office-symbolic",
-        jx_emblem_symbolic!(
-            r##"<path d="M15 3H7a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V8z" class="transparent-fill foreground-stroke"/><path d="M15 3v5h5" class="transparent-fill foreground-stroke"/><path d="M9.5 12h6" class="transparent-fill foreground-stroke"/><path d="M9.5 15.5h6" class="transparent-fill foreground-stroke"/><path d="M9.5 8.8h2" class="transparent-fill foreground-stroke"/>"##
+        jx_stroke_symbolic!(
+            r##"<path d="M15 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8Z" class="transparent-fill foreground-stroke"/><path d="M14 3v5h5" class="transparent-fill foreground-stroke"/><path d="M9 12h6" class="transparent-fill foreground-stroke"/><path d="M9 16h6" class="transparent-fill foreground-stroke"/>"##
         ),
     ),
     (
         "boreal-cat-network-symbolic",
-        jx_emblem_symbolic!(
-            r##"<circle cx="12" cy="12" r="8.5" class="transparent-fill foreground-stroke"/><path d="M3.5 12h17" class="transparent-fill foreground-stroke"/><path d="M12 3.5c2.4 2.3 3.6 5.2 3.6 8.5s-1.2 6.2-3.6 8.5c-2.4-2.3-3.6-5.2-3.6-8.5s1.2-6.2 3.6-8.5z" class="transparent-fill foreground-stroke"/>"##
+        jx_stroke_symbolic!(
+            r##"<circle cx="12" cy="12" r="9" class="transparent-fill foreground-stroke"/><path d="M3 12h18" class="transparent-fill foreground-stroke"/><path d="M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18Z" class="transparent-fill foreground-stroke"/>"##
         ),
     ),
     (
         "boreal-cat-education-symbolic",
-        jx_emblem_symbolic!(
-            r##"<path d="m12 4.5 9 4-9 4-9-4z" class="transparent-fill foreground-stroke"/><path d="M6 10.8V16c0 1.7 2.7 3 6 3s6-1.3 6-3v-5.2" class="transparent-fill foreground-stroke"/><path d="M20.5 9v5" class="transparent-fill foreground-stroke"/><circle cx="12" cy="8.5" r="0.9" fill="#2e3436" class="foreground-fill"/>"##
+        jx_stroke_symbolic!(
+            r##"<path d="m22 10-10-5-10 5 10 5 10-5z" class="transparent-fill foreground-stroke"/><path d="M6 12v5c0 1.7 2.7 3 6 3s6-1.3 6-3v-5" class="transparent-fill foreground-stroke"/><path d="M20 11v5" class="transparent-fill foreground-stroke"/>"##
         ),
     ),
     (
         "boreal-cat-science-symbolic",
-        jx_emblem_symbolic!(
-            r##"<path d="M9.5 3h5" class="transparent-fill foreground-stroke"/><path d="M10.2 3v5.2L4.8 18a1.8 1.8 0 0 0 1.6 2.7h11.2a1.8 1.8 0 0 0 1.6-2.7L13.8 8.2V3" class="transparent-fill foreground-stroke"/><path d="M7.5 14.5h9" class="transparent-fill foreground-stroke"/><circle cx="10.2" cy="17" r="0.8" fill="#2e3436" class="foreground-fill"/><circle cx="13.5" cy="16.2" r="0.6" fill="#2e3436" class="foreground-fill"/>"##
+        jx_stroke_symbolic!(
+            r##"<path d="M9 3h6" class="transparent-fill foreground-stroke"/><path d="M10 3v5.5L4.5 18A2 2 0 0 0 6.3 21h11.4a2 2 0 0 0 1.8-3L14 8.5V3" class="transparent-fill foreground-stroke"/><path d="M7.2 15h9.6" class="transparent-fill foreground-stroke"/>"##
         ),
     ),
     (
         "boreal-cat-system-symbolic",
-        jx_emblem_symbolic!(
-            r##"<rect x="4" y="4" width="16" height="16" rx="3" class="transparent-fill foreground-stroke"/><path d="M4 9.5h16" class="transparent-fill foreground-stroke"/><path d="M10 9.5V20" class="transparent-fill foreground-stroke"/><circle cx="7" cy="6.8" r="0.7" fill="#2e3436" class="foreground-fill"/><circle cx="9.3" cy="6.8" r="0.7" fill="#2e3436" class="foreground-fill"/><path d="m13 12.8 4 2.2-4 2.2z" fill="#2e3436" class="foreground-fill"/>"##
+        jx_stroke_symbolic!(
+            r##"<rect x="4" y="4" width="16" height="16" rx="3" class="transparent-fill foreground-stroke"/><rect x="9" y="9" width="6" height="6" rx="1" class="transparent-fill foreground-stroke"/><path d="M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2" class="transparent-fill foreground-stroke"/>"##
         ),
     ),
     (
         "boreal-cat-fonts-symbolic",
-        jx_emblem_symbolic!(
-            r##"<path d="M5 20c1.5-3.5 3-9.5 4-14 1 4.5 2.5 10.5 4 14" class="transparent-fill foreground-stroke"/><path d="M6.6 14.5h4.8" class="transparent-fill foreground-stroke"/><path d="M15 5.5c.8 2 2 3.6 3.5 4.5" class="transparent-fill foreground-stroke"/><path d="M18.5 10h2.5M17 13.5h4" class="transparent-fill foreground-stroke"/>"##
+        jx_stroke_symbolic!(
+            r##"<path d="M4 20 9.5 4h1L16 20" class="transparent-fill foreground-stroke"/><path d="M6 14.5h8" class="transparent-fill foreground-stroke"/><path d="M19.5 11v9" class="transparent-fill foreground-stroke"/><path d="M17.5 15.5a2 2.5 0 1 1 0 4.5" class="transparent-fill foreground-stroke"/>"##
         ),
     ),
     (
         "boreal-cat-addons-symbolic",
-        jx_emblem_symbolic!(
-            r##"<path d="M12 4.8 5.2 8.4v7.2L12 19.2l6.8-3.6V8.4z" class="transparent-fill foreground-stroke"/><path d="M5.2 8.4 12 12l6.8-3.6" class="transparent-fill foreground-stroke"/><path d="M12 12v7.2" class="transparent-fill foreground-stroke"/><path d="M8.6 6.6 12 8.4l3.4-1.8" class="transparent-fill foreground-stroke"/><path d="M18.5 14.5h3M20 13v3" class="transparent-fill foreground-stroke"/>"##
+        jx_stroke_symbolic!(
+            r##"<path d="M12 2.5 4.5 6.8v8.4L12 19.5l7.5-4.3V6.8Z" class="transparent-fill foreground-stroke"/><path d="M4.5 6.8 12 11l7.5-4.2" class="transparent-fill foreground-stroke"/><path d="M12 11v8.5" class="transparent-fill foreground-stroke"/>"##
         ),
     ),
     (
@@ -509,7 +521,392 @@ pub const CUSTOM_SYMBOLIC_ICONS: &[(&str, &str)] = &[
     ),
 ];
 
-const ICON_BUNDLE_SENTINEL: &str = "boreal-icons-v5.ready";
+/// Generate Dark (`#282528`) or Light (`#F4ECEA`) category illustration SVG sharing clean geometry.
+macro_rules! cat_art_dark {
+    ($id:literal, $inner:expr) => {
+        (
+            concat!("boreal-art-", $id, "-dark"),
+            jx_cat_art!("#282528", "#6F6B66", $inner),
+        )
+    };
+}
+
+macro_rules! cat_art_light {
+    ($id:literal, $inner:expr) => {
+        (
+            concat!("boreal-art-", $id, "-light"),
+            jx_cat_art!("#F4ECEA", "#8F8F90", $inner),
+        )
+    };
+}
+
+macro_rules! cat_svg_games {
+    ($body:literal, $stroke:literal, $coral:literal, $gold:literal, $sky:literal) => {
+        concat!(
+            r##"<rect x="19" y="15" width="9" height="4" rx="2" fill=""##, $coral, r##"" fill-opacity="0.75"/>"##,
+            r##"<rect x="36" y="15" width="9" height="4" rx="2" fill=""##, $sky, r##"" fill-opacity="0.75"/>"##,
+            r##"<path d="M21 20h22c6.2 0 10.6 4.8 11.4 11l1 8.4c.5 4.2-2.7 7.6-6.5 7.6-2.2 0-4.1-1-5.4-2.8l-2.4-3.3a3.5 3.5 0 0 0-2.8-1.4H25.7a3.5 3.5 0 0 0-2.8 1.4l-2.4 3.3C19.2 46 17.3 47 15.1 47c-3.8 0-7-3.4-6.5-7.6l1-8.4C10.4 24.8 14.8 20 21 20Z" fill=""##, $body, r##"" stroke=""##, $stroke, r##"" stroke-width="2.2" stroke-linejoin="round"/>"##,
+            r##"<rect x="19" y="26.5" width="3" height="9" rx="1.2" fill=""##, $stroke, r##""/>"##,
+            r##"<rect x="16" y="29.5" width="9" height="3" rx="1.2" fill=""##, $stroke, r##""/>"##,
+            r##"<circle cx="43.5" cy="27.5" r="2.2" fill=""##, $coral, r##""/>"##,
+            r##"<circle cx="47.5" cy="31.5" r="2.2" fill=""##, $gold, r##""/>"##,
+            r##"<circle cx="39.5" cy="31.5" r="2.2" fill=""##, $sky, r##""/>"##,
+            r##"<circle cx="43.5" cy="35.5" r="2.2" fill=""##, $coral, r##""/>"##,
+            r##"<rect x="29" y="30" width="6" height="2.6" rx="1.3" fill=""##, $stroke, r##"" fill-opacity="0.45"/>"##
+        )
+    };
+}
+
+macro_rules! cat_svg_dev {
+    ($panel:literal, $bar:literal, $stroke:literal, $coral:literal, $gold:literal, $mint:literal, $sky:literal) => {
+        concat!(
+            r##"<rect x="10" y="13" width="44" height="38" rx="8" fill=""##,
+            $panel,
+            r##"" stroke=""##,
+            $stroke,
+            r##"" stroke-width="2"/>"##,
+            r##"<path d="M10 22h44" stroke=""##,
+            $stroke,
+            r##"" stroke-opacity="0.3" stroke-width="1.6"/>"##,
+            r##"<circle cx="16" cy="17.5" r="1.8" fill=""##,
+            $coral,
+            r##""/>"##,
+            r##"<circle cx="22" cy="17.5" r="1.8" fill=""##,
+            $gold,
+            r##""/>"##,
+            r##"<circle cx="28" cy="17.5" r="1.8" fill=""##,
+            $mint,
+            r##""/>"##,
+            r##"<path d="M23 30l-5.5 5.5L23 41" fill="none" stroke=""##,
+            $coral,
+            r##"" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>"##,
+            r##"<path d="M41 30l5.5 5.5L41 41" fill="none" stroke=""##,
+            $sky,
+            r##"" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>"##,
+            r##"<path d="M34.5 27.5L29.5 43.5" fill="none" stroke=""##,
+            $mint,
+            r##"" stroke-width="2.4" stroke-linecap="round"/>"##,
+            r##"<rect x="35" y="16" width="13" height="3" rx="1.5" fill=""##,
+            $bar,
+            r##"" fill-opacity="0.35"/>"##
+        )
+    };
+}
+
+macro_rules! cat_svg_graphics {
+    ($panel:literal, $stroke:literal, $coral:literal, $gold:literal, $mint:literal, $sky:literal) => {
+        concat!(
+            r##"<rect x="10" y="13" width="36" height="30" rx="6" fill=""##,
+            $panel,
+            r##"" stroke=""##,
+            $stroke,
+            r##"" stroke-width="2"/>"##,
+            r##"<path d="M12 40l10-12 8 8 6-6 8 10Z" fill=""##,
+            $mint,
+            r##"" fill-opacity="0.8"/>"##,
+            r##"<circle cx="21" cy="22" r="3.5" fill=""##,
+            $gold,
+            r##""/>"##,
+            r##"<path d="M22 49c5-12 18-16 28-14" fill="none" stroke=""##,
+            $coral,
+            r##"" stroke-width="2.4" stroke-linecap="round"/>"##,
+            r##"<rect x="19" y="46" width="6" height="6" rx="1.5" fill=""##,
+            $coral,
+            r##""/>"##,
+            r##"<rect x="46" y="32" width="6" height="6" rx="1.5" fill=""##,
+            $sky,
+            r##""/>"##,
+            r##"<circle cx="38" cy="20" r="8" fill=""##,
+            $coral,
+            r##"" fill-opacity="0.9"/>"##,
+            r##"<circle cx="46" cy="26" r="7" fill=""##,
+            $sky,
+            r##"" fill-opacity="0.9"/>"##
+        )
+    };
+}
+
+macro_rules! cat_svg_av {
+    ($panel:literal, $stroke:literal, $coral:literal, $gold:literal, $sky:literal) => {
+        concat!(
+            r##"<rect x="9" y="14" width="38" height="30" rx="7" fill=""##,
+            $panel,
+            r##"" stroke=""##,
+            $stroke,
+            r##"" stroke-width="2"/>"##,
+            r##"<rect x="15" y="29" width="4.2" height="9" rx="2" fill=""##,
+            $sky,
+            r##""/>"##,
+            r##"<rect x="22" y="22" width="4.2" height="16" rx="2" fill=""##,
+            $coral,
+            r##""/>"##,
+            r##"<rect x="29" y="25" width="4.2" height="13" rx="2" fill=""##,
+            $gold,
+            r##""/>"##,
+            r##"<rect x="36" y="20" width="4.2" height="18" rx="2" fill=""##,
+            $coral,
+            r##""/>"##,
+            r##"<circle cx="45" cy="42" r="10.5" fill=""##,
+            $coral,
+            r##"" stroke=""##,
+            $stroke,
+            r##"" stroke-width="1.8"/>"##,
+            r##"<polygon points="42.2,37.2 50,42 42.2,46.8" fill="#FFFFFF"/>"##
+        )
+    };
+}
+
+macro_rules! cat_svg_office {
+    ($back:literal, $front:literal, $stroke:literal, $coral:literal, $mint:literal) => {
+        concat!(
+            r##"<rect x="19" y="11" width="30" height="38" rx="5" fill=""##, $back, r##"" stroke=""##, $stroke, r##"" stroke-opacity="0.45" stroke-width="1.8"/>"##,
+            r##"<path d="M15 16h22l8 8v26a4 4 0 0 1-4 4H15a4 4 0 0 1-4-4V20a4 4 0 0 1 4-4Z" fill=""##, $front, r##"" stroke=""##, $stroke, r##"" stroke-width="2"/>"##,
+            r##"<path d="M37 16v8h8" fill="none" stroke=""##, $stroke, r##"" stroke-width="1.8" stroke-linejoin="round"/>"##,
+            r##"<path d="M18 16h6v13l-3-2.5-3 2.5V16Z" fill=""##, $coral, r##""/>"##,
+            r##"<rect x="17" y="34" width="22" height="3" rx="1.5" fill=""##, $stroke, r##"" fill-opacity="0.5"/>"##,
+            r##"<rect x="17" y="40" width="16" height="3" rx="1.5" fill=""##, $mint, r##""/>"##,
+            r##"<rect x="17" y="46" width="12" height="3" rx="1.5" fill=""##, $stroke, r##"" fill-opacity="0.35"/>"##
+        )
+    };
+}
+
+macro_rules! cat_svg_network {
+    ($fill:literal, $stroke:literal, $coral:literal, $gold:literal, $sky:literal) => {
+        concat!(
+            r##"<circle cx="32" cy="32" r="18" fill=""##,
+            $fill,
+            r##"" stroke=""##,
+            $sky,
+            r##"" stroke-width="2.2"/>"##,
+            r##"<ellipse cx="32" cy="32" rx="8.5" ry="18" fill="none" stroke=""##,
+            $sky,
+            r##"" stroke-width="1.8" stroke-opacity="0.78"/>"##,
+            r##"<path d="M14.5 28h35M14.5 36h35" stroke=""##,
+            $sky,
+            r##"" stroke-width="1.6" stroke-opacity="0.65"/>"##,
+            r##"<path d="M13 42c11 4 27-2 38-20" fill="none" stroke=""##,
+            $coral,
+            r##"" stroke-width="2.4" stroke-linecap="round"/>"##,
+            r##"<circle cx="46" cy="24" r="4" fill=""##,
+            $coral,
+            r##"" stroke=""##,
+            $stroke,
+            r##"" stroke-width="1.4"/>"##,
+            r##"<circle cx="20" cy="40" r="3" fill=""##,
+            $gold,
+            r##""/>"##
+        )
+    };
+}
+
+macro_rules! cat_svg_education {
+    ($page:literal, $stroke:literal, $coral:literal, $gold:literal, $mint:literal) => {
+        concat!(
+            r##"<path d="M32 23c-6-4-13-5-19-3v24c6-2 13-1 19 3 6-4 13-5 19-3V20c-6-2-13-1-19 3Z" fill=""##, $page, r##"" stroke=""##, $stroke, r##"" stroke-width="2" stroke-linejoin="round"/>"##,
+            r##"<path d="M32 23v24" stroke=""##, $stroke, r##"" stroke-width="2"/>"##,
+            r##"<path d="M18 28h8M18 34h8M38 28h8M38 34h6" stroke=""##, $stroke, r##"" stroke-opacity="0.45" stroke-width="2" stroke-linecap="round"/>"##,
+            r##"<polygon points="32,10 47,16.5 32,23 17,16.5" fill=""##, $coral, r##"" stroke=""##, $stroke, r##"" stroke-width="1.6" stroke-linejoin="round"/>"##,
+            r##"<circle cx="45" cy="22" r="2.2" fill=""##, $gold, r##""/>"##,
+            r##"<path d="M45 17.5v3.5" stroke=""##, $gold, r##"" stroke-width="2" stroke-linecap="round"/>"##,
+            r##"<rect x="37" y="38" width="8" height="3" rx="1.5" fill=""##, $mint, r##""/>"##
+        )
+    };
+}
+
+macro_rules! cat_svg_science {
+    ($glass:literal, $stroke:literal, $coral:literal, $mint:literal, $sky:literal) => {
+        concat!(
+            r##"<ellipse cx="32" cy="36" rx="21" ry="8" transform="rotate(-24 32 36)" fill="none" stroke=""##, $sky, r##"" stroke-opacity="0.7" stroke-width="1.8"/>"##,
+            r##"<path d="M26 13h12M28 13v10.5L16.8 43.2A4.5 4.5 0 0 0 20.8 50h22.4a4.5 4.5 0 0 0 4-6.8L36 23.5V13" fill=""##, $glass, r##"" stroke=""##, $stroke, r##"" stroke-width="2.1" stroke-linejoin="round" stroke-linecap="round"/>"##,
+            r##"<path d="M20.5 38h23l2.6 5.2A3 3 0 0 1 43.4 48H20.6a3 3 0 0 1-2.7-4.8Z" fill=""##, $mint, r##"" fill-opacity="0.88"/>"##,
+            r##"<circle cx="29" cy="43" r="2.2" fill="#FFFFFF" fill-opacity="0.7"/>"##,
+            r##"<circle cx="37" cy="41.5" r="1.5" fill="#FFFFFF" fill-opacity="0.8"/>"##,
+            r##"<circle cx="49" cy="24" r="3.4" fill=""##, $coral, r##""/>"##
+        )
+    };
+}
+
+macro_rules! cat_svg_system {
+    ($panel:literal, $stroke:literal, $coral:literal, $gold:literal, $mint:literal) => {
+        concat!(
+            r##"<rect x="12" y="12" width="40" height="40" rx="10" fill=""##,
+            $panel,
+            r##"" stroke=""##,
+            $stroke,
+            r##"" stroke-width="2"/>"##,
+            r##"<circle cx="20" cy="20" r="2.5" fill=""##,
+            $mint,
+            r##""/>"##,
+            r##"<rect x="27" y="18.5" width="17" height="3" rx="1.5" fill=""##,
+            $stroke,
+            r##"" fill-opacity="0.45"/>"##,
+            r##"<path d="M19 31h26" stroke=""##,
+            $stroke,
+            r##"" stroke-width="2.2" stroke-linecap="round" stroke-opacity="0.35"/>"##,
+            r##"<path d="M19 31h16" stroke=""##,
+            $coral,
+            r##"" stroke-width="2.6" stroke-linecap="round"/>"##,
+            r##"<circle cx="35" cy="31" r="4.2" fill=""##,
+            $coral,
+            r##"" stroke=""##,
+            $panel,
+            r##"" stroke-width="1.6"/>"##,
+            r##"<path d="M19 42h26" stroke=""##,
+            $stroke,
+            r##"" stroke-width="2.2" stroke-linecap="round" stroke-opacity="0.35"/>"##,
+            r##"<path d="M19 42h9" stroke=""##,
+            $gold,
+            r##"" stroke-width="2.6" stroke-linecap="round"/>"##,
+            r##"<circle cx="28" cy="42" r="4.2" fill=""##,
+            $gold,
+            r##"" stroke=""##,
+            $panel,
+            r##"" stroke-width="1.6"/>"##
+        )
+    };
+}
+
+macro_rules! cat_svg_fonts {
+    ($card:literal, $ink:literal, $coral:literal, $gold:literal) => {
+        concat!(
+            r##"<rect x="10" y="12" width="44" height="40" rx="8" fill=""##,
+            $card,
+            r##"" stroke=""##,
+            $ink,
+            r##"" stroke-opacity="0.22" stroke-width="1.6"/>"##,
+            r##"<line x1="12" y1="21" x2="52" y2="21" stroke=""##,
+            $gold,
+            r##"" stroke-opacity="0.45" stroke-width="1.2" stroke-dasharray="3 2"/>"##,
+            r##"<line x1="12" y1="43" x2="52" y2="43" stroke=""##,
+            $coral,
+            r##"" stroke-opacity="0.55" stroke-width="1.4"/>"##,
+            r##"<path d="M17 43L23.5 21h2.6L32.6 43M19.4 36h10.8" fill="none" stroke=""##,
+            $ink,
+            r##"" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>"##,
+            r##"<circle cx="42" cy="36.5" r="5.5" fill="none" stroke=""##,
+            $coral,
+            r##"" stroke-width="2.8"/>"##,
+            r##"<path d="M47.5 31v13a4 4 0 0 1-4 4h-2" fill="none" stroke=""##,
+            $coral,
+            r##"" stroke-width="2.8" stroke-linecap="round"/>"##
+        )
+    };
+}
+
+macro_rules! cat_svg_addons {
+    ($block1:literal, $block2:literal, $stroke:literal, $coral:literal, $mint:literal) => {
+        concat!(
+            r##"<polygon points="22,31 32,36.5 32,48.5 22,43" fill=""##, $block1, r##"" stroke=""##, $stroke, r##"" stroke-width="1.6" stroke-linejoin="round"/>"##,
+            r##"<polygon points="42,31 32,36.5 32,48.5 42,43" fill=""##, $block2, r##"" stroke=""##, $stroke, r##"" stroke-width="1.6" stroke-linejoin="round"/>"##,
+            r##"<polygon points="32,25.5 42,31 32,36.5 22,31" fill=""##, $mint, r##"" fill-opacity="0.85" stroke=""##, $stroke, r##"" stroke-width="1.6" stroke-linejoin="round"/>"##,
+            r##"<polygon points="23,16.5 32,21.5 32,31 23,26" fill=""##, $coral, r##"" fill-opacity="0.85" stroke=""##, $stroke, r##"" stroke-width="1.6" stroke-linejoin="round"/>"##,
+            r##"<polygon points="41,16.5 32,21.5 32,31 41,26" fill=""##, $coral, r##"" stroke=""##, $stroke, r##"" stroke-width="1.6" stroke-linejoin="round"/>"##,
+            r##"<polygon points="32,11.5 41,16.5 32,21.5 23,16.5" fill="#FFF3DF" fill-opacity="0.92" stroke=""##, $stroke, r##"" stroke-width="1.6" stroke-linejoin="round"/>"##
+        )
+    };
+}
+
+/// Rich full-color Dark & Light SVG artworks materialized alongside custom symbolic icons.
+pub const CUSTOM_COLOR_ARTWORKS: &[(&str, &str)] = &[
+    cat_art_dark!(
+        "games",
+        cat_svg_games!("#1E1C1F", "#FFF3DF", "#FF7055", "#F9C86B", "#9DCAFF")
+    ),
+    cat_art_light!(
+        "games",
+        cat_svg_games!("#FFFFFF", "#242122", "#C93D24", "#B86E00", "#1A5AA8")
+    ),
+    cat_art_dark!(
+        "development",
+        cat_svg_dev!(
+            "#1B191C", "#FFF3DF", "#958F86", "#FF7055", "#F9C86B", "#79DFAC", "#9DCAFF"
+        )
+    ),
+    cat_art_light!(
+        "development",
+        cat_svg_dev!(
+            "#FFFFFF", "#242122", "#525253", "#C93D24", "#B86E00", "#126642", "#14559D"
+        )
+    ),
+    cat_art_dark!(
+        "graphics",
+        cat_svg_graphics!(
+            "#1E1C1F", "#FFF3DF", "#FF7055", "#F9C86B", "#79DFAC", "#9DCAFF"
+        )
+    ),
+    cat_art_light!(
+        "graphics",
+        cat_svg_graphics!(
+            "#FFFFFF", "#242122", "#C93D24", "#B86E00", "#126642", "#14559D"
+        )
+    ),
+    cat_art_dark!(
+        "audio-video",
+        cat_svg_av!("#1B191C", "#FFF3DF", "#FF7055", "#F9C86B", "#9DCAFF")
+    ),
+    cat_art_light!(
+        "audio-video",
+        cat_svg_av!("#FFFFFF", "#242122", "#C93D24", "#B86E00", "#14559D")
+    ),
+    cat_art_dark!(
+        "office",
+        cat_svg_office!("#353134", "#1E1C1F", "#FFF3DF", "#FF7055", "#79DFAC")
+    ),
+    cat_art_light!(
+        "office",
+        cat_svg_office!("#EAE1DF", "#FFFFFF", "#242122", "#C93D24", "#126642")
+    ),
+    cat_art_dark!(
+        "network",
+        cat_svg_network!("#1A2433", "#FFF3DF", "#FF7055", "#F9C86B", "#9DCAFF")
+    ),
+    cat_art_light!(
+        "network",
+        cat_svg_network!("#E6EFFA", "#242122", "#C93D24", "#B86E00", "#14559D")
+    ),
+    cat_art_dark!(
+        "education",
+        cat_svg_education!("#1E1C1F", "#FFF3DF", "#FF7055", "#F9C86B", "#79DFAC")
+    ),
+    cat_art_light!(
+        "education",
+        cat_svg_education!("#FFFFFF", "#242122", "#C93D24", "#B86E00", "#126642")
+    ),
+    cat_art_dark!(
+        "science",
+        cat_svg_science!("#1C2229", "#FFF3DF", "#FF7055", "#79DFAC", "#9DCAFF")
+    ),
+    cat_art_light!(
+        "science",
+        cat_svg_science!("#FFFFFF", "#242122", "#C93D24", "#126642", "#14559D")
+    ),
+    cat_art_dark!(
+        "system",
+        cat_svg_system!("#1B191C", "#FFF3DF", "#FF7055", "#F9C86B", "#79DFAC")
+    ),
+    cat_art_light!(
+        "system",
+        cat_svg_system!("#FFFFFF", "#242122", "#C93D24", "#B86E00", "#126642")
+    ),
+    cat_art_dark!(
+        "fonts",
+        cat_svg_fonts!("#1B191C", "#FFF3DF", "#FF7055", "#F9C86B")
+    ),
+    cat_art_light!(
+        "fonts",
+        cat_svg_fonts!("#FFFFFF", "#242122", "#C93D24", "#B86E00")
+    ),
+    cat_art_dark!(
+        "addons",
+        cat_svg_addons!("#232024", "#353136", "#FFF3DF", "#FF7055", "#79DFAC")
+    ),
+    cat_art_light!(
+        "addons",
+        cat_svg_addons!("#EAE1DF", "#FFFFFF", "#242122", "#C93D24", "#126642")
+    ),
+];
+
+const ICON_BUNDLE_SENTINEL: &str = "boreal-icons-v6.ready";
 
 /// Materialize Boreal's custom vector icon suite into `$XDG_RUNTIME_DIR/boreal-icons-v2/hicolor/`
 /// (once per session on tmpfs; `<0.05 ms` stat check thereafter) and register it with
@@ -562,6 +959,10 @@ fn ensure_icons_materialized(base_dir: &std::path::Path) -> std::io::Result<()> 
         std::fs::write(actions_dir.join(format!("{name}.svg")), svg)?;
     }
 
+    for (name, svg) in CUSTOM_COLOR_ARTWORKS {
+        std::fs::write(actions_dir.join(format!("{name}.svg")), svg)?;
+    }
+
     std::fs::write(sentinel, b"ok\n")?;
     Ok(())
 }
@@ -569,10 +970,12 @@ fn ensure_icons_materialized(base_dir: &std::path::Path) -> std::io::Result<()> 
 /// Map legacy or curated YAML icon names onto Boreal's cohesive custom vector icon set.
 pub fn normalize_curated_icon(raw: Option<&str>) -> &'static str {
     let Some(name) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
-        return "boreal-sparkles-symbolic";
+        return "boreal-featured-symbolic";
     };
     match name {
-        "boreal-sparkles-symbolic" | "starred-symbolic" => "boreal-sparkles-symbolic",
+        "boreal-featured-symbolic" | "boreal-sparkles-symbolic" | "starred-symbolic" => {
+            "boreal-featured-symbolic"
+        }
         "boreal-verified-symbolic" | "fedora-logo-icon" | "emblem-ok-symbolic" => {
             "boreal-verified-symbolic"
         }
@@ -583,6 +986,62 @@ pub fn normalize_curated_icon(raw: Option<&str>) -> &'static str {
         "boreal-sandbox-symbolic" | "security-high-symbolic" => "boreal-sandbox-symbolic",
         _ => "boreal-explore-symbolic",
     }
+}
+
+/// Full-color SVG icon name registered in GtkIconTheme for a category showcase tile.
+pub fn category_artwork_icon_name(bucket_id: &str, dark: bool) -> &'static str {
+    let suffix = if dark { "dark" } else { "light" };
+    match (bucket_id, suffix) {
+        ("games", "dark") => "boreal-art-games-dark",
+        ("games", "light") => "boreal-art-games-light",
+        ("development", "dark") => "boreal-art-development-dark",
+        ("development", "light") => "boreal-art-development-light",
+        ("graphics", "dark") => "boreal-art-graphics-dark",
+        ("graphics", "light") => "boreal-art-graphics-light",
+        ("audio-video", "dark") => "boreal-art-audio-video-dark",
+        ("audio-video", "light") => "boreal-art-audio-video-light",
+        ("office", "dark") => "boreal-art-office-dark",
+        ("office", "light") => "boreal-art-office-light",
+        ("network", "dark") => "boreal-art-network-dark",
+        ("network", "light") => "boreal-art-network-light",
+        ("education", "dark") => "boreal-art-education-dark",
+        ("education", "light") => "boreal-art-education-light",
+        ("science", "dark") => "boreal-art-science-dark",
+        ("science", "light") => "boreal-art-science-light",
+        ("system", "dark") => "boreal-art-system-dark",
+        ("system", "light") => "boreal-art-system-light",
+        ("fonts", "dark") => "boreal-art-fonts-dark",
+        ("fonts", "light") => "boreal-art-fonts-light",
+        ("addons", "dark") => "boreal-art-addons-dark",
+        ("addons", "light") => "boreal-art-addons-light",
+        _ => "dev.boreal.Store",
+    }
+}
+
+/// Build an auto-theme-updating custom SVG artwork widget (`pixel_size x pixel_size`) for a category bucket.
+pub fn build_category_artwork_image(bucket_id: &str, pixel_size: i32) -> gtk4::Image {
+    let sm = adw::StyleManager::default();
+    let img = gtk4::Image::builder()
+        .icon_name(category_artwork_icon_name(bucket_id, sm.is_dark()))
+        .pixel_size(pixel_size)
+        .halign(gtk4::Align::Start)
+        .valign(gtk4::Align::Center)
+        .build();
+
+    let bucket = bucket_id.to_string();
+    let img_weak = img.downgrade();
+    let handler_id = sm.connect_dark_notify(move |mgr| {
+        if let Some(live) = img_weak.upgrade() {
+            live.set_icon_name(Some(category_artwork_icon_name(&bucket, mgr.is_dark())));
+        }
+    });
+    let id_cell = Rc::new(RefCell::new(Some(handler_id)));
+    img.connect_destroy(move |_| {
+        if let Some(id) = id_cell.borrow_mut().take() {
+            adw::StyleManager::default().disconnect(id);
+        }
+    });
+    img
 }
 
 /// Category-specific `(custom_icon_name, tile_tone_css_class)` for app icon tiles before/without
@@ -599,9 +1058,37 @@ pub fn app_kind_icon_and_tone_for_categories(
     kind: AppKind,
     categories: &[String],
 ) -> (&'static str, &'static str) {
+    app_kind_icon_and_tone_for_item(kind, "", categories)
+}
+
+/// Item-aware fallback icon + tone so RPM language packs, browser extensions, and
+/// subpackages are not mislabeled with a bright CLI terminal icon.
+pub fn app_kind_icon_and_tone_for_item(
+    kind: AppKind,
+    canonical_id: &str,
+    categories: &[String],
+) -> (&'static str, &'static str) {
+    let lower_id = canonical_id.to_ascii_lowercase();
+    if lower_id.contains("langpack") || lower_id.contains("-l10n") || lower_id.contains("-i18n") {
+        return ("boreal-globe-symbolic", "tile-tone-info");
+    }
+    if lower_id.contains("browserpass")
+        || lower_id.contains("-extension")
+        || lower_id.contains("-plugin")
+    {
+        return ("boreal-cat-addons-symbolic", "tile-tone-success");
+    }
     match kind {
-        AppKind::CliCurated | AppKind::CliTool | AppKind::Console => {
-            ("boreal-terminal-symbolic", "tile-tone-accent")
+        AppKind::CliCurated => ("boreal-terminal-symbolic", "tile-tone-accent"),
+        AppKind::CliTool | AppKind::Console => {
+            if !lower_id.is_empty()
+                && (lower_id.starts_with("rpm:")
+                    && (lower_id.ends_with("-doc") || lower_id.ends_with("-docs")))
+            {
+                ("boreal-doc-symbolic", "tile-tone-neutral")
+            } else {
+                ("boreal-terminal-symbolic", "tile-tone-accent")
+            }
         }
         AppKind::Font => ("boreal-cat-fonts-symbolic", "tile-tone-info"),
         AppKind::Addon | AppKind::ShellExtension => {
@@ -667,6 +1154,7 @@ mod tests {
         assert!(BOREAL_APP_ICON_SVG.contains("<svg"));
         assert!(BOREAL_APP_ICON_SVG.contains("</svg>"));
         assert!(CUSTOM_SYMBOLIC_ICONS.len() >= 40);
+        assert_eq!(CUSTOM_COLOR_ARTWORKS.len(), 22);
 
         for (name, svg) in CUSTOM_SYMBOLIC_ICONS {
             assert!(
@@ -679,6 +1167,17 @@ mod tests {
             );
         }
 
+        for (name, svg) in CUSTOM_COLOR_ARTWORKS {
+            assert!(
+                !name.ends_with("-symbolic"),
+                "color artwork '{name}' must not end with -symbolic"
+            );
+            assert!(
+                svg.starts_with("<svg") && svg.trim_end().ends_with("</svg>"),
+                "artwork '{name}' is not a valid SVG document"
+            );
+        }
+
         let tmp = std::env::temp_dir().join(format!("boreal-icons-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         ensure_icons_materialized(&tmp).expect("materialize custom icons");
@@ -688,6 +1187,10 @@ mod tests {
         );
         assert!(
             tmp.join("hicolor/scalable/actions/boreal-explore-symbolic.svg")
+                .is_file()
+        );
+        assert!(
+            tmp.join("hicolor/scalable/actions/boreal-art-games-dark.svg")
                 .is_file()
         );
         let _ = std::fs::remove_dir_all(&tmp);

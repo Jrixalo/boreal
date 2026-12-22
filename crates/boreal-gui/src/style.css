@@ -8,20 +8,24 @@
 
 /* ==================== Window & Dialog Backdrop ==================== */
 
-window.jx,
-window.jx.background,
-dialog.jx,
 .jx {
-  background-color: @jx_canvas;
   color: @jx_ink;
   font-family: "Adwaita Sans", "Inter", "Noto Sans", sans-serif;
 }
 
 window.jx,
 window.jx.background {
+  background-color: @jx_canvas;
   background-image:
     radial-gradient(ellipse 68% 54% at 12% 6%, @jx_glow_warm, transparent 70%),
     radial-gradient(ellipse 60% 52% at 88% 88%, @jx_glow_accent, transparent 72%);
+}
+
+.jx floating-sheet,
+.jx dialog > contents,
+window.jx dialog .background {
+  background-color: @jx_surface;
+  color: @jx_ink;
 }
 
 /* ==================== HeaderBar, Window Controls & Sidebar Chrome ==================== */
@@ -673,6 +677,84 @@ window.jx.background {
 .jx .boreal-filter-chip:checked {
   background-color: @jx_accent;
   color: @jx_on_accent;
+}
+
+/* ==================== Category Showcase Bento & Drill-Down Banner ==================== */
+
+.jx .cat-showcase-card {
+  background-color: @jx_surface;
+  color: @jx_ink;
+  border: 1px solid alpha(@jx_border, 0.24);
+  border-radius: 16px;
+  padding: 15px 16px;
+  transition: background-color 120ms ease, border-color 120ms ease, box-shadow 180ms ease;
+}
+
+.jx .cat-showcase-card.cat-tone-coral {
+  background-image: radial-gradient(circle at 12% 14%, alpha(@jx_accent, 0.11), transparent 62%);
+}
+
+.jx .cat-showcase-card.cat-tone-sky {
+  background-image: radial-gradient(circle at 12% 14%, alpha(@jx_info, 0.10), transparent 62%);
+}
+
+.jx .cat-showcase-card.cat-tone-mint {
+  background-image: radial-gradient(circle at 12% 14%, alpha(@jx_success, 0.10), transparent 62%);
+}
+
+.jx .cat-showcase-card.cat-tone-amber {
+  background-image: radial-gradient(circle at 12% 14%, alpha(@jx_warning, 0.10), transparent 62%);
+}
+
+.jx .cat-showcase-card.cat-tone-slate {
+  background-image: radial-gradient(circle at 12% 14%, alpha(@jx_ink, 0.045), transparent 62%);
+}
+
+.jx .boreal-card-button:hover .cat-showcase-card {
+  border-color: alpha(@jx_accent, 0.56);
+  background-color: mix(@jx_surface, @jx_ink, 0.025);
+  box-shadow: 0 8px 22px @jx_shadow;
+}
+
+.jx .cat-count-pill {
+  background-color: @jx_raised;
+  color: @jx_muted;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-feature-settings: "tnum" 1;
+}
+
+.jx .boreal-card-button:hover .cat-count-pill {
+  background-color: @jx_soft;
+  color: @jx_accent;
+}
+
+.jx .cat-preview-strip {
+  margin-top: 2px;
+  padding-top: 10px;
+  border-top: 1px solid alpha(@jx_border, 0.16);
+}
+
+.jx .cat-font-specimen {
+  background-color: @jx_raised;
+  border: 1px solid alpha(@jx_border, 0.24);
+  border-radius: 10px;
+  padding: 4px 10px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  color: @jx_ink;
+}
+
+.jx .boreal-cat-banner {
+  background-color: @jx_surface;
+  background-image: linear-gradient(125deg, alpha(@jx_accent, 0.11), alpha(@jx_soft, 0.36) 44%, transparent 90%);
+  color: @jx_ink;
+  border: 1px solid alpha(@jx_border, 0.28);
+  border-radius: 16px;
+  padding: 16px 18px;
 }
 
 /* ==================== Progress Bars & Storage Footprint ==================== */

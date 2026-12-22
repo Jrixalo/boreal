@@ -1,4 +1,4 @@
-//! Boreal — Native Fedora Linux App Store & Lifecycle Cockpit (`/usr/bin/boreal-gui`).
+//! Boreal — Software Store for Fedora Linux (`/usr/bin/boreal-gui`).
 //!
 //! Cold-Start & Hybrid GPU Contract:
 //! - Line 1 of `fn main()` calls `boreal_media::apply_pre_gtk_gpu_policy()` synchronously

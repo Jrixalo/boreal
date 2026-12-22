@@ -643,6 +643,16 @@ fn load_detail_bundle_bg(
         .into_iter()
         .partition(|p| p.source == "portal_runtime" || p.perm_category == "portal");
 
+    let toolkit_hint = app.categories.iter().find_map(|c| {
+        if c.eq_ignore_ascii_case("GTK") {
+            Some("gtk3")
+        } else if c.eq_ignore_ascii_case("Qt") {
+            Some("qt6")
+        } else {
+            None
+        }
+    });
+
     let assessment = assess_trust(&TrustInput {
         source_kind,
         app_kind: app.app_kind,
@@ -674,6 +684,7 @@ fn load_detail_bundle_bg(
         wayland: WaylandFitInput {
             app_kind: Some(app.app_kind),
             static_perms: &static_perms,
+            toolkit_hint,
             ..Default::default()
         },
         has_root_install_scripts: matches!(
@@ -1120,7 +1131,7 @@ fn build_four_pillar_strip(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> g
         .spacing(6)
         .build();
 
-    section.append(&jx_section_overline("TRUST & HARDWARE FIT"));
+    section.append(&jx_section_overline("TRUST & COMPATIBILITY"));
 
     let strip = gtk4::FlowBox::builder()
         .selection_mode(gtk4::SelectionMode::None)
@@ -1133,7 +1144,7 @@ fn build_four_pillar_strip(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> g
         .build();
     strip.set_accessible_role(gtk4::AccessibleRole::Group);
     strip.update_property(&[gtk4::accessible::Property::Label(
-        "Four-Pillar Trust and Hardware Fit Strip",
+        "Trust and Hardware Fit Summary",
     )]);
 
     let a = &bundle.assessment;
@@ -1162,6 +1173,13 @@ fn build_four_pillar_strip(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> g
         "pill-safe"
     };
 
+    let conf_display =
+        if a.confinement == ConfinementTier::UnsandboxedHost || a.confinement_holes.is_empty() {
+            conf_lbl.to_string()
+        } else {
+            format!("{conf_lbl} ({})", a.confinement_holes.len())
+        };
+
     let pillars = [
         (
             "Provenance",
@@ -1173,7 +1191,7 @@ fn build_four_pillar_strip(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> g
         (
             "Confinement",
             "boreal-sandbox-symbolic",
-            format!("{conf_lbl} ({})", a.confinement_holes.len()),
+            conf_display,
             conf_css,
             1u8,
         ),
@@ -1256,10 +1274,10 @@ fn open_trust_pillar_dialog(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>, pil
         .build();
 
     let title = match pillar_idx {
-        0 => "Pillar 1 · Provenance & Build Integrity",
-        1 => "Pillar 2 · Capability Nutrition Card",
-        2 => "Pillar 3 · Health & Anti-Features",
-        _ => "Pillar 4 · Desktop & Hardware Fit",
+        0 => "Source & Build Verification",
+        1 => "Sandbox & Permissions",
+        2 => "Maintenance & Notices",
+        _ => "Display & GPU Support",
     };
 
     match pillar_idx {
@@ -1297,7 +1315,7 @@ fn open_trust_pillar_dialog(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>, pil
             let g_conf = plain_pref_group(
                 a.confinement.label(),
                 Some(
-                    "Boreal strictly enforces the Anti-Paradox Law: unsandboxed host packages never outrank sandboxed Flatpaks.",
+                    "Sandboxed Flatpak packages rank ahead of unsandboxed host packages at matching trust levels.",
                 ),
             );
 
@@ -1866,57 +1884,38 @@ fn build_tab_overview(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::
         ));
     }
 
-    // Quick Lifecycle Actions (Launch, gated dGPU Launch, Open Config Folder)
+    // Desktop Integration (hybrid dGPU launch & user config folder — primary Launch lives in the hero)
     if bundle.is_installed {
-        let actions_group = plain_pref_group("App Lifecycle Actions", None);
+        let actions_group = plain_pref_group("Desktop Integration", None);
 
-        if !is_cli_only(bundle.app.app_kind) {
-            let launch_sub = if bundle.has_hybrid_dgpu {
-                "Start using default desktop graphics or discrete GPU via switcherooctl"
-            } else {
-                "Start application using desktop launcher"
-            };
-            let row_launch = plain_action_row("Launch Application", Some(launch_sub));
-            row_icon(&row_launch, "boreal-launch-symbolic");
-            let btn_run = gtk4::Button::builder()
-                .label("Launch")
+        if !is_cli_only(bundle.app.app_kind) && bundle.has_hybrid_dgpu {
+            let row_dgpu = plain_action_row(
+                "Launch on Discrete GPU",
+                Some("Offload rendering onto your discrete GPU via switcherooctl"),
+            );
+            row_icon(&row_dgpu, "boreal-gpu-symbolic");
+            let btn_dgpu = gtk4::Button::builder()
+                .label("Launch on dGPU")
                 .valign(gtk4::Align::Center)
-                .tooltip_text(format!("Launch {}", bundle.app.display_name))
-                .css_classes(["suggested-action"])
+                .tooltip_text("Launch on discrete GPU using switcherooctl")
+                .css_classes(["jx-btn-secondary"])
                 .build();
-            btn_run.update_property(&[gtk4::accessible::Property::Label(&format!(
-                "Launch {}",
+            btn_dgpu.update_property(&[gtk4::accessible::Property::Label(&format!(
+                "Launch {} on discrete GPU",
                 bundle.app.display_name
             ))]);
             {
                 let ctx = Rc::clone(ctx);
                 let b = Rc::clone(bundle);
-                btn_run.connect_clicked(move |_| launch_app(&ctx, &b, false));
+                btn_dgpu.connect_clicked(move |_| launch_app(&ctx, &b, true));
             }
-            if bundle.has_hybrid_dgpu {
-                let btn_dgpu = gtk4::Button::builder()
-                    .label("Launch on dGPU")
-                    .valign(gtk4::Align::Center)
-                    .tooltip_text("Launch on discrete GPU using switcherooctl")
-                    .build();
-                btn_dgpu.update_property(&[gtk4::accessible::Property::Label(&format!(
-                    "Launch {} on discrete GPU",
-                    bundle.app.display_name
-                ))]);
-                {
-                    let ctx = Rc::clone(ctx);
-                    let b = Rc::clone(bundle);
-                    btn_dgpu.connect_clicked(move |_| launch_app(&ctx, &b, true));
-                }
-                row_launch.add_suffix(&btn_dgpu);
-            }
-            row_launch.add_suffix(&btn_run);
-            actions_group.add(&row_launch);
+            row_dgpu.add_suffix(&btn_dgpu);
+            actions_group.add(&row_dgpu);
         }
 
         let cfg_dir = bundle.config_dir.clone();
         let cfg_display = cfg_dir.display().to_string();
-        let row_cfg = plain_action_row("Open Configuration & Data Folder", Some(&cfg_display));
+        let row_cfg = plain_action_row("Configuration & Data Folder", Some(&cfg_display));
         row_icon(&row_cfg, "boreal-folder-symbolic");
         let btn_open_cfg = gtk4::Button::builder()
             .label("Open Folder")
@@ -3683,7 +3682,7 @@ fn build_tab_versions(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::
                                 target_key: key_bg,
                                 pref_kind: "pin_version".to_string(),
                                 pref_value: val_bg,
-                                reason: "Pinned from Boreal GUI Lifecycle Cockpit".to_string(),
+                                reason: "Pinned in Boreal".to_string(),
                                 created_at: jiff::Timestamp::now().as_second(),
                                 expires_at: None,
                             };

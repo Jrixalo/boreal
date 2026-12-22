@@ -100,9 +100,7 @@ pub fn build_installed_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
     );
     title_col.append(
         &gtk4::Label::builder()
-            .label(
-                "Unified library across Flatpak, Fedora RPM, Homebrew, AppImages, and CLI tools.",
-            )
+            .label("Manage Flatpaks, Fedora RPMs, Homebrew tools, AppImages, and CLI packages.")
             .xalign(0.0)
             .wrap(true)
             .wrap_mode(gtk4::pango::WrapMode::WordChar)

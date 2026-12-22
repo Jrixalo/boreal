@@ -1,24 +1,24 @@
-# Boreal Curated Storefront — Privacy & Security Essentials (100% FOSS & Fedora Legal Compliant)
+# Boreal Storefront — Privacy & Security
 schema_version: 1
 id: privacy
 title: "Privacy & Security"
-subtitle: "Auditable open-source cryptography, encrypted backups, and strict-sandbox apps"
+subtitle: "Open-source cryptography, encrypted backups, and private messaging"
 icon: "security-high-symbolic"
 order: 50
 audience: all
 
 hero:
   app_id: "org.keepassxc.KeePassXC"
-  headline: "Privacy Without Compromise"
-  tagline: "Open-source password managers, end-to-end encrypted messaging, and zero-telemetry backups"
+  headline: "Privacy & Security"
+  tagline: "Local password vaults, encrypted messaging, and client-side deduplicated backups"
   accent_color: "#26a269"
 
 sections:
   - id: privacy-essentials-stack
-    title: "Privacy Essentials Starter Stack"
-    subtitle: "Offline-first credential vaults, 2FA authenticators, and encrypted file sharing"
+    title: "Vaults, 2FA & Metadata Hygiene"
+    subtitle: "Offline password storage, authenticators, and encrypted file sharing"
     layout: starter_stack
-    badge: "Zero Telemetry"
+    badge: "Offline-First"
     apps:
       - org.keepassxc.KeePassXC
       - com.belmoussaoui.Authenticator

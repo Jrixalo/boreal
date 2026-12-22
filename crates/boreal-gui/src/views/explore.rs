@@ -11,17 +11,19 @@
 //! - Single unified empty-catalog `jx_empty_state` card with `"Sync Software Catalog"` primary CTA
 //! - Reusable live Search Results page with explicit error callout (`jx_alert("danger", ...)`).
 
-use crate::icons::normalize_curated_icon;
+use crate::icons::{build_category_artwork_image, normalize_curated_icon};
 use crate::state::{
     AppContext, CuratedSection, CuratedTab, curated_watch_dirs, load_curated_tabs_for_paths,
     primary_source_badge, source_mask_labels, trust_tier_badge,
 };
 use crate::views::detail::open_app_detail;
 use crate::views::widgets::{
-    build_app_icon_tile, build_home_card, build_pill, build_search_hit_card, jx_alert,
-    jx_empty_state, jx_section_overline,
+    apply_safe_ellipsize, build_app_icon_tile, build_home_card, build_pill, build_search_hit_card,
+    jx_alert, jx_empty_state, jx_section_overline,
 };
-use boreal_core::{CATEGORY_BUCKETS, HomeCardDto, SearchFilters, SearchHit, source_bits};
+use boreal_core::{
+    CATEGORY_BUCKETS, CategoryShowcase, HomeCardDto, SearchFilters, SearchHit, source_bits,
+};
 use gtk4::gio;
 use gtk4::glib;
 use gtk4::prelude::*;
@@ -507,20 +509,41 @@ pub fn build_explore_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
                     btn.set_active(true);
                 }
 
-                let active_tab_id = Rc::clone(&active_tab_id);
-                let render_explore = Rc::clone(&render_explore);
-                let clear_silent = Rc::clone(&clear_silent);
-                let rebuilding = Rc::clone(&rebuilding_tabs);
-                btn.connect_toggled(move |b| {
-                    if rebuilding.get() {
-                        return;
-                    }
-                    if b.is_active() {
-                        *active_tab_id.borrow_mut() = "categories".to_string();
-                        clear_silent();
-                        render_explore();
-                    }
-                });
+                {
+                    let active_tab_id = Rc::clone(&active_tab_id);
+                    let render_explore = Rc::clone(&render_explore);
+                    let clear_silent = Rc::clone(&clear_silent);
+                    let rebuilding = Rc::clone(&rebuilding_tabs);
+                    btn.connect_toggled(move |b| {
+                        if rebuilding.get() {
+                            return;
+                        }
+                        if b.is_active() {
+                            *active_tab_id.borrow_mut() = "categories".to_string();
+                            clear_silent();
+                            render_explore();
+                        }
+                    });
+                }
+
+                // Clicking Categories again while inside a drilled-down category resets back to the grid.
+                {
+                    let active_tab_id = Rc::clone(&active_tab_id);
+                    let render_explore = Rc::clone(&render_explore);
+                    let read_filters = Rc::clone(&read_filters);
+                    let clear_silent = Rc::clone(&clear_silent);
+                    let rebuilding = Rc::clone(&rebuilding_tabs);
+                    btn.connect_clicked(move |b| {
+                        if rebuilding.get() {
+                            return;
+                        }
+                        if b.is_active() && read_filters().is_any_active() {
+                            *active_tab_id.borrow_mut() = "categories".to_string();
+                            clear_silent();
+                            render_explore();
+                        }
+                    });
+                }
 
                 tab_bar.append(&btn);
             }
@@ -801,9 +824,9 @@ fn render_curated_tab(
             .build();
 
         let eyebrow_txt = if tab.id == "featured" || tab.title.eq_ignore_ascii_case("featured") {
-            "EDITOR'S SHOWCASE".to_string()
+            "SPOTLIGHT".to_string()
         } else {
-            format!("FEATURED · {}", tab.title.to_uppercase())
+            tab.title.to_uppercase()
         };
         text_col.append(&jx_section_overline(&eyebrow_txt));
 
@@ -833,11 +856,13 @@ fn render_curated_tab(
                 .spacing(6)
                 .margin_top(4)
                 .build();
-            badges.append(&build_pill(&hcard.display_name, "pill-accent", None));
             let (tier_txt, tier_css, _) = trust_tier_badge(hcard.trust_tier);
             badges.append(&build_pill(tier_txt, tier_css, None));
             let (src_txt, _) = primary_source_badge(&hcard.primary_source);
             badges.append(&build_pill(src_txt, "pill-muted", None));
+            if hcard.installed {
+                badges.append(&build_pill("Installed", "pill-safe", None));
+            }
             text_col.append(&badges);
         }
 
@@ -911,9 +936,9 @@ fn render_curated_tab(
             let flow = append_cards_section(
                 ctx,
                 container,
-                Some("CURATED"),
-                "Recommended Applications",
-                "Curated Fedora & Flathub Essentials",
+                Some("FEATURED"),
+                "Picked for Fedora",
+                "",
                 None,
                 &initial_cards,
             );
@@ -968,9 +993,9 @@ fn render_curated_tab(
             append_cards_section(
                 ctx,
                 container,
-                Some("CURATED"),
-                "Recommended Applications",
-                "Curated Fedora & Flathub Essentials",
+                Some("FEATURED"),
+                "Picked for Fedora",
+                "",
                 None,
                 &unique_cached,
             );
@@ -991,8 +1016,8 @@ fn render_curated_tab(
         let ctx_sync = Rc::clone(ctx);
         let empty = jx_empty_state(
             "boreal-filter-symbolic",
-            "No Indexed Apps in This Category",
-            "None of the curated applications in this category are present in your local catalog yet. Sync the catalog to refresh repository metadata.",
+            "Nothing Indexed Here Yet",
+            "Sync the software catalog to populate repository metadata for this tab.",
             Some((
                 "Sync Software Catalog",
                 Box::new(move || ctx_sync.trigger_catalog_sync()),
@@ -1197,11 +1222,140 @@ fn append_cards_section(
     flow
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CategorySort {
+    Popular,
+    NameAsc,
+    InstalledFirst,
+}
+
+fn category_copy(bucket_id: &str) -> (&'static str, &'static str) {
+    match bucket_id {
+        "games" => ("Action, indie, board games & emulators", "cat-tone-coral"),
+        "development" => ("IDEs, compilers, containers & databases", "cat-tone-sky"),
+        "graphics" => ("3D, vector art, painting & RAW photo", "cat-tone-mint"),
+        "audio-video" => ("DAWs, video editing, players & capture", "cat-tone-coral"),
+        "office" => ("Writing, spreadsheets, PDFs & notes", "cat-tone-slate"),
+        "network" => ("Browsers, mail, Matrix, SSH & transfers", "cat-tone-sky"),
+        "system" => (
+            "Terminals, monitors, disks & virtualization",
+            "cat-tone-slate",
+        ),
+        "science" => ("Plotting, CAD, math & simulations", "cat-tone-sky"),
+        "education" => ("Languages, music & reference tools", "cat-tone-mint"),
+        "fonts" => ("Typefaces, UI families & monospace fonts", "cat-tone-amber"),
+        "addons" => ("Extensions, codecs & application plugins", "cat-tone-mint"),
+        _ => ("Indexed Fedora and Flathub software", "cat-tone-slate"),
+    }
+}
+
+fn format_count(n: i64) -> String {
+    let s = n.abs().to_string();
+    let mut out = String::with_capacity(s.len() + 3);
+    for (i, ch) in s.chars().rev().enumerate() {
+        if i > 0 && i % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    if n < 0 {
+        out.push('-');
+    }
+    out.chars().rev().collect()
+}
+
 fn build_filtered_header(
+    category_id: Option<&str>,
     count: Option<usize>,
     on_reset: &Option<Rc<dyn Fn()>>,
     title: Option<&str>,
+    sort_dropdown: Option<&gtk4::DropDown>,
 ) -> gtk4::Box {
+    if let Some(cat_id) = category_id {
+        let (desc, _) = category_copy(cat_id);
+        let banner = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Horizontal)
+            .spacing(16)
+            .css_classes(["boreal-cat-banner"])
+            .build();
+
+        let artwork = build_category_artwork_image(cat_id, 52);
+        banner.append(&artwork);
+
+        let text_col = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .spacing(4)
+            .hexpand(true)
+            .valign(gtk4::Align::Center)
+            .build();
+
+        let top_meta = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Horizontal)
+            .spacing(8)
+            .build();
+        top_meta.append(&jx_section_overline("CATEGORY"));
+        if let Some(n) = count {
+            let pill_text = if n == 1 {
+                "1 app".to_string()
+            } else {
+                format!("{} apps", format_count(n as i64))
+            };
+            top_meta.append(&build_pill(&pill_text, "pill-accent", None));
+        }
+        text_col.append(&top_meta);
+
+        let title_lbl = gtk4::Label::builder()
+            .label(title.unwrap_or("Category"))
+            .xalign(0.0)
+            .wrap(true)
+            .wrap_mode(gtk4::pango::WrapMode::WordChar)
+            .css_classes(["title-2"])
+            .build();
+        text_col.append(&title_lbl);
+
+        text_col.append(
+            &gtk4::Label::builder()
+                .label(desc)
+                .xalign(0.0)
+                .wrap(true)
+                .wrap_mode(gtk4::pango::WrapMode::WordChar)
+                .css_classes(["jx-editorial"])
+                .build(),
+        );
+        banner.append(&text_col);
+
+        let controls = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Horizontal)
+            .spacing(8)
+            .valign(gtk4::Align::Center)
+            .build();
+        if let Some(dd) = sort_dropdown {
+            controls.append(dd);
+        }
+        if let Some(reset_cb) = on_reset {
+            let back_inner = gtk4::Box::builder()
+                .orientation(gtk4::Orientation::Horizontal)
+                .spacing(6)
+                .build();
+            back_inner.append(&gtk4::Image::from_icon_name("boreal-back-symbolic"));
+            back_inner.append(&gtk4::Label::new(Some("All Categories")));
+            let back_btn = gtk4::Button::builder()
+                .child(&back_inner)
+                .valign(gtk4::Align::Center)
+                .css_classes(["jx-btn-secondary"])
+                .tooltip_text("Return to categories overview")
+                .build();
+            back_btn.update_property(&[gtk4::accessible::Property::Label(
+                "Return to categories overview",
+            )]);
+            let cb = Rc::clone(reset_cb);
+            back_btn.connect_clicked(move |_| cb());
+            controls.append(&back_btn);
+        }
+        banner.append(&controls);
+        return banner;
+    }
+
     let header_wrap = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(8)
@@ -1214,8 +1368,6 @@ fn build_filtered_header(
         .spacing(12)
         .build();
 
-    // Back affordance: returns to the Categories grid (or curated view) by
-    // clearing filters — same action as Reset, but discoverable from the title row.
     if let Some(reset_cb) = on_reset {
         let back_inner = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Horizontal)
@@ -1227,9 +1379,9 @@ fn build_filtered_header(
             .child(&back_inner)
             .valign(gtk4::Align::Center)
             .css_classes(["jx-btn-secondary"])
-            .tooltip_text("Back to categories")
+            .tooltip_text("Clear filters")
             .build();
-        back_btn.update_property(&[gtk4::accessible::Property::Label("Back to categories")]);
+        back_btn.update_property(&[gtk4::accessible::Property::Label("Clear filters")]);
         let cb = Rc::clone(reset_cb);
         back_btn.connect_clicked(move |_| cb());
         hdr_row.append(&back_btn);
@@ -1249,9 +1401,13 @@ fn build_filtered_header(
         let pill_text = if n == 1 {
             "1 result".to_string()
         } else {
-            format!("{n} results")
+            format!("{} results", format_count(n as i64))
         };
         hdr_row.append(&build_pill(&pill_text, "pill-accent", None));
+    }
+
+    if let Some(dd) = sort_dropdown {
+        hdr_row.append(dd);
     }
 
     if let Some(reset_cb) = on_reset {
@@ -1261,7 +1417,7 @@ fn build_filtered_header(
             .css_classes(["flat"])
             .build();
         reset_btn.update_property(&[gtk4::accessible::Property::Label(
-            "Clear all catalog filters and return to curated view",
+            "Clear all catalog filters and return",
         )]);
         let cb = Rc::clone(reset_cb);
         reset_btn.connect_clicked(move |_| cb());
@@ -1281,17 +1437,22 @@ fn render_filtered_results(
     expected_epoch: u64,
     on_reset: Option<Rc<dyn Fn()>>,
 ) {
-    let header_title: Option<String> = selection
+    let cat_id_opt = selection
         .search_filters
         .category
         .as_deref()
         .and_then(boreal_core::bucket_for_category)
-        .map(|b| b.label.to_string());
+        .map(|b| (b.id.to_string(), b.label.to_string()));
+    let cat_id_ref = cat_id_opt.as_ref().map(|(id, _)| id.as_str());
+    let header_title = cat_id_opt.as_ref().map(|(_, lbl)| lbl.as_str());
+
     clear_box(container);
     container.append(&build_filtered_header(
+        cat_id_ref,
         None,
         &on_reset,
-        header_title.as_deref(),
+        header_title,
+        None,
     ));
 
     let loading_row = gtk4::Box::builder()
@@ -1308,7 +1469,7 @@ fn render_filtered_results(
         .height_request(20)
         .build();
     let loading_lbl = gtk4::Label::builder()
-        .label("Filtering catalog…")
+        .label("Loading catalog…")
         .xalign(0.0)
         .css_classes(["jx-editorial"])
         .build();
@@ -1342,92 +1503,152 @@ fn render_filtered_results(
             return;
         }
         clear_box(&container);
+        let cat_id_ref = cat_id_opt.as_ref().map(|(id, _)| id.as_str());
+        let header_title = cat_id_opt.as_ref().map(|(_, lbl)| lbl.as_str());
 
         match result {
             Ok(mut hits) => {
-                // No silent truncation: the header shows the true total and paging
-                // reveals the rest ("Show more" appends the next chunk).
                 apply_source_mask_filters(&mut hits, flatpak_only, rpm_only, usize::MAX);
                 let total = hits.len();
-                container.append(&build_filtered_header(Some(total), &on_reset, header_title.as_deref()));
+
+                let sort_model = gtk4::StringList::new(&["Popular", "Name A–Z", "Installed First"]);
+                let sort_dd = gtk4::DropDown::builder()
+                    .model(&sort_model)
+                    .selected(0)
+                    .valign(gtk4::Align::Center)
+                    .tooltip_text("Sort applications")
+                    .build();
+                sort_dd.update_property(&[gtk4::accessible::Property::Label("Sort applications")]);
+
+                container.append(&build_filtered_header(
+                    cat_id_ref,
+                    Some(total),
+                    &on_reset,
+                    header_title,
+                    (!hits.is_empty()).then_some(&sort_dd),
+                ));
 
                 if !hits.is_empty() {
                     const PAGE_SIZE: usize = 60;
-                    let flow = gtk4::FlowBox::builder()
-                        .selection_mode(gtk4::SelectionMode::None)
-                        .column_spacing(10)
-                        .row_spacing(10)
-                        .homogeneous(true)
-                        .max_children_per_line(3)
-                        .min_children_per_line(1)
+                    let base_hits: Rc<Vec<SearchHit>> = Rc::new(hits);
+                    let list_area = gtk4::Box::builder()
+                        .orientation(gtk4::Orientation::Vertical)
+                        .spacing(12)
                         .build();
+                    container.append(&list_area);
 
-                    let shown = Rc::new(Cell::new(0usize));
-                    #[allow(clippy::type_complexity)]
-                    let append_page: Rc<dyn Fn(&gtk4::FlowBox, usize) -> usize> = Rc::new({
-                        let flow_w = flow.downgrade();
+                    let render_sorted: Rc<dyn Fn(CategorySort)> = {
                         let ctx_w = Rc::clone(&ctx);
-                        let hits_c: Rc<Vec<SearchHit>> = Rc::new(hits.clone());
-                        let shown_c = Rc::clone(&shown);
-                        move |flow: &gtk4::FlowBox, from: usize| -> usize {
-                            let mut added = 0usize;
-                            for hit in hits_c.iter().skip(from).take(PAGE_SIZE) {
-                                let ctx_c = Rc::clone(&ctx_w);
-                                let card = build_search_hit_card(&ctx_w, hit, move |id| {
-                                    open_app_detail(&ctx_c, &id);
+                        let area_w = list_area.downgrade();
+                        let hits_orig = Rc::clone(&base_hits);
+                        Rc::new(move |sort_mode: CategorySort| {
+                            let Some(area) = area_w.upgrade() else {
+                                return;
+                            };
+                            clear_box(&area);
+
+                            let mut sorted = (*hits_orig).clone();
+                            match sort_mode {
+                                CategorySort::Popular => {}
+                                CategorySort::NameAsc => sorted.sort_by(|a, b| {
+                                    a.display_name
+                                        .to_ascii_lowercase()
+                                        .cmp(&b.display_name.to_ascii_lowercase())
+                                }),
+                                CategorySort::InstalledFirst => sorted.sort_by(|a, b| {
+                                    (b.installed_mask != 0).cmp(&(a.installed_mask != 0))
+                                }),
+                            }
+                            let sorted_rc = Rc::new(sorted);
+
+                            let flow = gtk4::FlowBox::builder()
+                                .selection_mode(gtk4::SelectionMode::None)
+                                .column_spacing(10)
+                                .row_spacing(10)
+                                .homogeneous(true)
+                                .max_children_per_line(3)
+                                .min_children_per_line(1)
+                                .build();
+
+                            let shown = Rc::new(Cell::new(0usize));
+                            #[allow(clippy::type_complexity)]
+                            let append_page: Rc<dyn Fn(&gtk4::FlowBox, usize) -> usize> = Rc::new({
+                                let ctx_w2 = Rc::clone(&ctx_w);
+                                let hits_c = Rc::clone(&sorted_rc);
+                                let shown_c = Rc::clone(&shown);
+                                move |flow: &gtk4::FlowBox, from: usize| -> usize {
+                                    let mut added = 0usize;
+                                    for hit in hits_c.iter().skip(from).take(PAGE_SIZE) {
+                                        let ctx_c = Rc::clone(&ctx_w2);
+                                        let card = build_search_hit_card(&ctx_w2, hit, move |id| {
+                                            open_app_detail(&ctx_c, &id);
+                                        });
+                                        flow.insert(&card, -1);
+                                        added += 1;
+                                    }
+                                    shown_c.set(from + added);
+                                    added
+                                }
+                            });
+                            append_page(&flow, 0);
+                            area.append(&flow);
+
+                            if total > PAGE_SIZE {
+                                let remaining_lbl = gtk4::Label::new(Some(&format!(
+                                    "Showing {} of {}",
+                                    shown.get(),
+                                    format_count(total as i64)
+                                )));
+                                remaining_lbl.add_css_class("dim-label");
+                                remaining_lbl.add_css_class("caption");
+                                remaining_lbl.set_halign(gtk4::Align::Center);
+
+                                let more_btn = gtk4::Button::builder()
+                                    .label(format!("Show more ({})", total - shown.get()))
+                                    .halign(gtk4::Align::Center)
+                                    .css_classes(["jx-btn-secondary"])
+                                    .build();
+                                let flow_w = flow.downgrade();
+                                let shown_c = Rc::clone(&shown);
+                                let append_c = Rc::clone(&append_page);
+                                let lbl_w = remaining_lbl.downgrade();
+                                let hits_len = total;
+                                more_btn.connect_clicked(move |btn| {
+                                    let Some(f) = flow_w.upgrade() else { return };
+                                    let from = shown_c.get();
+                                    let added = append_c(&f, from);
+                                    if let Some(lbl) = lbl_w.upgrade() {
+                                        lbl.set_label(&format!(
+                                            "Showing {} of {}",
+                                            from + added,
+                                            format_count(hits_len as i64)
+                                        ));
+                                    }
+                                    btn.set_label(&format!(
+                                        "Show more ({})",
+                                        hits_len.saturating_sub(from + added)
+                                    ));
+                                    if from + added >= hits_len {
+                                        btn.set_sensitive(false);
+                                        btn.set_label("All shown");
+                                    }
                                 });
-                                flow.insert(&card, -1);
-                                added += 1;
+                                area.append(&remaining_lbl);
+                                area.append(&more_btn);
                             }
-                            shown_c.set(from + added);
-                            let _ = flow_w;
-                            added
-                        }
+                        })
+                    };
+
+                    render_sorted(CategorySort::Popular);
+                    let render_cb = Rc::clone(&render_sorted);
+                    sort_dd.connect_selected_notify(move |dd| {
+                        let mode = match dd.selected() {
+                            1 => CategorySort::NameAsc,
+                            2 => CategorySort::InstalledFirst,
+                            _ => CategorySort::Popular,
+                        };
+                        render_cb(mode);
                     });
-                    append_page(&flow, 0);
-                    container.append(&flow);
-
-                    if total > PAGE_SIZE {
-                        let remaining_lbl = gtk4::Label::new(Some(&format!(
-                            "Showing {} of {total}",
-                            shown.get()
-                        )));
-                        remaining_lbl.add_css_class("dim-label");
-                        remaining_lbl.add_css_class("caption");
-                        remaining_lbl.set_halign(gtk4::Align::Center);
-
-                        let more_btn = gtk4::Button::builder()
-                            .label(format!("Show more ({})", total - shown.get()))
-                            .halign(gtk4::Align::Center)
-                            .css_classes(["jx-btn-secondary"])
-                            .build();
-                        let flow_w = flow.downgrade();
-                        let shown_c = Rc::clone(&shown);
-                        let append_c = Rc::clone(&append_page);
-                        let lbl_w = remaining_lbl.downgrade();
-                        let hits_len = total;
-                        more_btn.connect_clicked(move |btn| {
-                            let Some(f) = flow_w.upgrade() else { return };
-                            let from = shown_c.get();
-                            let added = append_c(&f, from);
-                            if let Some(lbl) = lbl_w.upgrade() {
-                                lbl.set_label(&format!(
-                                    "Showing {} of {hits_len}",
-                                    from + added
-                                ));
-                            }
-                            btn.set_label(&format!(
-                                "Show more ({})",
-                                hits_len.saturating_sub(from + added)
-                            ));
-                            if from + added >= hits_len {
-                                btn.set_sensitive(false);
-                                btn.set_label("All shown");
-                            }
-                        });
-                        container.append(&remaining_lbl);
-                        container.append(&more_btn);
-                    }
                 } else if ctx.catalog.borrow().is_none() {
                     let ctx_sync = Rc::clone(&ctx);
                     let empty = jx_empty_state(
@@ -1451,14 +1672,20 @@ fn render_filtered_results(
                     let empty = jx_empty_state(
                         "boreal-search-symbolic",
                         "No Matching Applications",
-                        "Try relaxing one or more trust, sandbox, or source filters to broaden results.",
+                        "Try clearing one or more filters to widen your view.",
                         action,
                     );
                     container.append(&empty);
                 }
             }
             Err(err) => {
-                container.append(&build_filtered_header(None, &on_reset, header_title.as_deref()));
+                container.append(&build_filtered_header(
+                    cat_id_ref,
+                    None,
+                    &on_reset,
+                    header_title,
+                    None,
+                ));
                 container.append(&jx_alert(
                     "danger",
                     "boreal-danger-symbolic",
@@ -1470,13 +1697,172 @@ fn render_filtered_results(
     });
 }
 
-/// Render the Categories browse grid: one tile per taxonomy bucket with live counts.
-/// Activating a tile routes through the filtered-results path with only that
-/// category set, so Back/Reset behaves exactly like using the Filters bar.
+/// Build a showcase Bento card for one category bucket with custom vector artwork
+/// and live preview app icons.
+fn build_category_showcase_card(
+    ctx: &Rc<AppContext>,
+    cat: &CategoryShowcase,
+    wide_layout: bool,
+) -> gtk4::Button {
+    let (subtitle, tone_css) = category_copy(&cat.id);
+
+    let card = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(10)
+        .hexpand(true)
+        .vexpand(true)
+        .css_classes(["cat-showcase-card", tone_css])
+        .build();
+
+    let top_row = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(if wide_layout { 12 } else { 10 })
+        .build();
+
+    let art_size = if wide_layout { 52 } else { 40 };
+    let artwork = build_category_artwork_image(&cat.id, art_size);
+    top_row.append(&artwork);
+
+    let title_col = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(3)
+        .hexpand(true)
+        .valign(gtk4::Align::Center)
+        .build();
+
+    let title_bar = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(6)
+        .build();
+    let title_lbl = gtk4::Label::builder()
+        .label(&cat.label)
+        .xalign(0.0)
+        .hexpand(true)
+        .css_classes(["heading"])
+        .build();
+    apply_safe_ellipsize(&title_lbl, if wide_layout { 24 } else { 12 });
+    title_bar.append(&title_lbl);
+
+    let count_pill = gtk4::Label::builder()
+        .label(format_count(cat.count))
+        .valign(gtk4::Align::Center)
+        .css_classes(["cat-count-pill"])
+        .build();
+    title_bar.append(&count_pill);
+    title_col.append(&title_bar);
+
+    let sub_lbl = gtk4::Label::builder()
+        .label(subtitle)
+        .xalign(0.0)
+        .css_classes(["caption", "dim-label"])
+        .build();
+    apply_safe_ellipsize(&sub_lbl, if wide_layout { 36 } else { 20 });
+    title_col.append(&sub_lbl);
+
+    top_row.append(&title_col);
+    card.append(&top_row);
+
+    // Bottom preview band: real AppStream icons + popular app names (or font specimen for Fonts)
+    let footer = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(if wide_layout { 8 } else { 6 })
+        .valign(gtk4::Align::Center)
+        .css_classes(["cat-preview-strip"])
+        .build();
+
+    if cat.id == "fonts" {
+        let specimen = gtk4::Label::builder()
+            .label("Aa Bb Gg")
+            .css_classes(["cat-font-specimen"])
+            .build();
+        footer.append(&specimen);
+        let note = gtk4::Label::builder()
+            .label("Variable, sans, serif & coding families")
+            .xalign(0.0)
+            .hexpand(true)
+            .css_classes(["caption", "dim-label"])
+            .build();
+        apply_safe_ellipsize(&note, 34);
+        footer.append(&note);
+    } else if !cat.previews.is_empty() {
+        let icons_box = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Horizontal)
+            .spacing(if wide_layout { 6 } else { 5 })
+            .valign(gtk4::Align::Center)
+            .build();
+        let max_icons = if wide_layout { 4 } else { 3 };
+        let empty_cats: [String; 0] = [];
+        for prev in cat.previews.iter().take(max_icons) {
+            let mini_tile = build_app_icon_tile(
+                ctx,
+                prev.icon_local_path.clone(),
+                prev.canonical_id.clone(),
+                None,
+                prev.app_kind,
+                &empty_cats,
+                24,
+            );
+            icons_box.append(&mini_tile);
+        }
+        footer.append(&icons_box);
+
+        let name_limit = if wide_layout { 3 } else { 2 };
+        let names: String = cat
+            .previews
+            .iter()
+            .take(name_limit)
+            .map(|p| p.display_name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let names_lbl = gtk4::Label::builder()
+            .label(&names)
+            .xalign(0.0)
+            .hexpand(true)
+            .css_classes(["caption", "dim-label"])
+            .build();
+        apply_safe_ellipsize(&names_lbl, if wide_layout { 30 } else { 12 });
+        footer.append(&names_lbl);
+    } else {
+        let spacer = gtk4::Box::builder().hexpand(true).build();
+        footer.append(&spacer);
+    }
+
+    footer.append(
+        &gtk4::Image::builder()
+            .icon_name("boreal-chevron-right-symbolic")
+            .css_classes(["dim-label"])
+            .build(),
+    );
+    card.append(&footer);
+
+    let btn = gtk4::Button::builder()
+        .child(&card)
+        .css_classes(["boreal-card-button"])
+        .hexpand(true)
+        .vexpand(true)
+        .tooltip_text(format!(
+            "Browse {} ({})",
+            cat.label,
+            format_count(cat.count)
+        ))
+        .build();
+    btn.update_property(&[gtk4::accessible::Property::Label(&format!(
+        "Browse category {} ({} items)",
+        cat.label, cat.count
+    ))]);
+
+    let ctx_c = Rc::clone(ctx);
+    let bucket_id = cat.id.clone();
+    btn.connect_clicked(move |_| {
+        open_category_filter(&ctx_c, &bucket_id);
+    });
+    btn
+}
+
+/// Render the Categories browse layout: balanced 3x2 flagship showcase, 3x1 system &
+/// knowledge band, and 2x1 type & extensions strip (zero hanging orphan cells).
 fn render_categories_grid(ctx: &Rc<AppContext>, container: &gtk4::Box) {
     clear_box(container);
-
-    container.append(&jx_section_overline("BROWSE BY CATEGORY"));
 
     let hdr = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
@@ -1484,29 +1870,30 @@ fn render_categories_grid(ctx: &Rc<AppContext>, container: &gtk4::Box) {
         .build();
     let title_col = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(4)
+        .spacing(3)
         .hexpand(true)
         .build();
+    title_col.append(&jx_section_overline("SOFTWARE CATALOG"));
     title_col.append(
         &gtk4::Label::builder()
-            .label("Categories")
+            .label("Browse Categories")
             .xalign(0.0)
             .css_classes(["title-2"])
             .build(),
     );
     title_col.append(
         &gtk4::Label::builder()
-            .label("Every indexed application, grouped by what it does.")
+            .label("Desktop applications, creative suites, fonts, and extensions from Fedora and Flathub.")
             .xalign(0.0)
             .wrap(true)
             .css_classes(["jx-editorial"])
             .build(),
     );
     hdr.append(&title_col);
-    container.append(&hdr);
 
     let catalog_ref = ctx.catalog.borrow();
     let Some(db) = catalog_ref.as_ref() else {
+        container.append(&hdr);
         let ctx_sync = Rc::clone(ctx);
         container.append(&jx_empty_state(
             "dev.boreal.Store",
@@ -1521,115 +1908,152 @@ fn render_categories_grid(ctx: &Rc<AppContext>, container: &gtk4::Box) {
     };
 
     let include_libraries = ctx.ui_settings.borrow().search_include_libraries;
-    let buckets = db
-        .list_category_buckets(include_libraries)
+    let showcases = db
+        .list_category_showcases(include_libraries)
         .unwrap_or_default();
-    if buckets.is_empty() {
+    if showcases.is_empty() {
+        container.append(&hdr);
         container.append(&jx_empty_state(
             "boreal-grid-symbolic",
             "No Categories Indexed",
-            "Your catalog has no categorised applications yet. Sync the catalog to refresh repository metadata.",
+            "Sync the software catalog to index categories from repository metadata.",
             None,
         ));
         return;
     }
 
-    let flow = gtk4::FlowBox::builder()
-        .selection_mode(gtk4::SelectionMode::None)
-        .column_spacing(10)
-        .row_spacing(10)
-        .homogeneous(true)
-        .max_children_per_line(4)
-        .min_children_per_line(1)
-        .build();
+    let total_categorized: i64 = showcases.iter().map(|c| c.count).sum();
+    hdr.append(&build_pill(
+        &format!(
+            "{} categories · {} entries",
+            showcases.len(),
+            format_count(total_categorized)
+        ),
+        "pill-muted",
+        None,
+    ));
+    container.append(&hdr);
 
-    for (bucket_id, label, count) in &buckets {
-        let icon_name = crate::icons::category_bucket_icon(bucket_id);
-        let tone = crate::icons::category_bucket_tone(bucket_id);
+    let popular_ids = [
+        "games",
+        "development",
+        "graphics",
+        "audio-video",
+        "office",
+        "network",
+    ];
+    let knowledge_ids = ["system", "science", "education"];
+    let extras_ids = ["fonts", "addons"];
 
-        // Card fills its grid cell (hexpand); only the emblem inside is centered.
-        // Centering the card itself shrink-wrapped it to content width and left it
-        // floating in a wide column (previous screenshot). The emblem is a fixed
-        // 56x56 square: sizing requests without halign/valign centering on the
-        // *image* stretched it into a tall pill before that.
-        let tile_root = gtk4::Box::builder()
-            .orientation(gtk4::Orientation::Vertical)
-            .spacing(10)
-            .hexpand(true)
-            .css_classes(["boreal-card"])
-            .build();
+    let by_id: HashMap<&str, &CategoryShowcase> =
+        showcases.iter().map(|s| (s.id.as_str(), s)).collect();
 
-        let tile = gtk4::Box::builder()
-            .orientation(gtk4::Orientation::Vertical)
-            .halign(gtk4::Align::Center)
-            .width_request(56)
-            .height_request(56)
-            .can_focus(false)
-            .css_classes(["jx-app-icon-tile", tone, "tile-md"])
-            .build();
-        let img = gtk4::Image::builder()
-            .icon_name(icon_name)
-            .pixel_size(28)
-            .halign(gtk4::Align::Center)
-            .valign(gtk4::Align::Center)
-            .build();
-        tile.append(&img);
-        tile_root.append(&tile);
-
-        // Single-line labels: wrapping made some tiles taller than others and
-        // FlowBox rows inherited the tallest natural height.
-        tile_root.append(
-            &gtk4::Label::builder()
-                .label(label)
-                .wrap(false)
-                .ellipsize(gtk4::pango::EllipsizeMode::End)
-                .justify(gtk4::Justification::Center)
-                .css_classes(["heading"])
-                .build(),
-        );
-        tile_root.append(
-            &gtk4::Label::builder()
-                .label(count.to_string())
-                .justify(gtk4::Justification::Center)
-                .css_classes(["caption", "dim-label"])
-                .build(),
-        );
-
-        let btn = gtk4::Button::builder()
-            .child(&tile_root)
-            .css_classes(["flat"])
-            .hexpand(true)
-            .tooltip_text(format!("Browse {label}"))
-            .build();
-        btn.update_property(&[gtk4::accessible::Property::Label(&format!(
-            "Browse category {label} ({count} apps)"
-        ))]);
-
-        let ctx_c = Rc::clone(ctx);
-        let bucket_id = bucket_id.clone();
-        btn.connect_clicked(move |_| {
-            open_category_filter(&ctx_c, &bucket_id);
-        });
-
-        flow.insert(&btn, -1);
+    let mut popular = Vec::new();
+    for id in popular_ids {
+        if let Some(c) = by_id.get(id) {
+            popular.push(*c);
+        }
+    }
+    let mut knowledge = Vec::new();
+    for id in knowledge_ids {
+        if let Some(c) = by_id.get(id) {
+            knowledge.push(*c);
+        }
+    }
+    let mut extras = Vec::new();
+    for id in extras_ids {
+        if let Some(c) = by_id.get(id) {
+            extras.push(*c);
+        }
     }
 
-    container.append(&flow);
+    // Standard full catalog -> three balanced bands (2x3, 3x1, 2x1). Partial test catalogs
+    // fall back cleanly to one balanced 2-column flow.
+    if popular.len() >= 4 {
+        let sec_pop = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .spacing(10)
+            .build();
+        sec_pop.append(&jx_section_overline("POPULAR CATEGORIES"));
+        let pop_flow = gtk4::FlowBox::builder()
+            .selection_mode(gtk4::SelectionMode::None)
+            .column_spacing(10)
+            .row_spacing(10)
+            .homogeneous(true)
+            .max_children_per_line(2)
+            .min_children_per_line(1)
+            .build();
+        for cat in popular {
+            pop_flow.insert(&build_category_showcase_card(ctx, cat, true), -1);
+        }
+        sec_pop.append(&pop_flow);
+        container.append(&sec_pop);
+
+        if !knowledge.is_empty() {
+            let sec_kn = gtk4::Box::builder()
+                .orientation(gtk4::Orientation::Vertical)
+                .spacing(10)
+                .build();
+            sec_kn.append(&jx_section_overline("SYSTEM & KNOWLEDGE"));
+            let cols = (knowledge.len() as u32).clamp(1, 3);
+            let kn_flow = gtk4::FlowBox::builder()
+                .selection_mode(gtk4::SelectionMode::None)
+                .column_spacing(10)
+                .row_spacing(10)
+                .homogeneous(true)
+                .max_children_per_line(cols)
+                .min_children_per_line(1)
+                .build();
+            for cat in knowledge {
+                kn_flow.insert(&build_category_showcase_card(ctx, cat, false), -1);
+            }
+            sec_kn.append(&kn_flow);
+            container.append(&sec_kn);
+        }
+
+        if !extras.is_empty() {
+            let sec_ex = gtk4::Box::builder()
+                .orientation(gtk4::Orientation::Vertical)
+                .spacing(10)
+                .build();
+            sec_ex.append(&jx_section_overline("TYPE & EXTENSIONS"));
+            let cols = (extras.len() as u32).clamp(1, 2);
+            let ex_flow = gtk4::FlowBox::builder()
+                .selection_mode(gtk4::SelectionMode::None)
+                .column_spacing(10)
+                .row_spacing(10)
+                .homogeneous(true)
+                .max_children_per_line(cols)
+                .min_children_per_line(1)
+                .build();
+            for cat in extras {
+                ex_flow.insert(&build_category_showcase_card(ctx, cat, true), -1);
+            }
+            sec_ex.append(&ex_flow);
+            container.append(&sec_ex);
+        }
+    } else {
+        let flow = gtk4::FlowBox::builder()
+            .selection_mode(gtk4::SelectionMode::None)
+            .column_spacing(10)
+            .row_spacing(10)
+            .homogeneous(true)
+            .max_children_per_line(2)
+            .min_children_per_line(1)
+            .build();
+        for cat in &showcases {
+            flow.insert(&build_category_showcase_card(ctx, cat, true), -1);
+        }
+        container.append(&flow);
+    }
 }
 
-/// Drive the Explore page into filtered mode for exactly one category bucket by
-/// setting the Filters-bar dropdown and re-rendering. The dropdown is the single
-/// source of truth, so Reset returns to the curated view cleanly.
+/// Drive the Explore page into filtered mode for one category bucket via the
+/// Filters-bar dropdown (single source of truth, so Back/Reset returns cleanly).
 fn open_category_filter(ctx: &Rc<AppContext>, bucket_id: &str) {
     let Some(idx) = CATEGORY_BUCKETS.iter().position(|b| b.id == bucket_id) else {
         return;
     };
-    ctx.toast(&format!(
-        "Showing {} — reset filters to return",
-        CATEGORY_BUCKETS[idx].label
-    ));
-    // The dropdown lives on the Explore page; reach it via the registered
-    // category-dropdown slot on AppContext (set when Explore is built).
     ctx.set_explore_category_selection(idx as u32 + 1);
 }
 

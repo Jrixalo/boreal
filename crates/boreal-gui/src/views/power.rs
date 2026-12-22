@@ -33,8 +33,8 @@ use boreal_backends::{
 use boreal_core::{
     AppKind, AutoMaskRecord, Blueprint, BlueprintApp, BlueprintAppImage, BlueprintCliTool,
     BlueprintDrift, BlueprintOrigin, BlueprintPermissions, BlueprintProfile, BorealPaths,
-    CatalogDb, HostMode, InstallScope, LiveAppState, LiveSystemState, SearchFilters, StateDb,
-    TxRecord, audit_drift, from_yaml, to_yaml, validate_blueprint,
+    CatalogDb, CliOverlayEntry, HostMode, InstallScope, LiveAppState, LiveSystemState,
+    SearchFilters, StateDb, TxRecord, audit_drift, from_yaml, to_yaml, validate_blueprint,
 };
 use gtk4::gio;
 use gtk4::glib;
@@ -107,26 +107,20 @@ pub fn build_cli_dev_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
     hdr.append(&search);
     outer.append(&hdr);
 
-    // Atomic Homebrew / Distrobox Guidance Callout
+    // Show Atomic guidance only when actually running an Atomic / immutable host
     let is_atomic = ctx
         .host_profile
         .borrow()
         .as_ref()
         .is_some_and(|h| h.mode != HostMode::MutableFedora);
-    outer.append(&jx_alert(
-        "info",
-        "boreal-terminal-symbolic",
-        if is_atomic {
-            "Fedora Atomic Host Detected"
-        } else {
-            "Multi-Backend CLI Support"
-        },
-        Some(if is_atomic {
-            "Install CLI tools via Homebrew or Distrobox for instant updates with zero OS reboot layering."
-        } else {
-            "CLI tools support native Fedora RPMs as well as unprivileged Homebrew, Distrobox, and mise developer environments."
-        }),
-    ));
+    if is_atomic {
+        outer.append(&jx_alert(
+            "info",
+            "boreal-terminal-symbolic",
+            "Fedora Atomic Host Detected",
+            Some("Install CLI tools via Homebrew or Distrobox for instant updates without OS image layering."),
+        ));
+    }
 
     // Detected Developer Environments (Homebrew, Distrobox, Toolbx, mise, sysext)
     let env_box = gtk4::Box::builder()
@@ -304,12 +298,7 @@ fn render_cli_curated_and_catalog(
                 .first()
                 .cloned()
                 .unwrap_or_else(|| entry.rpm.clone());
-            let bins = if entry.binaries.is_empty() {
-                entry.rpm.clone()
-            } else {
-                entry.binaries.join(", ")
-            };
-            let mut sub = format!("rpm: {} · bin: {bins} — {}", entry.rpm, entry.summary);
+            let mut sub = format!("{} · rpm: {}", entry.summary, entry.rpm);
             if let Some(ref brew) = entry.homebrew {
                 sub.push_str(&format!(" · brew: {brew}"));
             }
@@ -319,7 +308,7 @@ fn render_cli_curated_and_catalog(
             row.set_activatable(true);
             row.add_prefix(
                 &gtk4::Image::builder()
-                    .icon_name("boreal-terminal-symbolic")
+                    .icon_name(cli_entry_icon(entry))
                     .css_classes(["dim-label"])
                     .build(),
             );
@@ -445,6 +434,32 @@ fn render_cli_curated_and_catalog(
             }
             rb.append(&cg);
         });
+    }
+}
+
+fn cli_entry_icon(entry: &CliOverlayEntry) -> &'static str {
+    let matches_any = |needles: &[&str]| -> bool {
+        entry.tags.iter().chain(entry.categories.iter()).any(|t| {
+            let tl = t.to_ascii_lowercase();
+            needles.iter().any(|n| tl.contains(n))
+        })
+    };
+    if matches_any(&["search", "find", "grep", "fuzzy"]) {
+        "boreal-search-symbolic"
+    } else if matches_any(&["git", "dev", "build", "compile", "rust", "debug", "editor"]) {
+        "boreal-cat-development-symbolic"
+    } else if matches_any(&["container", "podman", "docker", "kube", "cloud"]) {
+        "boreal-package-symbolic"
+    } else if matches_any(&["net", "http", "ssh", "vpn", "dns", "curl"]) {
+        "boreal-globe-symbolic"
+    } else if matches_any(&["monitor", "perf", "top", "bench", "system", "disk"]) {
+        "boreal-activity-symbolic"
+    } else if matches_any(&["media", "video", "audio", "image", "pdf", "doc"]) {
+        "boreal-media-symbolic"
+    } else if matches_any(&["file", "archive", "sync", "backup"]) {
+        "boreal-folder-symbolic"
+    } else {
+        "boreal-terminal-symbolic"
     }
 }
 
@@ -1068,7 +1083,7 @@ pub fn build_blueprints_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
         .spacing(2)
         .hexpand(true)
         .build();
-    title_col.append(&jx_section_overline("DECLARATIVE WORKSTATION BLUEPRINTS"));
+    title_col.append(&jx_section_overline("WORKSTATION BLUEPRINTS"));
     title_col.append(
         &gtk4::Label::builder()
             .label("Workstation Blueprints")
@@ -1080,7 +1095,7 @@ pub fn build_blueprints_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
     );
     title_col.append(
         &gtk4::Label::builder()
-            .label("Deterministic YAML workstation snapshots capturing Flatpak overrides, AppImages, CLI tools, and repos with live drift auditing.")
+            .label("Export and audit YAML snapshots of Flatpaks, permission overrides, AppImages, CLI tools, and repos.")
             .xalign(0.0)
             .wrap(true)
             .wrap_mode(gtk4::pango::WrapMode::WordChar)
@@ -2042,10 +2057,10 @@ pub fn open_sideload_inspector(ctx: &Rc<AppContext>, path: PathBuf, kind: Sidelo
         .margin_end(16)
         .build();
 
-    body.append(&jx_section_overline("TIER 5 · LOCAL SIDELOAD INSPECTOR"));
+    body.append(&jx_section_overline("LOCAL PACKAGE SIDELOAD"));
     body.append(&jx_alert(
         "warning",
-        "security-low-symbolic",
+        "boreal-warning-symbolic",
         "Inspect Before Installing",
         Some("Verify cryptographic signatures, install scripts, and FUSE/sandbox requirements before approving local packages."),
     ));
@@ -2085,7 +2100,7 @@ pub fn open_sideload_inspector(ctx: &Rc<AppContext>, path: PathBuf, kind: Sidelo
             .build(),
     );
     hdr.append(&col);
-    hdr.append(&build_pill("Tier 5 · Local", "pill-tier5", None));
+    hdr.append(&build_pill("Local Unverified", "pill-tier5", None));
     body.append(&hdr);
 
     // Optional User vs System scope selector for Flatpak sideload formats

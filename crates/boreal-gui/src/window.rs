@@ -1834,94 +1834,106 @@ fn schedule_smoke_audit_walkthrough(
                     .and_then(|p| p.child())
                     .and_then(|c| c.downcast::<gtk4::ScrolledWindow>().ok())
                 {
-                    scroll.vadjustment().set_value(420.0);
+                    scroll.vadjustment().set_value(580.0);
                 }
             }
             1 => {
                 maybe_capture_window_snapshot(&win, "01-explore-scrolled.png");
+                if let Some(scroll) = ctx_a
+                    .nav_view
+                    .visible_page()
+                    .and_then(|p| p.child())
+                    .and_then(|c| c.downcast::<gtk4::ScrolledWindow>().ok())
+                {
+                    scroll.vadjustment().set_value(0.0);
+                }
                 adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceLight);
             }
             2 => {
                 maybe_capture_window_snapshot(&win, "02-explore-light.png");
                 adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
-                nav_a(NavPage::Installed);
+                ctx_a.set_explore_category_selection(1);
             }
             3 => {
+                maybe_capture_window_snapshot(&win, "02b-category-games-dark.png");
+                nav_a(NavPage::Installed);
+            }
+            4 => {
                 maybe_capture_window_snapshot(&win, "03-installed-loaded.png");
                 nav_a(NavPage::Updates);
             }
-            4 => {
+            5 => {
                 maybe_capture_window_snapshot(&win, "04-updates-loaded.png");
                 nav_a(NavPage::StorageHealth);
             }
-            5 => {
+            6 => {
                 maybe_capture_window_snapshot(&win, "05-doctor-loaded.png");
                 mode_a.set_active(true);
                 nav_a(NavPage::CliDev);
             }
-            6 => {
+            7 => {
                 maybe_capture_window_snapshot(&win, "06-cli-dev-dark.png");
                 nav_a(NavPage::HistoryRecovery);
             }
-            7 => nav_a(NavPage::Blueprints),
-            8 => {
+            8 => nav_a(NavPage::Blueprints),
+            9 => {
                 let job_id = ctx_a.start_activity("Audit & <Test> Job", "flatpak");
                 ctx_a.log_activity("Line with & ampersand and <tag>");
                 ctx_a.finish_activity(job_id, true, "Done & verified");
                 act_a.set_active(true);
             }
-            9 => {
+            10 => {
                 act_a.set_active(false);
                 search_a.set_text("firefox");
             }
-            10 => {
+            11 => {
                 maybe_capture_window_snapshot(&win, "07-search-dark.png");
                 search_a.set_text("");
                 open_app_detail(&ctx_a, "org.mozilla.firefox");
             }
-            11 => {
+            12 => {
                 maybe_capture_window_snapshot(&win, "08-detail-dark.png");
                 // Re-open same app detail to verify zero duplicate-tag Adwaita-CRITICAL!
                 open_app_detail(&ctx_a, "org.mozilla.firefox");
                 adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceLight);
             }
-            12 => {
+            13 => {
                 maybe_capture_window_snapshot(&win, "09-detail-light.png");
                 adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
                 mode_a.set_active(false);
             }
-            13 => {
+            14 => {
                 open_preferences_dialog(&ctx_a, Some("appearance"));
             }
-            14 => {
+            15 => {
                 maybe_capture_window_snapshot(&win, "10-preferences-dark.png");
                 if let Some(d) = win.visible_dialog() {
                     d.force_close();
                 }
                 open_preferences_dialog(&ctx_a, Some("sources"));
             }
-            15 => {
+            16 => {
                 maybe_capture_window_snapshot(&win, "11-sources-dark.png");
                 if let Some(d) = win.visible_dialog() {
                     d.force_close();
                 }
                 open_shortcuts_dialog(&ctx_a);
             }
-            16 => {
+            17 => {
                 maybe_capture_window_snapshot(&win, "12-shortcuts-dark.png");
                 if let Some(d) = win.visible_dialog() {
                     d.force_close();
                 }
                 open_about_dialog(&ctx_a);
             }
-            17 => {
+            18 => {
                 maybe_capture_window_snapshot(&win, "13-about-dark.png");
                 if let Some(d) = win.visible_dialog() {
                     d.force_close();
                 }
                 open_fixit_hub_dialog(&ctx_a);
             }
-            18 => {
+            19 => {
                 if let Some(d) = win.visible_dialog() {
                     d.force_close();
                 }
@@ -1933,7 +1945,7 @@ fn schedule_smoke_audit_walkthrough(
                     FixItCallbacks::default(),
                 );
             }
-            19 => {
+            20 => {
                 if let Some(d) = win.visible_dialog() {
                     d.force_close();
                 }
@@ -1946,7 +1958,7 @@ fn schedule_smoke_audit_walkthrough(
                     FixItCallbacks::default(),
                 );
             }
-            20 => {
+            21 => {
                 if let Some(d) = win.visible_dialog() {
                     d.force_close();
                 }
@@ -1965,7 +1977,7 @@ fn schedule_smoke_audit_walkthrough(
                     FixItCallbacks::default(),
                 );
             }
-            21 => {
+            22 => {
                 if let Some(d) = win.visible_dialog() {
                     d.force_close();
                 }
@@ -1996,7 +2008,7 @@ fn schedule_smoke_audit_walkthrough(
                     },
                 );
             }
-            22 => {
+            23 => {
                 if let Some(d) = win.visible_dialog() {
                     d.force_close();
                 }
@@ -2006,7 +2018,7 @@ fn schedule_smoke_audit_walkthrough(
                     crate::perf::SideloadKind::Rpm,
                 );
             }
-            23 => {
+            24 => {
                 while let Some(d) = win.visible_dialog() {
                     d.force_close();
                 }

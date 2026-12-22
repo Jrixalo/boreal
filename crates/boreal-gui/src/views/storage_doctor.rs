@@ -637,24 +637,32 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
     host_group.add(&backends_row);
 
     // Honest Btrfs / Split-`/boot` Explanation
-    let (snap_title, snap_sub, snap_badge, snap_css) = match &snap.host.snapshot_support {
+    let (snap_title, snap_sub, snap_badge, snap_css, snap_tooltip): (
+        String,
+        String,
+        &'static str,
+        &'static str,
+        Option<&'static str>,
+    ) = match &snap.host.snapshot_support {
         SystemSnapshotSupport::UnsafeSplitBoot {
             root_fstype,
             boot_fstype,
             reason,
         } => (
-            format!("OS Rollback Guardrail — Split /boot ({root_fstype} / + {boot_fstype} /boot)"),
+            format!("OS Rollback Guardrail · Split /boot ({root_fstype} / + {boot_fstype} /boot)"),
             format!(
-                "{reason} Boreal intentionally refuses broken OS Btrfs rollback here while still using fast Btrfs CoW reflinks for ~/.var/app app snapshots."
+                "{reason} OS rollback is disabled to protect /boot sync; ~/.var/app snapshots still use fast Btrfs CoW reflinks."
             ),
-            "UnsafeSplitBoot (Protected)",
+            "Protected",
             "pill-warn",
+            Some("OS rollback disabled on split /boot; ~/.var/app snapshots active"),
         ),
         SystemSnapshotSupport::NativeAtomicDeployments => (
             "Native Atomic OSTree / bootc Deployments".to_string(),
             "Atomic image rollbacks and deployment pinning are natively supported.".to_string(),
             "Atomic Native",
             "pill-safe",
+            None,
         ),
         SystemSnapshotSupport::VerifiedUnifiedBtrfs {
             snapper_config,
@@ -664,17 +672,19 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
             format!("grub-btrfs boot sync present: {has_grub_btrfs}"),
             "Unified Btrfs",
             "pill-safe",
+            None,
         ),
         SystemSnapshotSupport::UnsupportedFilesystem { root_fstype } => (
             format!("OS Rollback Unsupported ({root_fstype})"),
             "Standard filesystem layout without unified root+/boot snapshots; use DNF5 history undo and Flatpak app snapshots.".to_string(),
             "Standard FS",
             "pill-muted",
+            None,
         ),
     };
     let snap_row = plain_action_row(&snap_title, Some(&snap_sub));
     row_icon(&snap_row, "boreal-snapshot-symbolic");
-    snap_row.add_suffix(&build_pill(snap_badge, snap_css, None));
+    snap_row.add_suffix(&build_pill(snap_badge, snap_css, snap_tooltip));
     host_group.add(&snap_row);
 
     let gpu_row = plain_action_row(
