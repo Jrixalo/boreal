@@ -389,6 +389,8 @@ pub struct SearchHit {
     pub icon_remote_url: Option<String>,
     pub accent_color_hex: Option<String>,
     pub matched_binary: Option<String>,
+    #[serde(default)]
+    pub categories: Vec<String>,
     pub score: f64,
 }
 
@@ -648,6 +650,8 @@ pub struct HomeCardDto {
     pub primary_source: String,
     pub source_count: usize,
     pub installed: bool,
+    #[serde(default)]
+    pub categories: Vec<String>,
 }
 
 bitflags! {

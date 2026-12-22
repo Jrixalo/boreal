@@ -334,6 +334,8 @@ pub struct UpdateItem {
     pub requires_reboot_hint: bool,
     pub provides_shared_libs: bool,
     pub summary: String,
+    #[serde(default)]
+    pub categories: Vec<String>,
 }
 
 /// Reconciled Two-Lane Update classification plan.

@@ -1113,6 +1113,7 @@ impl Dnf5Backend {
                 requires_reboot_hint: false,
                 provides_shared_libs: p.provides_shared_libs,
                 summary: p.summary,
+                categories: Vec::new(),
             });
         }
         Ok(updates)

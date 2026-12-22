@@ -97,6 +97,15 @@ pub struct UiSettings {
     pub default_power_mode: bool,
     #[serde(default = "default_true")]
     pub show_status_bar: bool,
+    /// Explore landing tab: a curated tab id, or `"categories"`.
+    #[serde(default)]
+    pub default_explore_tab: String,
+    /// Sync the catalog automatically once after Frame-1 (default off: zero idle RAM).
+    #[serde(default)]
+    pub auto_sync_on_start: bool,
+    /// Include library/runtime apps in headerbar search and category counts.
+    #[serde(default)]
+    pub search_include_libraries: bool,
 }
 
 fn default_true() -> bool {
@@ -109,6 +118,9 @@ impl Default for UiSettings {
             color_scheme: UiColorScheme::System,
             default_power_mode: false,
             show_status_bar: true,
+            default_explore_tab: String::new(),
+            auto_sync_on_start: false,
+            search_include_libraries: false,
         }
     }
 }
@@ -899,6 +911,7 @@ pub struct AppContext {
     on_catalog_reloaded: RefCell<HashMap<String, Rc<dyn Fn()>>>,
     on_tx_finished: RefCell<HashMap<String, Rc<dyn Fn()>>>,
     sudo_handle: SudoPromptHandle,
+    explore_category_dd: RefCell<Option<glib::WeakRef<gtk4::DropDown>>>,
     tokio_rt: RefCell<Option<BackgroundRuntime>>,
 }
 
@@ -963,6 +976,7 @@ impl AppContext {
             on_catalog_reloaded: RefCell::new(HashMap::new()),
             on_tx_finished: RefCell::new(HashMap::new()),
             sudo_handle,
+            explore_category_dd: RefCell::new(None),
             tokio_rt: RefCell::new(None),
         });
         attach_ui_prompt_loop(Rc::downgrade(&ctx), sudo_ui_rx);
@@ -973,6 +987,24 @@ impl AppContext {
     /// background Tokio tasks with native in-window Libadwaita password prompts.
     pub fn sudo(&self) -> SudoPromptHandle {
         self.sudo_handle.clone()
+    }
+
+    /// Register the Explore Filters-bar category dropdown so category tiles can drive it.
+    pub fn set_explore_category_dropdown(&self, dd: &gtk4::DropDown) {
+        *self.explore_category_dd.borrow_mut() = Some(dd.downgrade());
+    }
+
+    /// Select a category bucket in the Explore dropdown (index 0 = All, 1.. = buckets).
+    /// Triggers the dropdown's notify handler, which re-renders filtered results.
+    pub fn set_explore_category_selection(&self, index: u32) {
+        if let Some(dd) = self
+            .explore_category_dd
+            .borrow()
+            .as_ref()
+            .and_then(|w| w.upgrade())
+        {
+            dd.set_selected(index);
+        }
     }
 
     /// Store a weak reference to the main window (avoids an `Rc` -> `ApplicationWindow` -> `Rc` leak).
@@ -1121,6 +1153,9 @@ impl AppContext {
             std::mem::take(&mut *self.post_frame1_hooks.borrow_mut());
         for hook in hooks {
             hook();
+        }
+        if self.ui_settings.borrow().auto_sync_on_start {
+            self.trigger_catalog_sync();
         }
         self.schedule_deferred_icon_decode();
     }

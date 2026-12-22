@@ -21,9 +21,9 @@ use crate::views::tx_dialog::{
     TxActionKind, TxDiffItem, TxDiffSection, TxPreviewSpec, open_tx_dialog,
 };
 use crate::views::widgets::{
-    build_pill, jx_alert, jx_empty_state, jx_section_overline, plain_action_row,
+    build_pill, expander_row_icon, jx_alert, jx_empty_state, jx_section_overline, plain_action_row,
     plain_alert_dialog, plain_expander_row, plain_pref_group, plain_switch_row, plain_toast,
-    present_jx_dialog,
+    present_jx_dialog, row_icon, switch_row_icon,
 };
 use boreal_backends::{
     AppImageBackend, AppImageInfo, AppImageIntegrateOptions, DevEnvironment, DevToolBackend,
@@ -155,6 +155,7 @@ pub fn build_cli_dev_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
                             &format!("{} ({})", e.name, e.kind),
                             Some(&format!("{} · {}", e.status, e.image_or_path)),
                         );
+                        row_icon(&r, "boreal-terminal-symbolic");
                         r.add_suffix(&build_pill(&e.kind, "pill-accent", None));
                         g.add(&r);
                     }
@@ -435,6 +436,7 @@ fn render_cli_curated_and_catalog(
                     None => h.summary.clone(),
                 };
                 let r = plain_action_row(&h.display_name, Some(&sub));
+                row_icon(&r, "boreal-search-symbolic");
                 r.set_activatable(true);
                 let ctx_d = Rc::clone(&ctx);
                 let id = h.canonical_id.clone();
@@ -635,6 +637,7 @@ fn render_history_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: History
                 boreal_core::TxState::Canceled => "pill-muted",
                 _ => "pill-accent",
             };
+            row_icon(&row, "boreal-history-symbolic");
             row.add_suffix(&build_pill(tx.state.as_str(), css, None));
             tx_group.add(&row);
         }
@@ -658,6 +661,7 @@ fn render_history_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: History
                     m.blocked_version
                 )),
             );
+            row_icon(&row, "boreal-pin-symbolic");
             let unmask_btn = gtk4::Button::builder()
                 .label("Unmask")
                 .tooltip_text("Remove Flatpak mask and allow future updates for this app")
@@ -778,7 +782,11 @@ fn render_history_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: History
             Some(err),
         ));
     } else if snap.dnf_entries.is_empty() {
-        dnf_group.add(&plain_action_row("No DNF5 history entries returned", None));
+        {
+            let r = plain_action_row("No DNF5 history entries returned", None);
+            row_icon(&r, "boreal-history-symbolic");
+            dnf_group.add(&r);
+        }
         body.append(&dnf_group);
     } else {
         for entry in &snap.dnf_entries {
@@ -974,6 +982,7 @@ fn render_history_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: History
                     },
                 );
             });
+            expander_row_icon(&exp, "boreal-history-symbolic");
             exp.add_suffix(&undo_btn);
 
             for ch in entry.changes.iter().take(INITIAL_HISTORY_CHANGES_CAP) {
@@ -981,6 +990,7 @@ fn render_history_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: History
                     &format!("{} {}", ch.action, ch.name),
                     Some(&format!("{} ({})", ch.evr, ch.arch)),
                 );
+                row_icon(&row, "boreal-package-symbolic");
                 row.add_css_class("jx-mono");
                 exp.add_row(&row);
             }
@@ -1004,6 +1014,7 @@ fn render_history_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: History
                     &format!("+{more_count} more package change(s)"),
                     Some("Click to show all packages in this transaction"),
                 );
+                row_icon(&more_row, "boreal-chevron-down-symbolic");
                 more_row.set_activatable(true);
                 more_row.add_suffix(&gtk4::Image::from_icon_name("boreal-chevron-down-symbolic"));
 
@@ -1020,6 +1031,7 @@ fn render_history_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: History
                             &format!("{action} {name}"),
                             Some(&format!("{evr} ({arch})")),
                         );
+                        row_icon(&r, "boreal-package-symbolic");
                         r.add_css_class("jx-mono");
                         exp_c.add_row(&r);
                     }
@@ -1887,6 +1899,7 @@ fn render_drift_table(
             &format!("+ Missing App: {}", app.id),
             Some(&format!("Desired source: {}", app.source)),
         );
+        row_icon(&r, "boreal-install-symbolic");
         r.add_suffix(&build_pill("Install", "pill-accent", None));
         g.add(&r);
         rows_added += 1;
@@ -1899,6 +1912,7 @@ fn render_drift_table(
                 sm.live_source, sm.desired_source
             )),
         );
+        row_icon(&r, "boreal-compare-symbolic");
         r.add_suffix(&build_pill("Migrate", "pill-warn", None));
         g.add(&r);
         rows_added += 1;
@@ -1911,6 +1925,7 @@ fn render_drift_table(
                 cli.atomic_backend.as_deref().unwrap_or("default")
             )),
         );
+        row_icon(&r, "boreal-terminal-symbolic");
         r.add_suffix(&build_pill("CLI", "pill-accent", None));
         g.add(&r);
         rows_added += 1;
@@ -1920,6 +1935,7 @@ fn render_drift_table(
             &format!("+ Missing AppImage: {}", img.name),
             Some(&img.source),
         );
+        row_icon(&r, "boreal-package-symbolic");
         r.add_suffix(&build_pill("AppImage", "pill-warn", None));
         g.add(&r);
         rows_added += 1;
@@ -1932,6 +1948,7 @@ fn render_drift_table(
                 pd.missing_filesystems, pd.extra_filesystems, pd.missing_sockets
             )),
         );
+        row_icon(&r, "boreal-sandbox-symbolic");
         r.add_suffix(&build_pill("Perms", "pill-warn", None));
         g.add(&r);
         rows_added += 1;
@@ -1944,6 +1961,7 @@ fn render_drift_table(
                 rd.live_enabled, rd.desired_enabled
             )),
         );
+        row_icon(&r, "boreal-repo-symbolic");
         r.add_suffix(&build_pill("Repo", "pill-warn", None));
         g.add(&r);
         rows_added += 1;
@@ -2084,6 +2102,7 @@ pub fn open_sideload_inspector(ctx: &Rc<AppContext>, path: PathBuf, kind: Sidelo
             ),
             true,
         );
+        switch_row_icon(&sw_user, "boreal-installed-symbolic");
         let scope_flag = Rc::clone(&user_scope);
         sw_user.connect_active_notify(move |sw| scope_flag.set(sw.is_active()));
         scope_group.add(&sw_user);
@@ -2293,30 +2312,39 @@ fn render_sideload_report(
     match report {
         SideloadReport::AppImage(Ok(info)) => {
             let g = plain_pref_group("AppImage Binary, Magic & FUSE Inspection", None);
-            g.add(&plain_action_row(
-                "ELF Header & Payload Magic",
-                Some(&format!(
-                    "ELF {} · {}-bit · AppImage Type {} · Payload: {:?} @ offset {}",
-                    if info.is_elf { "Valid" } else { "INVALID" },
-                    info.elf_bits,
-                    info.appimage_type,
-                    info.payload_kind,
-                    info.payload_offset
-                )),
-            ));
+            {
+                let r = plain_action_row(
+                    "ELF Header & Payload Magic",
+                    Some(&format!(
+                        "ELF {} · {}-bit · AppImage Type {} · Payload: {:?} @ offset {}",
+                        if info.is_elf { "Valid" } else { "INVALID" },
+                        info.elf_bits,
+                        info.appimage_type,
+                        info.payload_kind,
+                        info.payload_offset
+                    )),
+                );
+                row_icon(&r, "boreal-package-symbolic");
+                g.add(&r);
+            }
             let sha_row = plain_action_row("SHA-256 Digest", Some(&info.sha256_hex));
+            row_icon(&sha_row, "boreal-key-symbolic");
             sha_row.add_css_class("jx-mono");
             g.add(&sha_row);
-            g.add(&plain_action_row(
-                "Host FUSE Runtime Check",
-                Some(&format!(
-                    "libfuse.so.2: {} · libfuse3: {} · Extraction required: {} (est. {} unpacked)",
-                    info.fuse_support.has_fuse2,
-                    info.fuse_support.has_fuse3,
-                    info.requires_extraction,
-                    format_bytes(info.estimated_unpacked_bytes)
-                )),
-            ));
+            {
+                let r = plain_action_row(
+                    "Host FUSE Runtime Check",
+                    Some(&format!(
+                        "libfuse.so.2: {} · libfuse3: {} · Extraction required: {} (est. {} unpacked)",
+                        info.fuse_support.has_fuse2,
+                        info.fuse_support.has_fuse3,
+                        info.requires_extraction,
+                        format_bytes(info.estimated_unpacked_bytes)
+                    )),
+                );
+                row_icon(&r, "boreal-storage-symbolic");
+                g.add(&r);
+            }
             container.append(&g);
 
             primary_btn.set_sensitive(info.is_elf);
@@ -2400,10 +2428,12 @@ fn render_sideload_report(
                 "GPG / Digest Signature Check (rpm -K)",
                 Some(&signature_check),
             );
+            row_icon(&sig_row, "boreal-verified-symbolic");
             sig_row.add_css_class("jx-mono");
             g.add(&sig_row);
 
             let info_exp = plain_expander_row("Package Metadata (rpm -qp --info)", None);
+            expander_row_icon(&info_exp, "boreal-doc-symbolic");
             info_exp.add_row(
                 &gtk4::Label::builder()
                     .label(&metadata_info)
@@ -2424,6 +2454,7 @@ fn render_sideload_report(
                 "Inspect Raw %pre / %post Root Scripts (rpm -qp --scripts)",
                 Some("RPM install scripts run as root — review carefully before approving."),
             );
+            expander_row_icon(&scripts_exp, "boreal-key-symbolic");
             scripts_exp.add_row(
                 &gtk4::Label::builder()
                     .label(&scripts)

@@ -16,7 +16,8 @@ use crate::views::tx_dialog::{
 };
 use crate::views::widgets::{
     build_pill, jx_alert, jx_section_overline, plain_action_row, plain_alert_dialog,
-    plain_entry_row, plain_pref_group, plain_switch_row, plain_toast, present_jx_dialog,
+    plain_entry_row, plain_pref_group, plain_switch_row, plain_toast, present_jx_dialog, row_icon,
+    switch_row_icon,
 };
 use boreal_backends::{
     Dnf5Backend, FlatpakBackend, GpgKeyImportRequest, OrphanedAppData, PermissionOverrideDiff,
@@ -584,6 +585,7 @@ fn build_dnf_conflict_ui(
         let prob_group = plain_pref_group("Reported Solver Diagnostics", None);
         for p in problems.iter().take(10) {
             let row = plain_action_row(p, None);
+            row_icon(&row, "boreal-warning-symbolic");
             row.add_css_class("caption");
             prob_group.add(&row);
         }
@@ -847,6 +849,7 @@ fn build_low_disk_space_ui(
                 let g = plain_pref_group("Reclaimable Space Analysis", None);
                 if let Some(df) = df_line {
                     let row = plain_action_row("Filesystem Free Space", Some(&df));
+                    row_icon(&row, "boreal-storage-symbolic");
                     row.add_css_class("jx-mono");
                     g.add(&row);
                 }
@@ -867,23 +870,28 @@ fn build_low_disk_space_ui(
                         names.join(", ")
                     )
                 };
-                g.add(&plain_action_row(
-                    "Orphaned ~/.var/app Data",
-                    Some(&orphan_detail),
-                ));
+                {
+                    let r = plain_action_row("Orphaned ~/.var/app Data", Some(&orphan_detail));
+                    row_icon(&r, "boreal-folder-symbolic");
+                    g.add(&r);
+                }
 
                 let wasted = dup_rt
                     .as_ref()
                     .map(|r| (r.duplicates.len(), r.total_wasted_bytes))
                     .unwrap_or((0, 0));
-                g.add(&plain_action_row(
+                {
+                    let r = plain_action_row(
                     "Duplicate / Unused Flatpak Runtimes",
                     Some(&format!(
                         "{} cross-scope duplicate(s) · {} reclaimable",
                         wasted.0,
                         format_bytes(wasted.1)
                     )),
-                ));
+                    );
+                    row_icon(&r, "boreal-package-symbolic");
+                    g.add(&r);
+                }
 
                 let kernel_sub = if kernels.len() > 2 {
                     format!(
@@ -897,10 +905,11 @@ fn build_low_disk_space_ui(
                         kernels.len()
                     )
                 };
-                g.add(&plain_action_row(
-                    "Installed Kernels (/boot)",
-                    Some(&kernel_sub),
-                ));
+                {
+                    let r = plain_action_row("Installed Kernels (/boot)", Some(&kernel_sub));
+                    row_icon(&r, "boreal-snapshot-symbolic");
+                    g.add(&r);
+                }
                 fb.append(&g);
             },
         );
@@ -1127,11 +1136,24 @@ fn build_untrusted_gpg_ui(
     );
 
     let key_id_row = plain_action_row("Key ID", Some(&request.key_id));
+    row_icon(&key_id_row, "boreal-key-symbolic");
     key_id_row.add_css_class("jx-mono");
     group.add(&key_id_row);
-    group.add(&plain_action_row("User ID (UID)", Some(&uids)));
-    group.add(&plain_action_row("Key Source URL", Some(&request.key_url)));
-    group.add(&plain_action_row("Creation Timestamp", Some(&ts_label)));
+    {
+        let r = plain_action_row("User ID (UID)", Some(&uids));
+        row_icon(&r, "boreal-community-symbolic");
+        group.add(&r);
+    }
+    {
+        let r = plain_action_row("Key Source URL", Some(&request.key_url));
+        row_icon(&r, "boreal-globe-symbolic");
+        group.add(&r);
+    }
+    {
+        let r = plain_action_row("Creation Timestamp", Some(&ts_label));
+        row_icon(&r, "boreal-history-symbolic");
+        group.add(&r);
+    }
     body.append(&group);
 
     let fp_card = gtk4::Box::builder()
@@ -1316,6 +1338,7 @@ fn build_media_codecs_ui(
         .css_classes(["suggested-action"])
         .sensitive(!openh264_enabled)
         .build();
+    row_icon(&h264_row, "boreal-media-symbolic");
     h264_row.add_suffix(&enable_h264_btn);
     group.add(&h264_row);
 
@@ -1331,6 +1354,7 @@ fn build_media_codecs_ui(
         .label("Configure Fedora Third-Party…")
         .valign(gtk4::Align::Center)
         .build();
+    row_icon(&tp_row, "boreal-repo-symbolic");
     tp_row.add_suffix(&tp_btn);
     group.add(&tp_row);
 
@@ -1613,6 +1637,7 @@ fn build_blurry_electron_ui(
             "Writes atomically via FlatpakBackend::set_user_override to ~/.local/share/flatpak/overrides/<app-id>.",
         ),
     );
+    switch_row_icon(&hardened_switch, "boreal-sandbox-symbolic");
     group.add(&app_entry);
     group.add(&hardened_switch);
     body.append(&group);
@@ -1672,6 +1697,7 @@ fn build_blurry_electron_ui(
                         &r.app_id,
                         Some(&format!("{} ({})", r.origin, r.scope.as_str())),
                     );
+                    row_icon(&row, "boreal-package-symbolic");
                     row.set_activatable(true);
                     let entry_c = entry.clone();
                     let to_c = to_weak.clone();
@@ -1831,13 +1857,18 @@ fn build_broken_copr_ui(
     group.add(&repo_entry);
 
     if repo_ids.is_empty() {
-        group.add(&plain_action_row(
-            "No enabled COPR repositories detected",
-            Some("Enter a repository ID above if an external COPR repo is failing."),
-        ));
+        {
+            let r = plain_action_row(
+                "No enabled COPR repositories detected",
+                Some("Enter a repository ID above if an external COPR repo is failing."),
+            );
+            row_icon(&r, "boreal-info-symbolic");
+            group.add(&r);
+        }
     } else {
         for repo_id in &repo_ids {
             let row = plain_action_row(repo_id, Some("Click to select for temporary disable"));
+            row_icon(&row, "boreal-repo-symbolic");
             row.set_activatable(true);
             let entry_c = repo_entry.clone();
             let id_c = repo_id.clone();

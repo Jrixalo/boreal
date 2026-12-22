@@ -18,7 +18,7 @@ use crate::sudo_askpass::{SudoCmdOutcome, SudoPromptHandle};
 use crate::views::fixit::{FixItCallbacks, classify_error_to_fixit, open_fixit_dialog};
 use crate::views::widgets::{
     build_pill, jx_alert, jx_section_overline, plain_action_row, plain_pref_group,
-    plain_switch_row, plain_toast, present_jx_dialog,
+    plain_switch_row, plain_toast, present_jx_dialog, row_icon, switch_row_icon,
 };
 use boreal_backends::{
     DevToolBackend, DevToolsBackend, Dnf5Backend, FlatpakBackend, MigrationExecOptions,
@@ -653,6 +653,7 @@ fn open_tx_dialog_internal(ctx: &Rc<AppContext>, spec: TxPreviewSpec, auto_execu
             ),
             spec.initial_include_recommends,
         );
+        switch_row_icon(&sw, "boreal-package-symbolic");
         g.add(&sw);
         body.append(&g);
         Some(sw)
@@ -746,10 +747,16 @@ fn open_tx_dialog_internal(ctx: &Rc<AppContext>, spec: TxPreviewSpec, auto_execu
 
             if sp.items.is_empty() {
                 let g = plain_pref_group("", None);
-                g.add(&plain_action_row(
-                    "No package deltas queued",
-                    Some("Click the primary action button below to verify or run against live backends."),
-                ));
+                {
+                    let r = plain_action_row(
+                        "No package deltas queued",
+                        Some(
+                            "Click the primary action button below to verify or run against live backends.",
+                        ),
+                    );
+                    row_icon(&r, "boreal-info-symbolic");
+                    g.add(&r);
+                }
                 diff_container.append(&g);
                 return;
             }
@@ -774,6 +781,14 @@ fn open_tx_dialog_internal(ctx: &Rc<AppContext>, spec: TxPreviewSpec, auto_execu
                             Some(item.detail.as_str())
                         },
                     );
+                    row_icon(
+                        &row,
+                        match sec {
+                            TxDiffSection::Installing => "boreal-install-symbolic",
+                            TxDiffSection::Replacing => "boreal-compare-symbolic",
+                            TxDiffSection::Removing => "boreal-trash-symbolic",
+                        },
+                    );
                     if item.download_bytes > 0 {
                         let p = build_pill(
                             &format!("{} dl", format_bytes(item.download_bytes)),
@@ -795,10 +810,14 @@ fn open_tx_dialog_internal(ctx: &Rc<AppContext>, spec: TxPreviewSpec, auto_execu
                     g.add(&row);
                 }
                 if group_items.len() > 40 {
-                    g.add(&plain_action_row(
-                        &format!("… and {} more item(s)", group_items.len() - 40),
-                        None,
-                    ));
+                    {
+                        let r = plain_action_row(
+                            &format!("… and {} more item(s)", group_items.len() - 40),
+                            None,
+                        );
+                        row_icon(&r, "boreal-chevron-down-symbolic");
+                        g.add(&r);
+                    }
                 }
                 diff_container.append(&g);
             }
@@ -3059,6 +3078,7 @@ mod tests {
                         requires_reboot_hint: false,
                         provides_shared_libs: false,
                         summary: String::new(),
+                        categories: Vec::new(),
                     },
                     UpdateItem {
                         canonical_id: "org.gimp.GIMP".into(),
@@ -3076,6 +3096,7 @@ mod tests {
                         requires_reboot_hint: false,
                         provides_shared_libs: false,
                         summary: String::new(),
+                        categories: Vec::new(),
                     },
                 ],
             },

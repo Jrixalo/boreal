@@ -8,6 +8,7 @@
 //!   probes run strictly off the GTK main thread.
 
 use crate::daemon_client::DaemonClient;
+use crate::icons::category_bucket_icon;
 use crate::state::{AppContext, format_bytes, primary_source_badge};
 use crate::views::detail::open_app_detail;
 use crate::views::fixit::open_fixit_hub_dialog;
@@ -15,8 +16,8 @@ use crate::views::tx_dialog::{
     TxActionKind, TxDiffItem, TxDiffSection, TxPreviewSpec, open_tx_dialog,
 };
 use crate::views::widgets::{
-    build_pill, jx_alert, jx_empty_state, jx_section_overline, jx_stat_card, plain_action_row,
-    plain_banner, plain_expander_row, plain_pref_group,
+    build_pill, expander_row_icon, jx_alert, jx_empty_state, jx_section_overline, jx_stat_card,
+    plain_action_row, plain_banner, plain_expander_row, plain_pref_group, row_icon,
 };
 use boreal_backends::{
     AtomicBackend, CatalogBackend, Dnf5Backend, FirmwareBackend, FirmwareBatteryGate,
@@ -682,8 +683,9 @@ fn read_catalog_seed(paths: &BorealPaths) -> CatalogSeed {
                             summary: if p.summary.is_empty() {
                                 app.summary.clone()
                             } else {
-                                p.summary
+                                p.summary.clone()
                             },
+                            categories: app.categories.clone(),
                         });
                     }
                 }
@@ -1372,8 +1374,11 @@ fn render_updates_snapshot(
             "Why Offline Reboot Is Required (Whole-Batch Atomic RPM Rule)",
             Some(&reasons_sub),
         );
+        expander_row_icon(&reasons_exp, "boreal-reboot-symbolic");
         for r in snap.plan.rpm_reboot_reasons.iter().take(12) {
-            reasons_exp.add_row(&plain_action_row(r, None));
+            let rr = plain_action_row(r, None);
+            row_icon(&rr, "boreal-warning-symbolic");
+            reasons_exp.add_row(&rr);
         }
         let rg = plain_pref_group("", None);
         rg.add(&reasons_exp);
@@ -1399,6 +1404,7 @@ fn render_updates_snapshot(
                 )
             };
             let power_row = plain_action_row("AC Power & Battery Gate", Some(&power_sub));
+            row_icon(&power_row, "boreal-gpu-symbolic");
             power_row.add_suffix(&build_pill(
                 if gate.allowed {
                     "Gate Passed"
@@ -1421,6 +1427,7 @@ fn render_updates_snapshot(
                 "TPM2 / LUKS Disk Encryption Recovery Checklist",
                 Some(tpm_sub),
             );
+            row_icon(&tpm_row, "boreal-key-symbolic");
             tpm_row.add_suffix(&build_pill(
                 if gate.tpm2_luks_detected {
                     "TPM2 + LUKS Detected"
@@ -1501,16 +1508,21 @@ fn append_atomic_deployments_group(container: &gtk4::Box, snap: &UpdatesSnapshot
                 dep.layered_packages.len()
             );
             let row = plain_action_row(title, Some(&sub));
+            row_icon(&row, "boreal-package-symbolic");
             if !tags.is_empty() {
                 row.add_suffix(&build_pill(&tags.join(" · "), "pill-accent", None));
             }
             atomic_group.add(&row);
         }
     } else {
-        atomic_group.add(&plain_action_row(
-            "No deployment metadata returned",
-            Some("Check `bootc status` or `rpm-ostree status`."),
-        ));
+        {
+            let r = plain_action_row(
+                "No deployment metadata returned",
+                Some("Check `bootc status` or `rpm-ostree status`."),
+            );
+            row_icon(&r, "boreal-info-symbolic");
+            atomic_group.add(&r);
+        }
     }
     container.append(&atomic_group);
 }
@@ -1600,6 +1612,17 @@ fn build_update_item_row(
     }
 
     let row = plain_action_row(&display_name, Some(&sub));
+    let item_icon = item
+        .categories
+        .iter()
+        .find_map(|c| boreal_core::bucket_for_category(c))
+        .map(|b| category_bucket_icon(b.id))
+        .unwrap_or(match item.source_kind {
+            SourceKind::Flatpak => "boreal-package-symbolic",
+            SourceKind::Homebrew => "boreal-terminal-symbolic",
+            _ => "boreal-repo-symbolic",
+        });
+    row_icon(&row, item_icon);
     row.set_title_lines(2);
     row.set_subtitle_lines(2);
 
@@ -2152,6 +2175,7 @@ mod tests {
             requires_reboot_hint: false,
             provides_shared_libs: false,
             summary: String::new(),
+            categories: Vec::new(),
         }
     }
 

@@ -837,6 +837,47 @@ impl CatalogDb {
         }
     }
 
+    /// Counted browse buckets over the live catalog (desktop/CLI/add-on rows only;
+    /// library and runtime rows are excluded unless `include_libraries`).
+    /// Returns `(bucket_id, label, count)` in taxonomy display order, skipping empty buckets.
+    pub fn list_category_buckets(
+        &self,
+        include_libraries: bool,
+    ) -> Result<Vec<(String, String, i64)>, DbError> {
+        use crate::search::{CATEGORY_BUCKETS, bucket_ids_for_app};
+        use std::collections::HashMap;
+
+        let kind_clause = if include_libraries {
+            ""
+        } else {
+            "WHERE app_kind NOT IN ('library','runtime')"
+        };
+        let sql = format!("SELECT app_kind, categories_pipe FROM apps {kind_clause}");
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+
+        let mut counts: HashMap<&'static str, i64> = HashMap::new();
+        for row in rows {
+            let (kind_s, pipe) = row?;
+            if pipe.trim().is_empty() {
+                continue;
+            }
+            let kind = crate::model::AppKind::parse_str(&kind_s);
+            let categories = decode_pipe_list(&pipe);
+            for id in bucket_ids_for_app(&categories, kind, include_libraries) {
+                *counts.entry(id).or_insert(0) += 1;
+            }
+        }
+
+        Ok(CATEGORY_BUCKETS
+            .iter()
+            .filter_map(|bucket| {
+                let count = counts.get(bucket.id).copied().unwrap_or(0);
+                (count > 0).then(|| (bucket.id.to_string(), bucket.label.to_string(), count))
+            })
+            .collect())
+    }
+
     pub fn get_sync_state(&self, source_id: &str) -> Result<Option<SyncStateRecord>, DbError> {
         Ok(self
             .conn
@@ -2843,6 +2884,7 @@ mod tests {
                 primary_source: "flathub".to_string(),
                 source_count: 2,
                 installed: true,
+                categories: Vec::new(),
             },
             1_760_000_000,
         )

@@ -20,7 +20,7 @@ use crate::views::tx_dialog::{
 use crate::views::widgets::{
     apply_safe_ellipsize, build_app_icon_tile, build_pill, jx_alert, jx_empty_state,
     jx_section_overline, jx_stat_card, plain_action_row, plain_alert_dialog, plain_expander_row,
-    plain_pref_group, plain_switch_row, plain_toast, present_jx_dialog,
+    plain_pref_group, plain_switch_row, plain_toast, present_jx_dialog, row_icon, switch_row_icon,
 };
 use boreal_backends::{
     AppImageBackend, DevToolsBackend, EffectivePermissions, FlatpakBackend, InstalledFlatpakRef,
@@ -828,6 +828,7 @@ fn build_hero_header(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::B
         bundle.app.canonical_id.clone(),
         bundle.primary_pkg.as_ref().map(|p| p.origin.clone()),
         bundle.app.app_kind,
+        &bundle.app.categories,
         64,
     );
     icon_tile.set_valign(gtk4::Align::Center);
@@ -1277,6 +1278,7 @@ fn open_trust_pillar_dialog(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>, pil
                 if a.is_foss { "pill-safe" } else { "pill-warn" },
                 None,
             ));
+            row_icon(&row_lic, "boreal-doc-symbolic");
             group.add(&row_lic);
 
             let row_scripts = plain_action_row(
@@ -1287,6 +1289,7 @@ fn open_trust_pillar_dialog(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>, pil
                     "User-space sandboxed package — zero root install scripts."
                 }),
             );
+            row_icon(&row_scripts, "boreal-key-symbolic");
             group.add(&row_scripts);
             body.append(&group);
         }
@@ -1299,29 +1302,39 @@ fn open_trust_pillar_dialog(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>, pil
             );
 
             if a.portals.is_empty() {
-                g_conf.add(&plain_action_row(
+                let r = plain_action_row(
                     "No Recorded Portal Grants",
-                    Some("xdg-desktop-portal capabilities prompt interactively on demand with zero standing privilege."),
-                ));
+                    Some(
+                        "xdg-desktop-portal capabilities prompt interactively on demand with zero standing privilege.",
+                    ),
+                );
+                row_icon(&r, "boreal-sandbox-symbolic");
+                g_conf.add(&r);
             } else {
                 for p in &a.portals {
-                    g_conf.add(&plain_action_row(
+                    let r = plain_action_row(
                         &format!("Portal: {p}"),
                         Some("Prompted dynamically per action (zero standing privilege)"),
-                    ));
+                    );
+                    row_icon(&r, "boreal-sandbox-symbolic");
+                    g_conf.add(&r);
                 }
             }
             body.append(&g_conf);
 
             let g_holes = plain_pref_group("Static Sandbox Holes / Host Access", None);
             if a.confinement_holes.is_empty() {
-                g_holes.add(&plain_action_row(
+                let r = plain_action_row(
                     "No Static Sandbox Holes Detected",
                     Some("Strict portal-only confinement."),
-                ));
+                );
+                row_icon(&r, "boreal-check-symbolic");
+                g_holes.add(&r);
             } else {
                 for hole in &a.confinement_holes {
-                    g_holes.add(&plain_action_row(hole, Some("Static standing capability")));
+                    let r = plain_action_row(hole, Some("Static standing capability"));
+                    row_icon(&r, "boreal-warning-symbolic");
+                    g_holes.add(&r);
                 }
             }
             body.append(&g_holes);
@@ -1334,13 +1347,16 @@ fn open_trust_pillar_dialog(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>, pil
                 ),
             );
             if a.anti_features.is_empty() {
-                g.add(&plain_action_row(
+                let r = plain_action_row(
                     "No Anti-Features Detected",
                     Some("Active runtime, zero known unpatched CVEs in catalog."),
-                ));
+                );
+                row_icon(&r, "boreal-check-symbolic");
+                g.add(&r);
             } else {
                 for af in &a.anti_features {
                     let row = plain_action_row(&af.code, Some(&af.detail));
+                    row_icon(&row, "boreal-warning-symbolic");
                     let css = match af.severity.as_str() {
                         "high" => "pill-danger",
                         "warn" => "pill-warn",
@@ -1361,14 +1377,19 @@ fn open_trust_pillar_dialog(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>, pil
                 a.wayland_fit.label(),
                 Some("Local Wayland display, fractional scaling, and GPU media fit assessment."),
             );
-            g.add(&plain_action_row(
-                "Display Protocol",
-                Some(a.wayland_fit.label()),
-            ));
-            g.add(&plain_action_row(
-                "Hybrid GPU Policy",
-                Some(&format!("{:?}", ctx.gpu_decision)),
-            ));
+            {
+                let r = plain_action_row("Display Protocol", Some(a.wayland_fit.label()));
+                row_icon(&r, "boreal-wayland-symbolic");
+                g.add(&r);
+            }
+            {
+                let r = plain_action_row(
+                    "Hybrid GPU Policy",
+                    Some(&format!("{:?}", ctx.gpu_decision)),
+                );
+                row_icon(&r, "boreal-gpu-symbolic");
+                g.add(&r);
+            }
 
             let electron_row = plain_action_row(
                 "Blurry Electron / Chromium Window on Scaled Wayland?",
@@ -1412,6 +1433,7 @@ fn open_trust_pillar_dialog(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>, pil
                     );
                 });
             }
+            row_icon(&electron_row, "boreal-fixit-symbolic");
             electron_row.add_suffix(&fix_wayland_btn);
             g.add(&electron_row);
 
@@ -1439,6 +1461,7 @@ fn open_trust_pillar_dialog(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>, pil
                     );
                 });
             }
+            row_icon(&codec_row, "boreal-media-symbolic");
             codec_row.add_suffix(&fix_codec_btn);
             g.add(&codec_row);
             body.append(&g);
@@ -1485,10 +1508,14 @@ fn open_source_comparison_dialog(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>
         .cloned();
 
     if bundle.packages.is_empty() {
-        group.add(&plain_action_row(
+        let r = plain_action_row(
             "No source records indexed yet",
-            Some("Run boreal-sync to compare Fedora RPM, Fedora OCI Flatpak, and Flathub side-by-side."),
-        ));
+            Some(
+                "Run boreal-sync to compare Fedora RPM, Fedora OCI Flatpak, and Flathub side-by-side.",
+            ),
+        );
+        row_icon(&r, "boreal-info-symbolic");
+        group.add(&r);
         return;
     }
 
@@ -1525,6 +1552,12 @@ fn open_source_comparison_dialog(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>
             "size unknown".to_string()
         };
 
+        let src_icon = match pkg.source_kind {
+            SourceKind::Flatpak => "boreal-package-symbolic",
+            SourceKind::Rpm | SourceKind::RpmOstree | SourceKind::Bootc => "boreal-repo-symbolic",
+            SourceKind::Homebrew => "boreal-terminal-symbolic",
+            _ => "boreal-package-symbolic",
+        };
         let row = plain_action_row(
             &format!(
                 "{} ({} · {})",
@@ -1537,6 +1570,7 @@ fn open_source_comparison_dialog(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>
                 tier.label()
             )),
         );
+        row_icon(&row, src_icon);
 
         if pkg.is_installed {
             row.add_suffix(&build_pill(
@@ -1843,6 +1877,7 @@ fn build_tab_overview(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::
                 "Start application using desktop launcher"
             };
             let row_launch = plain_action_row("Launch Application", Some(launch_sub));
+            row_icon(&row_launch, "boreal-launch-symbolic");
             let btn_run = gtk4::Button::builder()
                 .label("Launch")
                 .valign(gtk4::Align::Center)
@@ -1882,6 +1917,7 @@ fn build_tab_overview(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::
         let cfg_dir = bundle.config_dir.clone();
         let cfg_display = cfg_dir.display().to_string();
         let row_cfg = plain_action_row("Open Configuration & Data Folder", Some(&cfg_display));
+        row_icon(&row_cfg, "boreal-folder-symbolic");
         let btn_open_cfg = gtk4::Button::builder()
             .label("Open Folder")
             .valign(gtk4::Align::Center)
@@ -1937,6 +1973,7 @@ fn build_tab_overview(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::
         && let Some(ref rt) = pkg.flatpak_runtime
     {
         let row_rt = plain_action_row("Flatpak Runtime", Some(rt));
+        row_icon(&row_rt, "boreal-package-symbolic");
         if let Some(ref eol) = pkg.flatpak_eol {
             row_rt.add_suffix(&build_pill(&format!("EOL: {eol}"), "pill-danger", None));
         } else {
@@ -1951,6 +1988,7 @@ fn build_tab_overview(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::
     {
         let trimmed = url.trim();
         let row_home = plain_action_row("Homepage", Some(trimmed));
+        row_icon(&row_home, "boreal-globe-symbolic");
         if is_safe_web_url(trimmed) {
             row_home.set_activatable(true);
             row_home.set_tooltip_text(Some(&format!("Open {trimmed} in browser")));
@@ -1994,6 +2032,7 @@ fn build_tab_overview(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::
         let cli_group = plain_pref_group("Command-Line Binaries & Examples", None);
         for bin in bundle.binaries.iter().take(12) {
             let row = plain_action_row(&bin.bin_name, Some(&bin.full_path));
+            row_icon(&row, "boreal-terminal-symbolic");
             let copy_bin_btn = gtk4::Button::builder()
                 .icon_name("boreal-copy-symbolic")
                 .valign(gtk4::Align::Center)
@@ -2017,6 +2056,7 @@ fn build_tab_overview(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::
             && let Some(ref ex) = entry.example
         {
             let ex_row = plain_action_row("Example Command", Some(ex));
+            row_icon(&ex_row, "boreal-terminal-symbolic");
             let copy_btn = gtk4::Button::builder()
                 .label("Copy")
                 .valign(gtk4::Align::Center)
@@ -2130,6 +2170,7 @@ fn build_tab_permissions(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk
     } else {
         for (title, sub, mode) in portal_items {
             let row = plain_action_row(&title, Some(&sub));
+            row_icon(&row, "boreal-sandbox-symbolic");
             let (pill_txt, pill_css) =
                 if mode.eq_ignore_ascii_case("deny") || mode.eq_ignore_ascii_case("none") {
                     ("Denied", "pill-muted")
@@ -2222,30 +2263,35 @@ fn build_tab_permissions(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk
         init_home,
         can_edit,
     );
+    switch_row_icon(&sw_home, "boreal-folder-symbolic");
     let sw_net = make_perm_switch(
         "Network Access (share=network)",
         "Allow outbound and local network connections",
         init_net,
         can_edit,
     );
+    switch_row_icon(&sw_net, "boreal-globe-symbolic");
     let sw_dri = make_perm_switch(
         "GPU Acceleration (device=dri)",
         "Hardware OpenGL / Vulkan / VA-API acceleration",
         init_dri,
         can_edit,
     );
+    switch_row_icon(&sw_dri, "boreal-gpu-symbolic");
     let sw_wayland = make_perm_switch(
         "Wayland Windowing (socket=wayland)",
         "Native Wayland display socket",
         init_wayland,
         can_edit,
     );
+    switch_row_icon(&sw_wayland, "boreal-wayland-symbolic");
     let sw_x11 = make_perm_switch(
         "X11 Fallback (socket=fallback-x11 / x11)",
         "Legacy XWayland fallback; disabling revokes both fallback-x11 and x11 sockets",
         init_x11,
         can_edit,
     );
+    switch_row_icon(&sw_x11, "boreal-wayland-symbolic");
 
     wire_perm_switch(
         ctx,
@@ -2424,6 +2470,7 @@ fn build_tab_permissions(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk
             );
         });
     }
+    row_icon(&reset_row, "boreal-rollback-symbolic");
     reset_row.add_suffix(&reset_btn);
     static_group.add(&reset_row);
 
@@ -2444,6 +2491,7 @@ fn build_tab_permissions(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk
             "Install this Flatpak first before applying Wayland scaling overrides"
         })
         .build();
+    row_icon(&wayland_fix_row, "boreal-fixit-symbolic");
     wayland_fix_btn.update_property(&[gtk4::accessible::Property::Label(
         "Open Fix Blurry Electron on Wayland dialog",
     )]);
@@ -2674,6 +2722,7 @@ fn build_tab_storage(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::B
             let bundle_z = Rc::clone(bundle);
             remove_btn.connect_clicked(move |_| open_zap_uninstall_dialog(&ctx_z, &bundle_z));
         }
+        row_icon(&remove_row, "boreal-trash-symbolic");
         remove_row.add_suffix(&remove_btn);
         remove_group.add(&remove_row);
         col.append(&remove_group);
@@ -2731,6 +2780,7 @@ fn build_tab_storage(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::B
         .tooltip_text("Checking whether ~/.var/app data exists…")
         .css_classes(["suggested-action"])
         .build();
+    row_icon(&take_row, "boreal-snapshot-symbolic");
     take_row.add_suffix(&take_btn);
     snap_group.add(&take_row);
 
@@ -2863,6 +2913,7 @@ fn build_tab_storage(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::B
                                     format_bytes(snap.original_bytes),
                                 )),
                             );
+                            row_icon(&row, "boreal-snapshot-symbolic");
                             let restore_btn = gtk4::Button::builder()
                                 .label("Restore…")
                                 .valign(gtk4::Align::Center)
@@ -2959,6 +3010,7 @@ fn build_tab_storage(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::B
             "Choose explicitly whether to remove the binary, cache, and personal ~/.var/app data.",
         ),
     );
+    row_icon(&zap_row, "boreal-trash-symbolic");
     let zap_btn = gtk4::Button::builder()
         .label("Clean Uninstall (\"Zap\")…")
         .valign(gtk4::Align::Center)
@@ -3490,6 +3542,7 @@ fn build_tab_versions(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::
     );
     let ver_pill = build_pill(evr, "pill-muted", Some(&format!("Current version {evr}")));
     ver_pill.add_css_class("jx-mono");
+    row_icon(&row_ver, "boreal-history-symbolic");
     row_ver.add_suffix(&ver_pill);
     group.add(&row_ver);
 
@@ -3508,6 +3561,7 @@ fn build_tab_versions(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::
     };
 
     let pin_switch = plain_switch_row("Pin Current Version", Some(pin_subtitle), false);
+    switch_row_icon(&pin_switch, "boreal-pin-symbolic");
     pin_switch.set_sensitive(false);
     pin_switch.update_property(&[gtk4::accessible::Property::Label("Pin Current Version")]);
     if !bundle.is_installed {
@@ -3706,6 +3760,7 @@ fn build_tab_versions(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::
             .valign(gtk4::Align::Center)
             .tooltip_text("Query remote OSTree commit history via flatpak remote-info --log")
             .build();
+        row_icon(&load_row, "boreal-history-symbolic");
         load_row.add_suffix(&load_btn);
         hist_group.add(&load_row);
         col.append(&hist_group);
@@ -3773,6 +3828,7 @@ fn build_tab_versions(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::
                                     &title,
                                     Some(&format!("{} · {short}", c.date)),
                                 );
+                                row_icon(&r, "boreal-rollback-symbolic");
                                 let rb_btn = gtk4::Button::builder()
                                     .label("Rollback & Pin")
                                     .valign(gtk4::Align::Center)
@@ -4063,6 +4119,7 @@ fn build_tab_addons(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::Bo
 
             for addon in addons {
                 let row = plain_action_row(&addon.display_name, Some(&addon.summary));
+                row_icon(&row, "boreal-addon-symbolic");
                 row.set_activatable(true);
                 row.set_tooltip_text(Some(&format!("Open details for {}", addon.display_name)));
                 row.update_property(&[gtk4::accessible::Property::Label(&format!(

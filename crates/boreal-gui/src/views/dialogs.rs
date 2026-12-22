@@ -9,6 +9,7 @@
 //!   license, release highlights, and live copyable workstation troubleshooting diagnostics.
 
 use crate::state::{AppContext, NavPage, UiColorScheme};
+use crate::views::explore::visible_curated_tabs;
 use crate::views::fixit::{FixItCallbacks, FixItScenario, open_fixit_dialog};
 use crate::views::power::prompt_sideload_file;
 use crate::views::widgets::{
@@ -45,7 +46,7 @@ pub fn open_preferences_dialog(ctx: &Rc<AppContext>, initial_page: Option<&str>)
 
     let grp_theme = plain_pref_group(
         "Color Palette & Appearance",
-        Some("Jrixalo Design System v2.0.1 — Frosted Espresso charcoal and warm paper themes"),
+        Some("Frosted Espresso charcoal and warm paper themes, following your desktop"),
     );
 
     let current_scheme = ctx.ui_settings.borrow().color_scheme;
@@ -133,6 +134,58 @@ pub fn open_preferences_dialog(ctx: &Rc<AppContext>, initial_page: Option<&str>)
         });
     }
     grp_workspace.add(&sw_status);
+
+    // Default Explore landing tab (curated tabs + synthetic Categories tab).
+    let tab_ids: Vec<String> = {
+        let mut ids: Vec<String> = visible_curated_tabs(&ctx.curated_tabs.borrow(), true)
+            .into_iter()
+            .map(|tab| tab.id)
+            .collect();
+        ids.push("categories".to_string());
+        ids
+    };
+    let tab_labels: Vec<String> = {
+        let mut labels: Vec<String> = visible_curated_tabs(&ctx.curated_tabs.borrow(), true)
+            .into_iter()
+            .map(|tab| tab.title)
+            .collect();
+        labels.push("Categories".to_string());
+        labels
+    };
+    let tab_model =
+        gtk4::StringList::new(&tab_labels.iter().map(String::as_str).collect::<Vec<_>>());
+    let current_tab = settings_snap.default_explore_tab.clone();
+    let initial_sel = tab_ids
+        .iter()
+        .position(|id| *id == current_tab)
+        .map(|i| i as u32)
+        .unwrap_or(0);
+    let tab_dropdown = gtk4::DropDown::builder()
+        .model(&tab_model)
+        .selected(initial_sel)
+        .valign(gtk4::Align::Center)
+        .tooltip_text("Tab Explore opens on")
+        .build();
+    tab_dropdown.update_property(&[gtk4::accessible::Property::Label("Default Explore tab")]);
+    let default_tab_row = plain_action_row(
+        "Open Explore On",
+        Some("Choose which tab the storefront shows at launch"),
+    );
+    default_tab_row.add_prefix(&gtk4::Image::from_icon_name("boreal-explore-symbolic"));
+    default_tab_row.add_suffix(&tab_dropdown);
+    {
+        let ctx_dt = Rc::clone(ctx);
+        let ids_c = tab_ids.clone();
+        tab_dropdown.connect_selected_notify(move |dd| {
+            let idx = dd.selected() as usize;
+            if let Some(id) = ids_c.get(idx) {
+                let mut st = ctx_dt.ui_settings.borrow_mut();
+                st.default_explore_tab = id.clone();
+                let _ = st.save_for_paths(&ctx_dt.paths);
+            }
+        });
+    }
+    grp_workspace.add(&default_tab_row);
     page_appearance.add(&grp_workspace);
 
     let grp_cache = plain_pref_group(
@@ -187,6 +240,7 @@ pub fn open_preferences_dialog(ctx: &Rc<AppContext>, initial_page: Option<&str>)
         )),
     );
     row_tex.add_prefix(&gtk4::Image::from_icon_name("boreal-palette-symbolic"));
+    row_tex.set_title_lines(1);
     let clear_tex_btn = gtk4::Button::builder()
         .label("Clear RAM Cache")
         .valign(gtk4::Align::Center)
@@ -207,6 +261,99 @@ pub fn open_preferences_dialog(ctx: &Rc<AppContext>, initial_page: Option<&str>)
     }
     row_tex.add_suffix(&clear_tex_btn);
     grp_cache.add(&row_tex);
+
+    let sw_autosync = plain_switch_row(
+        "Sync Catalog on Start",
+        Some("Refresh the local index once after launch (uses network briefly)"),
+        settings_snap.auto_sync_on_start,
+    );
+    sw_autosync.add_prefix(&gtk4::Image::from_icon_name("boreal-sync-symbolic"));
+    {
+        let ctx_as = Rc::clone(ctx);
+        sw_autosync.connect_active_notify(move |sw| {
+            let mut st = ctx_as.ui_settings.borrow_mut();
+            st.auto_sync_on_start = sw.is_active();
+            let _ = st.save_for_paths(&ctx_as.paths);
+        });
+    }
+    grp_cache.add(&sw_autosync);
+
+    let sw_libs = plain_switch_row(
+        "Include Libraries in Search",
+        Some("Show library and runtime packages in search results and category counts"),
+        settings_snap.search_include_libraries,
+    );
+    sw_libs.add_prefix(&gtk4::Image::from_icon_name("boreal-library-symbolic"));
+    {
+        let ctx_sl = Rc::clone(ctx);
+        sw_libs.connect_active_notify(move |sw| {
+            let mut st = ctx_sl.ui_settings.borrow_mut();
+            st.search_include_libraries = sw.is_active();
+            let _ = st.save_for_paths(&ctx_sl.paths);
+        });
+    }
+    grp_cache.add(&sw_libs);
+
+    let row_disk_cache = plain_action_row(
+        "Downloaded Icon & Image Cache",
+        Some(&format!("On-disk media cache at {}", media_dir.display())),
+    );
+    row_disk_cache.add_prefix(&gtk4::Image::from_icon_name("boreal-trash-symbolic"));
+    let clear_disk_btn = gtk4::Button::builder()
+        .label("Clear Disk Cache")
+        .valign(gtk4::Align::Center)
+        .build();
+    let media_dir_c = media_dir.clone();
+    let row_disk_w = row_disk_cache.downgrade();
+    {
+        let ctx_dc = Rc::clone(ctx);
+        clear_disk_btn.connect_clicked(move |_| {
+            let dir = media_dir_c.clone();
+            let row_w = row_disk_w.clone();
+            ctx_dc.spawn_bg(
+                async move {
+                    match tokio::task::spawn_blocking(move || -> std::io::Result<u64> {
+                        let mut freed: u64 = 0;
+                        if dir.is_dir() {
+                            for entry in std::fs::read_dir(&dir)? {
+                                let entry = entry?;
+                                let path = entry.path();
+                                let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                                if path.is_dir() {
+                                    std::fs::remove_dir_all(&path)?;
+                                } else {
+                                    std::fs::remove_file(&path)?;
+                                }
+                                freed = freed.saturating_add(size);
+                            }
+                        }
+                        Ok(freed)
+                    })
+                    .await
+                    {
+                        Ok(Ok(freed)) => Ok(freed),
+                        Ok(Err(e)) => Err(format!("Disk cache cleanup failed: {e}")),
+                        Err(e) => Err(format!("Disk cache cleanup task failed: {e}")),
+                    }
+                },
+                {
+                    let msg_dir = media_dir_c.display().to_string();
+                    move |res| {
+                        if let Some(r) = row_w.upgrade() {
+                            match &res {
+                                Ok(freed) => r.set_subtitle(&format!(
+                                    "Cache cleared — {freed} bytes reclaimed · {msg_dir}"
+                                )),
+                                Err(err) => r.set_subtitle(&err.to_string()),
+                            }
+                        }
+                    }
+                },
+            );
+        });
+    }
+    row_disk_cache.add_suffix(&clear_disk_btn);
+    grp_cache.add(&row_disk_cache);
 
     page_appearance.add(&grp_cache);
     prefs.add(&page_appearance);
@@ -361,6 +508,20 @@ pub fn open_preferences_dialog(ctx: &Rc<AppContext>, initial_page: Option<&str>)
     );
     lane1_row.add_prefix(&gtk4::Image::from_icon_name("boreal-check-symbolic"));
     lane1_row.add_suffix(&build_pill("Live", "pill-safe", Some("Applies live")));
+    lane1_row.set_activatable(true);
+    lane1_row.add_suffix(&gtk4::Image::from_icon_name(
+        "boreal-chevron-right-symbolic",
+    ));
+    {
+        let ctx_u = Rc::clone(ctx);
+        let prefs_w = prefs.downgrade();
+        lane1_row.connect_activated(move |_| {
+            if let Some(pg) = prefs_w.upgrade() {
+                pg.close();
+            }
+            ctx_u.navigate_to_page(NavPage::Updates);
+        });
+    }
     grp_lanes.add(&lane1_row);
 
     let lane2_row = plain_action_row(
@@ -371,7 +532,65 @@ pub fn open_preferences_dialog(ctx: &Rc<AppContext>, initial_page: Option<&str>)
     );
     lane2_row.add_prefix(&gtk4::Image::from_icon_name("boreal-reboot-symbolic"));
     lane2_row.add_suffix(&build_pill("Reboot", "pill-warn", Some("Staged on reboot")));
+    lane2_row.set_activatable(true);
+    lane2_row.add_suffix(&gtk4::Image::from_icon_name(
+        "boreal-chevron-right-symbolic",
+    ));
+    {
+        let ctx_u = Rc::clone(ctx);
+        let prefs_w = prefs.downgrade();
+        lane2_row.connect_activated(move |_| {
+            if let Some(pg) = prefs_w.upgrade() {
+                pg.close();
+            }
+            ctx_u.navigate_to_page(NavPage::Updates);
+        });
+    }
     grp_lanes.add(&lane2_row);
+
+    // Cancel a staged offline upgrade (sudo dnf5 offline-upgrade clean).
+    let cancel_offline_row = plain_action_row(
+        "Cancel Staged Offline Update",
+        Some("Clear a staged dnf5 offline upgrade that has not applied yet"),
+    );
+    cancel_offline_row.add_prefix(&gtk4::Image::from_icon_name("boreal-close-symbolic"));
+    let cancel_offline_btn = gtk4::Button::builder()
+        .label("Clean Staged")
+        .valign(gtk4::Align::Center)
+        .tooltip_text("Run sudo dnf5 offline-upgrade clean")
+        .build();
+    {
+        let ctx_co = Rc::clone(ctx);
+        let btn_w = cancel_offline_btn.downgrade();
+        cancel_offline_btn.connect_clicked(move |btn| {
+            btn.set_sensitive(false);
+            let sudo = ctx_co.sudo();
+            let cw = Rc::downgrade(&ctx_co);
+            let bw = btn_w.clone();
+            ctx_co.spawn_bg(
+                async move {
+                    sudo.run_capture("dnf5", &["offline-upgrade", "clean"])
+                        .await
+                },
+                move |res| {
+                    if let Some(b) = bw.upgrade() {
+                        b.set_sensitive(true);
+                    }
+                    if let Some(ctx) = cw.upgrade() {
+                        match res {
+                            Ok(_) => ctx.toast("Cleared staged offline update"),
+                            Err(crate::sudo_askpass::SudoCaptureError::Canceled) => {
+                                ctx.toast("Canceled authentication");
+                            }
+                            Err(err) => ctx.toast(&format!("Could not clean staged update: {err}")),
+                        }
+                    }
+                },
+            );
+        });
+    }
+    cancel_offline_row.add_suffix(&cancel_offline_btn);
+    grp_lanes.add(&cancel_offline_row);
     page_system.add(&grp_lanes);
 
     let grp_env = plain_pref_group(
@@ -1083,6 +1302,9 @@ mod tests {
             color_scheme: UiColorScheme::Light,
             default_power_mode: true,
             show_status_bar: false,
+            default_explore_tab: "categories".to_string(),
+            auto_sync_on_start: true,
+            search_include_libraries: true,
         };
         updated.save_for_paths(&paths).expect("save ui settings");
 

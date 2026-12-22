@@ -1,7 +1,7 @@
 //! Reusable Jrixalo Design System v2.0.1 widgets, markup-safe Libadwaita builders,
 //! responsive cards, semantic pills, dialogs, and zero-Frame-0-I/O async icon loaders.
 
-use crate::icons::app_kind_icon_and_tone;
+use crate::icons::app_kind_icon_and_tone_for_categories;
 use crate::state::{
     AppContext, DeferredIconRequest, primary_source_badge, source_mask_labels, trust_tier_badge,
 };
@@ -41,6 +41,21 @@ pub fn plain_switch_row(title: &str, subtitle: Option<&str>, active: bool) -> ad
     }
     row.set_active(active);
     row
+}
+
+/// Add a leading symbolic icon to an `adw::ActionRow`.
+pub fn row_icon(row: &adw::ActionRow, icon_name: &str) {
+    row.add_prefix(&gtk4::Image::from_icon_name(icon_name));
+}
+
+/// Add a leading symbolic icon to an `adw::SwitchRow`.
+pub fn switch_row_icon(row: &adw::SwitchRow, icon_name: &str) {
+    row.add_prefix(&gtk4::Image::from_icon_name(icon_name));
+}
+
+/// Add a leading symbolic icon to an `adw::ExpanderRow`.
+pub fn expander_row_icon(row: &adw::ExpanderRow, icon_name: &str) {
+    row.add_prefix(&gtk4::Image::from_icon_name(icon_name));
 }
 
 /// Build an `adw::ExpanderRow` that treats `title` and `subtitle` strictly as plain text.
@@ -338,8 +353,27 @@ pub fn present_jx_dialog(
     (dialog, toast_overlay)
 }
 
+/// Synchronous `GtkIconTheme` lookup for `icon_name` at `pixel_size`
+/// (0 when the theme has no such icon). Pure theme metadata — no disk decode.
+fn theme_icon_paintable(icon_name: &str, pixel_size: i32) -> Option<gtk4::IconPaintable> {
+    let display = gtk4::gdk::Display::default()?;
+    let theme = gtk4::IconTheme::for_display(&display);
+    if !theme.has_icon(icon_name) {
+        return None;
+    }
+    Some(theme.lookup_icon(
+        icon_name,
+        &[],
+        pixel_size.max(16),
+        1,
+        gtk4::TextDirection::None,
+        gtk4::IconLookupFlags::empty(),
+    ))
+}
+
 /// Bind a crisp custom Boreal vector icon immediately (ZERO synchronous raster I/O or PNG/WebP
 /// decoding before `window.present()`!) and enqueue off-thread decoding strictly AFTER Frame-1 paint.
+#[allow(clippy::too_many_arguments)]
 pub fn load_app_icon_into(
     ctx: &Rc<AppContext>,
     image: &gtk4::Image,
@@ -347,9 +381,21 @@ pub fn load_app_icon_into(
     canonical_id: String,
     origin_hint: Option<String>,
     app_kind: AppKind,
+    categories: &[String],
     pixel_size: i32,
 ) {
-    let (fallback_icon, _) = app_kind_icon_and_tone(app_kind);
+    let (fallback_icon, _) = app_kind_icon_and_tone_for_categories(app_kind, categories);
+    // Instant theme-icon fast path: a synchronous IconTheme lookup by canonical ID
+    // (no file I/O) covers flatpak-export and system-icon apps immediately, instead
+    // of leaving the generic package glyph up until the deferred raster decoder runs.
+    if let Some(paintable) = theme_icon_paintable(&canonical_id, pixel_size) {
+        let target_px = pixel_size;
+        let img = image.clone();
+        img.set_pixel_size(target_px);
+        img.set_paintable(Some(&paintable));
+        mark_parent_tile_raster(&img);
+        return;
+    }
     let symbolic_size = if pixel_size >= 56 {
         (pixel_size * 58) / 100
     } else if pixel_size >= 40 {
@@ -409,9 +455,10 @@ pub fn build_app_icon_tile(
     canonical_id: String,
     origin_hint: Option<String>,
     app_kind: AppKind,
+    categories: &[String],
     pixel_size: i32,
 ) -> gtk4::Box {
-    let (_, tone_class) = app_kind_icon_and_tone(app_kind);
+    let (_, tone_class) = app_kind_icon_and_tone_for_categories(app_kind, categories);
     let size_class = if pixel_size >= 60 {
         "tile-lg"
     } else if pixel_size <= 36 {
@@ -446,6 +493,7 @@ pub fn build_app_icon_tile(
         canonical_id,
         origin_hint,
         app_kind,
+        categories,
         pixel_size,
     );
     tile
@@ -592,6 +640,7 @@ pub fn build_home_card(
         card.canonical_id.clone(),
         Some(card.primary_source.clone()),
         card.app_kind,
+        &card.categories,
         44,
     );
     top.append(&icon_tile);
@@ -731,6 +780,7 @@ pub fn build_search_hit_card(
         hit.canonical_id.clone(),
         None,
         hit.app_kind,
+        &hit.categories,
         42,
     );
     top.append(&icon_tile);

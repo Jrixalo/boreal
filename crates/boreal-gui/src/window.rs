@@ -850,6 +850,7 @@ pub fn build_main_window(
                     q.clone(),
                     SearchFilters {
                         limit: 50,
+                        include_libraries: ctx_fire.ui_settings.borrow().search_include_libraries,
                         ..SearchFilters::default()
                     },
                 );

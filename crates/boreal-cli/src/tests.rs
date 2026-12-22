@@ -929,6 +929,7 @@ fn tui_renders_all_seven_tabs_and_overlays_with_test_backend() {
                 requires_reboot_hint: false,
                 provides_shared_libs: false,
                 summary: "Security update for Firefox".into(),
+                categories: Vec::new(),
             }],
             lane2_offline_reboot: vec![UpdateItem {
                 canonical_id: "rpm:kernel-core".into(),
@@ -946,6 +947,7 @@ fn tui_renders_all_seven_tabs_and_overlays_with_test_backend() {
                 requires_reboot_hint: true,
                 provides_shared_libs: false,
                 summary: "Linux kernel core".into(),
+                categories: Vec::new(),
             }],
             rpm_lane: Some(UpdateLane::Lane2OfflineReboot),
             rpm_reboot_reasons: vec!["kernel-core: core OS/driver component".into()],

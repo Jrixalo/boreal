@@ -375,6 +375,7 @@ mod tests {
             icon_remote_url: None,
             accent_color_hex: None,
             matched_binary: bin.map(str::to_string),
+            categories: Vec::new(),
             score,
         }
     }

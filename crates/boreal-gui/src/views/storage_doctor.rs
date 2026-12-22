@@ -16,7 +16,8 @@ use crate::views::fixit::{
 };
 use crate::views::widgets::{
     apply_safe_ellipsize, build_pill, jx_alert, jx_section_overline, jx_stat_card,
-    plain_action_row, plain_alert_dialog, plain_pref_group, plain_switch_row,
+    plain_action_row, plain_alert_dialog, plain_pref_group, plain_switch_row, row_icon,
+    switch_row_icon,
 };
 use boreal_backends::{
     CoexistenceManager, CoexistenceStatus, CrossScopeRuntimeReport, Dnf5Backend, FlatpakBackend,
@@ -616,6 +617,7 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
         },
         None,
     ));
+    row_icon(&os_row, "boreal-wayland-symbolic");
     host_group.add(&os_row);
 
     let backends_row = plain_action_row(
@@ -631,6 +633,7 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
             yn(snap.host.has_mise),
         )),
     );
+    row_icon(&backends_row, "boreal-repo-symbolic");
     host_group.add(&backends_row);
 
     // Honest Btrfs / Split-`/boot` Explanation
@@ -670,6 +673,7 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
         ),
     };
     let snap_row = plain_action_row(&snap_title, Some(&snap_sub));
+    row_icon(&snap_row, "boreal-snapshot-symbolic");
     snap_row.add_suffix(&build_pill(snap_badge, snap_css, None));
     host_group.add(&snap_row);
 
@@ -677,6 +681,7 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
         "Hybrid GPU Wake-Prevention Policy",
         Some(&format!("{:?}", ctx.gpu_decision)),
     );
+    row_icon(&gpu_row, "boreal-gpu-symbolic");
     host_group.add(&gpu_row);
     body.append(&host_group);
 
@@ -705,6 +710,7 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
         .css_classes(["destructive-action"])
         .sensitive(!snap.orphans.is_empty())
         .build();
+    row_icon(&orphan_hdr_row, "boreal-storage-symbolic");
     orphan_hdr_row.add_suffix(&clean_btn);
     orphan_group.add(&orphan_hdr_row);
 
@@ -727,6 +733,7 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
             )),
         );
         row.add_prefix(&cb);
+        row_icon(&row, "boreal-folder-symbolic");
         let size_pill = build_pill(&format_bytes(orphan.bytes), "pill-warn", None);
         size_pill.add_css_class("jx-mono");
         row.add_suffix(&size_pill);
@@ -1000,6 +1007,7 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
             );
         });
     }
+    row_icon(&rt_hdr, "boreal-package-symbolic");
     rt_hdr.add_suffix(&prune_btn);
     rt_group.add(&rt_hdr);
 
@@ -1018,6 +1026,7 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
             None,
         );
         pill.add_css_class("jx-mono");
+        row_icon(&r, "boreal-package-symbolic");
         r.add_suffix(&pill);
         rt_group.add(&r);
     }
@@ -1049,6 +1058,7 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
         },
         None,
     ));
+    row_icon(&gpg_row, "boreal-key-symbolic");
     doc_group.add(&gpg_row);
 
     let (su_sub, su_pill, su_css) = match &snap.coexistence.system_update_symlink {
@@ -1078,6 +1088,7 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
     };
     let su_row = plain_action_row("/system-update Symlink Check", Some(&su_sub));
     su_row.add_suffix(&build_pill(su_pill, su_css, None));
+    row_icon(&su_row, "boreal-warning-symbolic");
     doc_group.add(&su_row);
 
     let lock_sub = if snap.locks.is_empty() {
@@ -1113,6 +1124,7 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
         },
         None,
     ));
+    row_icon(&lock_row, "boreal-sandbox-symbolic");
     doc_group.add(&lock_row);
 
     if let Some(ref nr) = snap.needs_restarting {
@@ -1140,6 +1152,7 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
             },
             None,
         ));
+        row_icon(&nr_row, "boreal-reboot-symbolic");
         doc_group.add(&nr_row);
     }
     body.append(&doc_group);
@@ -1216,6 +1229,7 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
             );
         });
     }
+    switch_row_icon(&sw_gnome, "boreal-explore-symbolic");
     coex_group.add(&sw_gnome);
 
     let kde_initial_active = snap.coexistence.kde_discover_notifier_hidden
@@ -1279,6 +1293,7 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
             );
         });
     }
+    switch_row_icon(&sw_kde, "boreal-explore-symbolic");
     coex_group.add(&sw_kde);
     body.append(&coex_group);
 
@@ -1335,6 +1350,7 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
 
     for (title, sub, scenario) in quick_rows {
         let row = plain_action_row(title, Some(sub));
+        row_icon(&row, "boreal-fixit-symbolic");
         row.set_activatable(true);
         row.add_suffix(&gtk4::Image::from_icon_name(
             "boreal-chevron-right-symbolic",
@@ -1351,6 +1367,7 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
         Some("Includes Untrusted Repository GPG Key Inspector and guided recovery hub."),
     );
     hub_row.set_activatable(true);
+    row_icon(&hub_row, "boreal-fixit-symbolic");
     hub_row.add_suffix(&gtk4::Image::from_icon_name(
         "boreal-chevron-right-symbolic",
     ));

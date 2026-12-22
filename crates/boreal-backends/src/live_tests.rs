@@ -335,6 +335,7 @@ async fn live_f45_two_lane_coexistence_devtools_and_circuit() {
         requires_reboot_hint: false,
         provides_shared_libs: false,
         summary: "ripgrep".to_string(),
+        categories: Vec::new(),
     };
     let plan = classifier.classify(&[sample_rpm], offline.pending, false);
     if offline.pending {

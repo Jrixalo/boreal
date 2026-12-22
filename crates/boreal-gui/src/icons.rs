@@ -414,9 +414,88 @@ pub const CUSTOM_SYMBOLIC_ICONS: &[(&str, &str)] = &[
             r#"<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" class="transparent-fill foreground-stroke"/><path d="M14 2v4a2 2 0 0 0 2 2h4" class="transparent-fill foreground-stroke"/><path d="M10 9H8" class="transparent-fill foreground-stroke"/><path d="M16 13H8" class="transparent-fill foreground-stroke"/><path d="M16 17H8" class="transparent-fill foreground-stroke"/>"#
         ),
     ),
+    // Category & Browse Emblems (taxonomy mirrors boreal_core::CATEGORY_BUCKETS)
+    (
+        "boreal-cat-games-symbolic",
+        jx_stroke_symbolic!(
+            r#"<path d="M6 12h4" class="transparent-fill foreground-stroke"/><path d="M8 10v4" class="transparent-fill foreground-stroke"/><path d="M15 13h.01" class="transparent-fill foreground-stroke"/><path d="M18 11h.01" class="transparent-fill foreground-stroke"/><path d="M17.32 5H6.68a4 4 0 0 0-3.98 3.59C2.62 9.42 2 14.46 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.62-6.584-.685-7.258A4 4 0 0 0 17.32 5z" class="transparent-fill foreground-stroke"/>"#
+        ),
+    ),
+    (
+        "boreal-cat-development-symbolic",
+        jx_stroke_symbolic!(
+            r#"<path d="m16 18 6-6-6-6" class="transparent-fill foreground-stroke"/><path d="m8 6-6 6 6 6" class="transparent-fill foreground-stroke"/>"#
+        ),
+    ),
+    (
+        "boreal-cat-graphics-symbolic",
+        jx_stroke_symbolic!(
+            r#"<rect width="18" height="18" x="3" y="3" rx="2" ry="2" class="transparent-fill foreground-stroke"/><circle cx="9" cy="9" r="2" class="transparent-fill foreground-stroke"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" class="transparent-fill foreground-stroke"/>"#
+        ),
+    ),
+    (
+        "boreal-cat-audio-video-symbolic",
+        jx_stroke_symbolic!(
+            r#"<path d="M9 18V5l12-2v13" class="transparent-fill foreground-stroke"/><circle cx="6" cy="18" r="3" class="transparent-fill foreground-stroke"/><circle cx="18" cy="16" r="3" class="transparent-fill foreground-stroke"/>"#
+        ),
+    ),
+    (
+        "boreal-cat-office-symbolic",
+        jx_stroke_symbolic!(
+            r#"<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" class="transparent-fill foreground-stroke"/><path d="M14 2v4a2 2 0 0 0 2 2h4" class="transparent-fill foreground-stroke"/><path d="M10 9H8" class="transparent-fill foreground-stroke"/><path d="M16 13H8" class="transparent-fill foreground-stroke"/><path d="M16 17H8" class="transparent-fill foreground-stroke"/>"#
+        ),
+    ),
+    (
+        "boreal-cat-network-symbolic",
+        jx_stroke_symbolic!(
+            r#"<circle cx="12" cy="12" r="10" class="transparent-fill foreground-stroke"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" class="transparent-fill foreground-stroke"/><path d="M2 12h20" class="transparent-fill foreground-stroke"/>"#
+        ),
+    ),
+    (
+        "boreal-cat-education-symbolic",
+        jx_stroke_symbolic!(
+            r#"<path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z" class="transparent-fill foreground-stroke"/><path d="M22 10v6" class="transparent-fill foreground-stroke"/><path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5" class="transparent-fill foreground-stroke"/>"#
+        ),
+    ),
+    (
+        "boreal-cat-science-symbolic",
+        jx_stroke_symbolic!(
+            r#"<path d="M10 2v6L4.5 18a2 2 0 0 0 1.8 3h11.4a2 2 0 0 0 1.8-3L14 8V2" class="transparent-fill foreground-stroke"/><path d="M8.5 2h7" class="transparent-fill foreground-stroke"/><path d="M7 16h10" class="transparent-fill foreground-stroke"/>"#
+        ),
+    ),
+    (
+        "boreal-cat-system-symbolic",
+        jx_stroke_symbolic!(
+            r#"<rect width="18" height="18" x="3" y="3" rx="3" class="transparent-fill foreground-stroke"/><path d="M9 3v18" class="transparent-fill foreground-stroke"/>"#
+        ),
+    ),
+    (
+        "boreal-cat-fonts-symbolic",
+        jx_stroke_symbolic!(
+            r#"<polyline points="4 7 4 4 20 4 20 7" class="transparent-fill foreground-stroke"/><line x1="9" x2="15" y1="20" y2="20" class="transparent-fill foreground-stroke"/><line x1="12" x2="12" y1="4" y2="20" class="transparent-fill foreground-stroke"/>"#
+        ),
+    ),
+    (
+        "boreal-cat-addons-symbolic",
+        jx_stroke_symbolic!(
+            r#"<path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z" class="transparent-fill foreground-stroke"/><path d="M12 22V12" class="transparent-fill foreground-stroke"/><path d="m3.3 7 8.7 5 8.7-5" class="transparent-fill foreground-stroke"/><path d="m7.5 4.27 9 5.15" class="transparent-fill foreground-stroke"/>"#
+        ),
+    ),
+    (
+        "boreal-grid-symbolic",
+        jx_stroke_symbolic!(
+            r#"<rect width="7" height="7" x="3" y="3" rx="1.5" class="transparent-fill foreground-stroke"/><rect width="7" height="7" x="14" y="3" rx="1.5" class="transparent-fill foreground-stroke"/><rect width="7" height="7" x="14" y="14" rx="1.5" class="transparent-fill foreground-stroke"/><rect x="3" y="14" width="7" height="7" rx="1.5" class="transparent-fill foreground-stroke"/>"#
+        ),
+    ),
+    (
+        "boreal-library-symbolic",
+        jx_stroke_symbolic!(
+            r#"<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" class="transparent-fill foreground-stroke"/><path d="M14 2v4a2 2 0 0 0 2 2h4" class="transparent-fill foreground-stroke"/><path d="M4 6v14a2 2 0 0 0 2 2h2" class="transparent-fill foreground-stroke"/>"#
+        ),
+    ),
 ];
 
-const ICON_BUNDLE_SENTINEL: &str = "boreal-icons-v3.ready";
+const ICON_BUNDLE_SENTINEL: &str = "boreal-icons-v4.ready";
 
 /// Materialize Boreal's custom vector icon suite into `$XDG_RUNTIME_DIR/boreal-icons-v2/hicolor/`
 /// (once per session on tmpfs; `<0.05 ms` stat check thereafter) and register it with
@@ -494,14 +573,74 @@ pub fn normalize_curated_icon(raw: Option<&str>) -> &'static str {
 
 /// Category-specific `(custom_icon_name, tile_tone_css_class)` for app icon tiles before/without
 /// a decoded raster AppStream icon.
+#[allow(dead_code)]
 pub fn app_kind_icon_and_tone(kind: AppKind) -> (&'static str, &'static str) {
+    app_kind_icon_and_tone_for_categories(kind, &[])
+}
+
+/// Like [`app_kind_icon_and_tone`] but prefers the emblem of the app's first recognised
+/// browse bucket (games, development, graphics…) so tiles without raster icons still
+/// read as their category instead of a generic package glyph.
+pub fn app_kind_icon_and_tone_for_categories(
+    kind: AppKind,
+    categories: &[String],
+) -> (&'static str, &'static str) {
     match kind {
         AppKind::CliCurated | AppKind::CliTool | AppKind::Console => {
             ("boreal-terminal-symbolic", "tile-tone-accent")
         }
-        AppKind::Font => ("boreal-font-symbolic", "tile-tone-info"),
-        AppKind::Addon | AppKind::ShellExtension => ("boreal-addon-symbolic", "tile-tone-success"),
+        AppKind::Font => ("boreal-cat-fonts-symbolic", "tile-tone-info"),
+        AppKind::Addon | AppKind::ShellExtension => {
+            ("boreal-cat-addons-symbolic", "tile-tone-success")
+        }
+        AppKind::Desktop => {
+            for cat in categories {
+                if let Some(bucket) = boreal_core::bucket_for_category(cat) {
+                    return (
+                        category_bucket_icon(bucket.id),
+                        category_bucket_tone(bucket.id),
+                    );
+                }
+            }
+            ("boreal-package-symbolic", "tile-tone-neutral")
+        }
         _ => ("boreal-package-symbolic", "tile-tone-neutral"),
+    }
+}
+
+/// Custom symbolic icon name for a category bucket id (see `boreal_core::CATEGORY_BUCKETS`).
+pub fn category_bucket_icon(bucket_id: &str) -> &'static str {
+    match bucket_id {
+        "games" => "boreal-cat-games-symbolic",
+        "development" => "boreal-cat-development-symbolic",
+        "graphics" => "boreal-cat-graphics-symbolic",
+        "audio-video" => "boreal-cat-audio-video-symbolic",
+        "office" => "boreal-cat-office-symbolic",
+        "network" => "boreal-cat-network-symbolic",
+        "education" => "boreal-cat-education-symbolic",
+        "science" => "boreal-cat-science-symbolic",
+        "system" => "boreal-cat-system-symbolic",
+        "fonts" => "boreal-cat-fonts-symbolic",
+        "addons" => "boreal-cat-addons-symbolic",
+        _ => "boreal-grid-symbolic",
+    }
+}
+
+/// Tile tone CSS class for a category bucket id.
+pub fn category_bucket_tone(bucket_id: &str) -> &'static str {
+    match bucket_id {
+        "games" => "tile-tone-accent",
+        "development" => "tile-tone-info",
+        "graphics" => "tile-tone-success",
+        "audio-video" => "tile-tone-accent",
+        "office" => "tile-tone-neutral",
+        "network" => "tile-tone-info",
+        "education" => "tile-tone-success",
+        "science" => "tile-tone-info",
+        "system" => "tile-tone-neutral",
+        "fonts" => "tile-tone-success",
+        "addons" => "tile-tone-success",
+        _ => "tile-tone-neutral",
     }
 }
 

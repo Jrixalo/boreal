@@ -1461,6 +1461,7 @@ async fn run_sync_internal(
                         primary_source,
                         source_count: distinct_sources.max(1),
                         installed: merged.installed_mask != 0,
+                        categories: merged.categories.clone(),
                     },
                     categories: merged.categories.clone(),
                     popularity_score: merged.popularity_score,

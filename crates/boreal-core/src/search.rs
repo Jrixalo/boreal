@@ -149,6 +149,11 @@ impl SearchEngine {
             self.recall_packages_by_source(db, fp_q, "flatpak", &mut candidates)?;
         }
 
+        let has_operator_recall = parsed.cve.is_some()
+            || parsed.bin_term.is_some()
+            || parsed.rpm_term.is_some()
+            || parsed.flatpak_term.is_some()
+            || parsed.category.is_some();
         if !parsed.free_norm.is_empty() {
             // Stage 1: Exact & Prefix B-Tree Seeks (<0.6 ms)
             self.stage1_btree_seek(db, &parsed.free_norm, &mut candidates)?;
@@ -158,11 +163,14 @@ impl SearchEngine {
                 self.stage2_fts_main(db, &parsed.free_norm, &mut candidates)?;
             }
 
-            // Stage 3: Conditional Trigram Infix & 3-Gram OR Typo Rescue (<2.0 ms)
-            if candidates.len() < 40 && parsed.free_norm.chars().count() >= 3 {
+            // Stage 3: Conditional Trigram Infix & 3-Gram OR Typo Rescue (<2.0 ms).
+            // Only when Stages 1-2 found little — running it over a healthy candidate
+            // set just injects 3-gram-overlap noise that the relevance floor must
+            // then clean up.
+            if candidates.len() < 15 && parsed.free_norm.chars().count() >= 3 {
                 self.stage3_trigram_rescue(db, &parsed.free_norm, &mut candidates)?;
             }
-        } else if candidates.is_empty() {
+        } else if candidates.is_empty() || has_operator_recall {
             // Browse / filter-only query (empty query string with filters or operators like `verified:yes`).
             self.recall_browse(db, &parsed, filters, &mut candidates)?;
         }
@@ -419,8 +427,27 @@ impl SearchEngine {
             sql.push_str(" AND app_kind NOT IN ('library','runtime')");
         }
         if let Some(cat) = parsed.category.as_deref().or(filters.category.as_deref()) {
-            sql.push_str(" AND LOWER(categories_pipe) LIKE ?");
-            params_vec.push(Value::Text(format!("%|{}|%", cat.to_ascii_lowercase())));
+            // Bucket ids ("games") expand to their raw AppStream categories so browse
+            // recall matches the same taxonomy the GUI tiles use.
+            if let Some(bucket) = bucket_for_category(cat) {
+                let likes: Vec<String> = bucket
+                    .raw_categories
+                    .iter()
+                    .map(|raw| format!("%|{}|%", raw.to_ascii_lowercase()))
+                    .collect();
+                let clause = likes
+                    .iter()
+                    .map(|_| "LOWER(categories_pipe) LIKE ?")
+                    .collect::<Vec<_>>()
+                    .join(" OR ");
+                sql.push_str(&format!(" AND ({clause})"));
+                for like in likes {
+                    params_vec.push(Value::Text(like));
+                }
+            } else {
+                sql.push_str(" AND LOWER(categories_pipe) LIKE ?");
+                params_vec.push(Value::Text(format!("%|{}|%", cat.to_ascii_lowercase())));
+            }
         }
         sql.push_str(" ORDER BY popularity_score DESC, app_id ASC LIMIT 200");
 
@@ -751,29 +778,37 @@ impl SearchEngine {
                 }
                 score += best_pkg_exact;
 
-                // Nucleo fuzzy matching score over name, binaries, packages, summary
+                // Nucleo fuzzy matching over name/binaries/packages. A bare subsequence hit
+                // (every query char appearing in order somewhere) is far too weak on its own —
+                // e.g. "antigravity" subsequence-matches "ATLANTIK" — so the fuzzy bonus is
+                // gated on a meaningful similarity ratio, and summary-only matches never count
+                // as relevance evidence.
+                let q_len = q.chars().count().max(1) as f64;
                 let mut best_fuzzy = 0u16;
+                let mut best_target_len = 0usize;
                 for target in std::iter::once(c.name_norm.as_str())
                     .chain(c.binaries.iter().map(|(_, b)| b.as_str()))
                     .chain(c.pkg_names.iter().map(String::as_str))
                 {
                     hay_buf.clear();
                     let hay = Utf32Str::new(target, &mut hay_buf);
-                    if let Some(s) = matcher.fuzzy_match(hay, needle_u32) {
-                        best_fuzzy = best_fuzzy.max(s);
+                    if let Some(s) = matcher.fuzzy_match(hay, needle_u32)
+                        && s > best_fuzzy
+                    {
+                        best_fuzzy = s;
+                        best_target_len = target.chars().count();
                     }
                 }
-                if best_fuzzy == 0 && !c.summary.is_empty() {
-                    let sum_norm = normalize_search_key(&c.summary);
-                    hay_buf.clear();
-                    let hay = Utf32Str::new(&sum_norm, &mut hay_buf);
-                    if let Some(s) = matcher.fuzzy_match(hay, needle_u32) {
-                        best_fuzzy = s / 2;
-                    }
+                let fuzzy_is_strong = best_fuzzy > 0
+                    && (f64::from(best_fuzzy) / q_len.max(best_target_len as f64))
+                        >= fuzzy_strength_threshold(q_len);
+                if fuzzy_is_strong {
+                    score += (f64::from(best_fuzzy) * 0.14).min(55.0);
                 }
-                score += (f64::from(best_fuzzy) * 0.14).min(55.0);
 
-                // Damerau-Levenshtein similarity for crisp typo rescue (`firfox` -> `firefox`)
+                // Damerau-Levenshtein similarity for crisp typo rescue (`firfox` -> `firefox`).
+                // The bonus threshold scales with query length: short queries need a near-exact
+                // match, long queries carry more signal but must still clear 0.6.
                 let mut best_sim = strsim::normalized_damerau_levenshtein(q, &c.name_norm);
                 for (_, bin_norm) in &c.binaries {
                     let sim = strsim::normalized_damerau_levenshtein(q, bin_norm);
@@ -787,8 +822,37 @@ impl SearchEngine {
                         best_sim = sim;
                     }
                 }
-                if best_sim >= 0.55 {
+                let sim_threshold = similarity_threshold(q_len);
+                if best_sim >= sim_threshold {
                     score += best_sim * 65.0;
+                }
+
+                // Relevance floor: with a free-text query, a candidate needs real evidence.
+                // Whole-query name evidence covers single-token searches; multi-token
+                // queries ("web browser") legitimately match via category/summary tokens,
+                // so tokens are scored individually against name, categories and summary.
+                // Trigram-only junk (the "games appear for AntiGravity" plateau) has no
+                // token evidence on any field and is dropped.
+                let token_evidence = q.split_whitespace().any(|tok| {
+                    tok.len() >= 3
+                        && (c.name_norm.contains(tok)
+                            || c.categories.iter().any(|cat| cat.eq_ignore_ascii_case(tok))
+                            || c.summary
+                                .to_ascii_lowercase()
+                                .split(|ch: char| !ch.is_alphanumeric())
+                                .any(|w| w == tok))
+                });
+                let has_name_evidence = c.name_norm == q
+                    || c.name_norm.starts_with(q)
+                    || c.canonical_id.eq_ignore_ascii_case(q)
+                    || best_bin_exact > 0.0
+                    || best_pkg_exact > 0.0
+                    || fuzzy_is_strong
+                    || best_sim >= sim_threshold
+                    || c.name_norm.contains(q)
+                    || token_evidence;
+                if !has_name_evidence {
+                    continue;
                 }
 
                 // Stage 2 BM25 contribution
@@ -855,6 +919,7 @@ impl SearchEngine {
                 icon_remote_url: c.icon_remote_url,
                 accent_color_hex: c.accent_color_hex,
                 matched_binary,
+                categories: c.categories.clone(),
                 score,
             });
         }
@@ -945,11 +1010,7 @@ fn passes_filters(
     }
     if let Some(cat) = parsed.category.as_deref().or(filters.category.as_deref()) {
         let cat_lc = cat.to_ascii_lowercase();
-        if !c
-            .categories
-            .iter()
-            .any(|existing| existing.eq_ignore_ascii_case(&cat_lc))
-        {
+        if !app_matches_category(&c.categories, c.app_kind, &cat_lc) {
             return false;
         }
     }
@@ -980,6 +1041,216 @@ fn passes_filters(
     }
 
     true
+}
+
+/// Damerau similarity required before a typo/infix candidate counts as relevant.
+/// Short queries carry little signal, so they demand a near-exact match; long queries
+/// clear a slightly lower bar (more characters = more evidence per edit).
+fn similarity_threshold(q_len: f64) -> f64 {
+    if q_len <= 4.0 {
+        0.7
+    } else if q_len <= 8.0 {
+        0.65
+    } else {
+        0.6
+    }
+}
+
+/// Nucleo fuzzy score ratio (score / max(query, target) length) required for the fuzzy
+/// bonus and for fuzzy-only relevance evidence. A pure subsequence match deep inside an
+/// unrelated name scores far below this.
+fn fuzzy_strength_threshold(q_len: f64) -> f64 {
+    if q_len <= 4.0 { 0.6 } else { 0.5 }
+}
+
+/// One user-facing browse bucket: a friendly label over one or more raw AppStream
+/// categories. `id` is stable for UI state/persistence and is also the icon suffix
+/// (`boreal-cat-<id>-symbolic`).
+#[derive(Debug, Clone)]
+pub struct CategoryBucket {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub raw_categories: &'static [&'static str],
+}
+
+/// Curated browse taxonomy over raw AppStream categories, ordered for display.
+pub const CATEGORY_BUCKETS: &[CategoryBucket] = &[
+    CategoryBucket {
+        id: "games",
+        label: "Games",
+        raw_categories: &[
+            "Game",
+            "ArcadeGame",
+            "ActionGame",
+            "AdventureGame",
+            "BoardGame",
+            "BlocksGame",
+            "CardGame",
+            "StrategyGame",
+            "Simulation",
+            "SportsGame",
+            "RolePlaying",
+            "Shooter",
+            "KidsGame",
+            "LogicGame",
+            "Emulator",
+        ],
+    },
+    CategoryBucket {
+        id: "development",
+        label: "Development",
+        raw_categories: &["Development", "IDE", "Database", "Engineering"],
+    },
+    CategoryBucket {
+        id: "graphics",
+        label: "Graphics & Photography",
+        raw_categories: &[
+            "Graphics",
+            "2DGraphics",
+            "3DGraphics",
+            "RasterGraphics",
+            "VectorGraphics",
+            "Photography",
+            "Viewer",
+            "Scanning",
+        ],
+    },
+    CategoryBucket {
+        id: "audio-video",
+        label: "Audio & Video",
+        raw_categories: &[
+            "AudioVideo",
+            "Audio",
+            "Video",
+            "Player",
+            "Music",
+            "Midi",
+            "Recorder",
+            "AudioVideoEditing",
+            "TV",
+        ],
+    },
+    CategoryBucket {
+        id: "office",
+        label: "Office & Productivity",
+        raw_categories: &[
+            "Office",
+            "WordProcessor",
+            "TextEditor",
+            "TextTools",
+            "Finance",
+            "Calculator",
+            "Calendar",
+            "ProjectManagement",
+        ],
+    },
+    CategoryBucket {
+        id: "network",
+        label: "Internet & Network",
+        raw_categories: &[
+            "Network",
+            "WebBrowser",
+            "InstantMessaging",
+            "Chat",
+            "Email",
+            "FileTransfer",
+            "P2P",
+            "Feed",
+            "RemoteAccess",
+            "HamRadio",
+        ],
+    },
+    CategoryBucket {
+        id: "education",
+        label: "Education",
+        raw_categories: &["Education", "Math", "Chemistry", "Physics", "Biology"],
+    },
+    CategoryBucket {
+        id: "science",
+        label: "Science",
+        raw_categories: &["Science", "Astronomy", "DataVisualization", "Electronics"],
+    },
+    CategoryBucket {
+        id: "system",
+        label: "System & Utilities",
+        raw_categories: &[
+            "System",
+            "Utility",
+            "Settings",
+            "Monitor",
+            "FileTools",
+            "Archiving",
+            "PackageManager",
+            "Security",
+            "TerminalEmulator",
+            "Electronics",
+        ],
+    },
+    CategoryBucket {
+        id: "fonts",
+        label: "Fonts",
+        raw_categories: &["Font", "Fonts"],
+    },
+    CategoryBucket {
+        id: "addons",
+        label: "Add-ons & Extensions",
+        raw_categories: &["Addons", "ShellExtensions"],
+    },
+];
+
+/// Resolve a raw AppStream category (or bucket id) to its browse bucket, if any.
+pub fn bucket_for_category(raw: &str) -> Option<&'static CategoryBucket> {
+    CATEGORY_BUCKETS.iter().find(|bucket| {
+        bucket.id.eq_ignore_ascii_case(raw)
+            || bucket
+                .raw_categories
+                .iter()
+                .any(|c| c.eq_ignore_ascii_case(raw))
+    })
+}
+
+/// Canonical lowercase bucket ids an app belongs to, derived from its raw categories.
+/// Desktop apps with no recognised category fall back to `system` (or no bucket when
+/// `categories` is empty, so uncategorised add-ons don't pollute browse).
+pub fn bucket_ids_for_app(
+    categories: &[String],
+    app_kind: AppKind,
+    include_libraries: bool,
+) -> Vec<&'static str> {
+    if matches!(app_kind, AppKind::Library | AppKind::Runtime) && !include_libraries {
+        return Vec::new();
+    }
+    let mut ids: Vec<&'static str> = Vec::new();
+    for cat in categories {
+        if let Some(bucket) = bucket_for_category(cat)
+            && !ids.contains(&bucket.id)
+        {
+            ids.push(bucket.id);
+        }
+    }
+    if ids.is_empty() && app_kind == AppKind::Desktop && !categories.is_empty() {
+        ids.push("system");
+    }
+    ids
+}
+
+/// Does an app in `categories` belong to `bucket_id` (or directly to a raw category)?
+pub fn app_matches_category(categories: &[String], app_kind: AppKind, category: &str) -> bool {
+    if category.is_empty() {
+        return true;
+    }
+    if let Some(bucket) = bucket_for_category(category) {
+        return categories.iter().any(|c| {
+            bucket
+                .raw_categories
+                .iter()
+                .any(|raw| raw.eq_ignore_ascii_case(c))
+        });
+    }
+    categories.iter().any(|c| c.eq_ignore_ascii_case(category))
+        || (AppKind::CliCurated == app_kind
+            && category.eq_ignore_ascii_case("cli")
+            && categories.iter().any(|c| c.eq_ignore_ascii_case("CLI")))
 }
 
 fn is_noise_package(name_norm: &str, pkg_names: &[String]) -> bool {
@@ -1427,6 +1698,21 @@ mod tests {
         )
         .unwrap();
 
+        // AntiGravity regression corpus: junk games whose names subsequence-match
+        // the query "antigravity" (Atlantik, PedantiK, Luanti) plus the one near-match.
+        for (cid, name, cat) in [
+            ("org.kde.atlantik", "Atlantik", "BoardGame"),
+            ("net.krafting.PedantiK", "PedantiK", "Game"),
+            ("org.luanti.luanti", "Luanti", "Simulation"),
+            ("nogravity", "NoGravity", "Game"),
+        ] {
+            let mut app = make_test_app(cid, name, AppKind::Desktop, "A game", 50.0);
+            app.categories = vec!["Game".to_string(), cat.to_string()];
+            let id = b.insert_app(&app).unwrap();
+            b.insert_package(&make_pkg(id, SourceKind::Flatpak, "flathub", cid))
+                .unwrap();
+        }
+
         // Add 2,000 filler packages to validate sub-10ms search latency over non-trivial corpus.
         b.connection_mut()
             .execute_batch("BEGIN TRANSACTION;")
@@ -1559,6 +1845,58 @@ mod tests {
         let strict_hits = engine.search(&db, "", &strict_filters).unwrap();
         assert_eq!(strict_hits.len(), 1);
         assert_eq!(strict_hits[0].canonical_id, "org.mozilla.firefox");
+
+        // AntiGravity regression: searching a non-existent app must not flood
+        // results with subsequence-matching junk games.
+        let anti_hits = engine.search(&db, "antigravity", &default_filters).unwrap();
+        assert!(
+            anti_hits.len() <= 2,
+            "antigravity should return at most the near-match, got {:?}",
+            anti_hits
+                .iter()
+                .map(|h| &h.canonical_id)
+                .collect::<Vec<_>>()
+        );
+        if let Some(top) = anti_hits.first() {
+            assert_eq!(top.canonical_id, "nogravity");
+        }
+        assert!(
+            !anti_hits
+                .iter()
+                .any(|h| h.canonical_id == "org.kde.atlantik"),
+            "unrelated game leaked into antigravity results"
+        );
+
+        let atl_hits = engine.search(&db, "atlantik", &default_filters).unwrap();
+        assert_eq!(atl_hits[0].canonical_id, "org.kde.atlantik");
+
+        // Bucket operator: cat:games must contain only game-category apps.
+        let game_hits = engine.search(&db, "cat:games", &default_filters).unwrap();
+        assert!(!game_hits.is_empty(), "cat:games returned nothing");
+        assert!(
+            game_hits
+                .iter()
+                .any(|h| h.canonical_id == "org.kde.atlantik"),
+            "cat:games missing a seeded game"
+        );
+        assert!(
+            !game_hits
+                .iter()
+                .any(|h| h.canonical_id == "org.mozilla.firefox"),
+            "games bucket leaked a non-game app"
+        );
+
+        // Bucket counts exclude library/runtime rows by default.
+        let buckets = db.list_category_buckets(false).unwrap();
+        let games = buckets
+            .iter()
+            .find(|(id, _, _)| id == "games")
+            .expect("games bucket");
+        assert!(
+            games.2 >= 4,
+            "expected at least 4 seeded games, got {}",
+            games.2
+        );
 
         // Latency benchmark across multiple warm queries
         let bench_queries = [

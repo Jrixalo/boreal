@@ -2058,6 +2058,7 @@ mod tests {
                 primary_source: "fedora".to_string(),
                 source_count: 1,
                 installed: false,
+                categories: Vec::new(),
             },
             HomeCardDto {
                 app_id: 2,
@@ -2074,6 +2075,7 @@ mod tests {
                 primary_source: "flathub".to_string(),
                 source_count: 1,
                 installed: false,
+                categories: Vec::new(),
             },
         ];
 

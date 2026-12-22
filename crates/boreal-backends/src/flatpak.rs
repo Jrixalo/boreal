@@ -520,6 +520,7 @@ impl FlatpakBackend {
                 requires_reboot_hint: false,
                 provides_shared_libs: false,
                 summary: String::new(),
+                categories: Vec::new(),
             });
         }
 
@@ -1589,6 +1590,7 @@ impl CatalogBackend for FlatpakBackend {
                     requires_reboot_hint: false,
                     provides_shared_libs: false,
                     summary: cols.get(5).copied().unwrap_or_default().trim().to_string(),
+                    categories: Vec::new(),
                 });
             }
         }

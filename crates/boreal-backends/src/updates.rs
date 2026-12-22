@@ -220,6 +220,7 @@ impl TwoLaneClassifier {
                 requires_reboot_hint: fw.needs_reboot || fw.is_uefi_capsule,
                 provides_shared_libs: false,
                 summary: fw.summary.clone(),
+                categories: Vec::new(),
             };
             if fw.needs_reboot || fw.is_uefi_capsule {
                 if fw.is_uefi_capsule {
@@ -302,6 +303,7 @@ mod tests {
             requires_reboot_hint: false,
             provides_shared_libs: shared_libs,
             summary: String::new(),
+            categories: Vec::new(),
         }
     }
 

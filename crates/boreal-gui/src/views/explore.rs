@@ -21,7 +21,7 @@ use crate::views::widgets::{
     build_app_icon_tile, build_home_card, build_pill, build_search_hit_card, jx_alert,
     jx_empty_state, jx_section_overline,
 };
-use boreal_core::{HomeCardDto, SearchFilters, SearchHit, source_bits};
+use boreal_core::{CATEGORY_BUCKETS, HomeCardDto, SearchFilters, SearchHit, source_bits};
 use gtk4::gio;
 use gtk4::glib;
 use gtk4::prelude::*;
@@ -54,6 +54,7 @@ impl ExploreFilterSelection {
             + usize::from(self.search_filters.cli_only)
             + usize::from(self.flatpak_only)
             + usize::from(self.rpm_only)
+            + usize::from(self.search_filters.category.is_some())
     }
 
     fn is_any_active(&self) -> bool {
@@ -161,6 +162,20 @@ pub fn build_explore_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
     let f_cli = make_filter_chip("CLI Tools", "Filter terminal and CLI tools");
     let f_flatpak = make_filter_chip("Flatpak", "Filter Flatpak applications");
     let f_rpm = make_filter_chip("RPM", "Filter native Fedora RPM packages");
+
+    // Category dropdown: bucket taxonomy ("All" + CATEGORY_BUCKETS labels).
+    let cat_model = gtk4::StringList::new(&["All Categories"]);
+    for bucket in CATEGORY_BUCKETS {
+        cat_model.append(bucket.label);
+    }
+    let cat_dropdown = gtk4::DropDown::builder()
+        .model(&cat_model)
+        .selected(0)
+        .valign(gtk4::Align::Center)
+        .tooltip_text("Filter by category")
+        .build();
+    cat_dropdown.update_property(&[gtk4::accessible::Property::Label("Filter by category")]);
+    ctx.set_explore_category_dropdown(&cat_dropdown);
     let clear_filters_btn = gtk4::Button::builder()
         .label("Reset")
         .css_classes(["flat", "caption"])
@@ -182,6 +197,7 @@ pub fn build_explore_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
     ] {
         filter_box.append(chip);
     }
+    filter_box.append(&cat_dropdown);
     filter_box.append(&clear_filters_btn);
 
     let filter_scroll = gtk4::ScrolledWindow::builder()
@@ -212,12 +228,18 @@ pub fn build_explore_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
 
     let initial_visible_tabs =
         visible_curated_tabs(&ctx.curated_tabs.borrow(), ctx.is_power_mode());
-    let active_tab_id: Rc<RefCell<String>> = Rc::new(RefCell::new(
+    let default_tab = ctx.ui_settings.borrow().default_explore_tab.clone();
+    let initial_tab = if default_tab == "categories" {
+        "categories".to_string()
+    } else if initial_visible_tabs.iter().any(|tab| tab.id == default_tab) {
+        default_tab
+    } else {
         initial_visible_tabs
             .first()
-            .map(|t| t.id.clone())
-            .unwrap_or_else(|| "featured".to_string()),
-    ));
+            .map(|tab| tab.id.clone())
+            .unwrap_or_else(|| "featured".to_string())
+    };
+    let active_tab_id: Rc<RefCell<String>> = Rc::new(RefCell::new(initial_tab));
     let render_epoch: Rc<Cell<u64>> = Rc::new(Cell::new(0));
     // Explore-local generation counter so filter chips never collide with HeaderBar search!
     let filter_gen: Rc<Cell<u64>> = Rc::new(Cell::new(0));
@@ -234,12 +256,23 @@ pub fn build_explore_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
         f_rpm.downgrade(),
     ];
 
+    let cat_dropdown_weak = cat_dropdown.downgrade();
     let read_filters: Rc<dyn Fn() -> ExploreFilterSelection> = {
         let chips = chip_weaks.clone();
         Rc::new(move || {
             let active = |idx: usize| chips[idx].upgrade().is_some_and(|b| b.is_active());
             let flatpak_only = active(6);
             let rpm_only = active(7);
+            let category = cat_dropdown_weak.upgrade().and_then(|dd| {
+                let sel = dd.selected();
+                (sel > 0)
+                    .then(|| {
+                        CATEGORY_BUCKETS
+                            .get((sel - 1) as usize)
+                            .map(|b| b.id.to_string())
+                    })
+                    .flatten()
+            });
             ExploreFilterSelection {
                 search_filters: SearchFilters {
                     verified_only: active(0),
@@ -248,6 +281,7 @@ pub fn build_explore_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
                     foss_only: active(3),
                     zero_anti_features: active(4),
                     cli_only: active(5),
+                    category,
                     limit: if flatpak_only || rpm_only { 200 } else { 60 },
                     ..SearchFilters::default()
                 },
@@ -260,6 +294,7 @@ pub fn build_explore_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
     let clear_filters_silent: Rc<dyn Fn()> = {
         let chips = chip_weaks.clone();
         let batching = Rc::clone(&batching_filters);
+        let cat_dd = cat_dropdown.downgrade();
         Rc::new(move || {
             batching.set(true);
             for weak in &chips {
@@ -268,6 +303,9 @@ pub fn build_explore_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
                 {
                     btn.set_active(false);
                 }
+            }
+            if let Some(dd) = cat_dd.upgrade() {
+                dd.set_selected(0);
             }
             batching.set(false);
         })
@@ -326,7 +364,11 @@ pub fn build_explore_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
                 // Invalidate any in-flight filtered query so stale results never overwrite curated view.
                 filter_gen.set(filter_gen.get().wrapping_add(1));
                 let tab_id = active_tab_id.borrow().clone();
-                render_curated_tab(&ctx, &content_box, &tab_id, &render_epoch, epoch);
+                if tab_id == "categories" {
+                    render_categories_grid(&ctx, &content_box);
+                } else {
+                    render_curated_tab(&ctx, &content_box, &tab_id, &render_epoch, epoch);
+                }
             }
         })
     };
@@ -361,7 +403,7 @@ pub fn build_explore_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
 
             let tabs = visible_curated_tabs(&ctx.curated_tabs.borrow(), ctx.is_power_mode());
             let current = active_tab_id.borrow().clone();
-            let selected_id = if tabs.iter().any(|t| t.id == current) {
+            let selected_id = if current == "categories" || tabs.iter().any(|t| t.id == current) {
                 current
             } else {
                 let fallback = tabs
@@ -441,6 +483,45 @@ pub fn build_explore_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
 
                 tab_bar.append(&btn);
             }
+
+            // Synthetic "Categories" tab: real AppStream browse buckets, always last.
+            {
+                let tab_inner = gtk4::Box::builder()
+                    .orientation(gtk4::Orientation::Horizontal)
+                    .spacing(6)
+                    .build();
+                tab_inner.append(&gtk4::Image::from_icon_name("boreal-grid-symbolic"));
+                tab_inner.append(&gtk4::Label::new(Some("Categories")));
+
+                let btn = gtk4::ToggleButton::builder()
+                    .child(&tab_inner)
+                    .css_classes(["boreal-tab-pill", "flat"])
+                    .build();
+                btn.update_property(&[gtk4::accessible::Property::Label("Browse by category")]);
+                if let Some(ref head) = group_head {
+                    btn.set_group(Some(head));
+                }
+                if selected_id == "categories" {
+                    btn.set_active(true);
+                }
+
+                let active_tab_id = Rc::clone(&active_tab_id);
+                let render_explore = Rc::clone(&render_explore);
+                let clear_silent = Rc::clone(&clear_silent);
+                let rebuilding = Rc::clone(&rebuilding_tabs);
+                btn.connect_toggled(move |b| {
+                    if rebuilding.get() {
+                        return;
+                    }
+                    if b.is_active() {
+                        *active_tab_id.borrow_mut() = "categories".to_string();
+                        clear_silent();
+                        render_explore();
+                    }
+                });
+
+                tab_bar.append(&btn);
+            }
             rebuilding_tabs.set(false);
         })
     };
@@ -461,6 +542,17 @@ pub fn build_explore_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
         let render_explore = Rc::clone(&render_explore);
         let batching = Rc::clone(&batching_filters);
         chip.connect_toggled(move |_| {
+            if batching.get() {
+                return;
+            }
+            render_explore();
+        });
+    }
+
+    {
+        let render_explore = Rc::clone(&render_explore);
+        let batching = Rc::clone(&batching_filters);
+        cat_dropdown.connect_selected_notify(move |_| {
             if batching.get() {
                 return;
             }
@@ -692,6 +784,7 @@ fn render_curated_tab(
                 hcard.canonical_id.clone(),
                 Some(hcard.primary_source.clone()),
                 hcard.app_kind,
+                &hcard.categories,
                 60,
             );
             icon_tile.set_valign(gtk4::Align::Center);
@@ -929,6 +1022,7 @@ fn app_record_to_home_card(app: boreal_core::AppRecord) -> HomeCardDto {
         primary_source: primary,
         source_count: sources.len().max(1),
         installed: app.installed_mask != 0,
+        categories: app.categories.clone(),
     }
 }
 
@@ -1277,6 +1371,162 @@ fn render_filtered_results(
     });
 }
 
+/// Render the Categories browse grid: one tile per taxonomy bucket with live counts.
+/// Activating a tile routes through the filtered-results path with only that
+/// category set, so Back/Reset behaves exactly like using the Filters bar.
+fn render_categories_grid(ctx: &Rc<AppContext>, container: &gtk4::Box) {
+    clear_box(container);
+
+    container.append(&jx_section_overline("BROWSE BY CATEGORY"));
+
+    let hdr = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(12)
+        .build();
+    let title_col = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(4)
+        .hexpand(true)
+        .build();
+    title_col.append(
+        &gtk4::Label::builder()
+            .label("Categories")
+            .xalign(0.0)
+            .css_classes(["title-2"])
+            .build(),
+    );
+    title_col.append(
+        &gtk4::Label::builder()
+            .label("Every indexed application, grouped by what it does.")
+            .xalign(0.0)
+            .wrap(true)
+            .css_classes(["jx-editorial"])
+            .build(),
+    );
+    hdr.append(&title_col);
+    container.append(&hdr);
+
+    let catalog_ref = ctx.catalog.borrow();
+    let Some(db) = catalog_ref.as_ref() else {
+        let ctx_sync = Rc::clone(ctx);
+        container.append(&jx_empty_state(
+            "dev.boreal.Store",
+            "Catalog Not Synced",
+            "Sync your local Fedora RPM, Flatpak, and CLI catalog to browse by category.",
+            Some((
+                "Sync Software Catalog",
+                Box::new(move || ctx_sync.trigger_catalog_sync()),
+            )),
+        ));
+        return;
+    };
+
+    let include_libraries = ctx.ui_settings.borrow().search_include_libraries;
+    let buckets = db
+        .list_category_buckets(include_libraries)
+        .unwrap_or_default();
+    if buckets.is_empty() {
+        container.append(&jx_empty_state(
+            "boreal-grid-symbolic",
+            "No Categories Indexed",
+            "Your catalog has no categorised applications yet. Sync the catalog to refresh repository metadata.",
+            None,
+        ));
+        return;
+    }
+
+    let flow = gtk4::FlowBox::builder()
+        .selection_mode(gtk4::SelectionMode::None)
+        .column_spacing(10)
+        .row_spacing(10)
+        .homogeneous(true)
+        .max_children_per_line(4)
+        .min_children_per_line(1)
+        .build();
+
+    for (bucket_id, label, count) in &buckets {
+        let icon_name = crate::icons::category_bucket_icon(bucket_id);
+        let tone = crate::icons::category_bucket_tone(bucket_id);
+
+        let tile_root = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .spacing(8)
+            .css_classes(["boreal-card"])
+            .width_request(160)
+            .build();
+
+        let tile = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .halign(gtk4::Align::Center)
+            .width_request(52)
+            .height_request(52)
+            .css_classes(["jx-app-icon-tile", tone, "tile-md"])
+            .build();
+        let img = gtk4::Image::builder()
+            .icon_name(icon_name)
+            .pixel_size(28)
+            .hexpand(true)
+            .vexpand(true)
+            .build();
+        tile.append(&img);
+        tile_root.append(&tile);
+
+        tile_root.append(
+            &gtk4::Label::builder()
+                .label(label)
+                .halign(gtk4::Align::Center)
+                .wrap(true)
+                .justify(gtk4::Justification::Center)
+                .css_classes(["heading"])
+                .build(),
+        );
+        tile_root.append(
+            &gtk4::Label::builder()
+                .label(count.to_string())
+                .halign(gtk4::Align::Center)
+                .css_classes(["caption", "dim-label"])
+                .build(),
+        );
+
+        let btn = gtk4::Button::builder()
+            .child(&tile_root)
+            .css_classes(["flat"])
+            .hexpand(true)
+            .vexpand(true)
+            .tooltip_text(format!("Browse {label}"))
+            .build();
+        btn.update_property(&[gtk4::accessible::Property::Label(&format!(
+            "Browse category {label} ({count} apps)"
+        ))]);
+
+        let ctx_c = Rc::clone(ctx);
+        let bucket_id = bucket_id.clone();
+        btn.connect_clicked(move |_| {
+            open_category_filter(&ctx_c, &bucket_id);
+        });
+
+        flow.insert(&btn, -1);
+    }
+
+    container.append(&flow);
+}
+
+/// Drive the Explore page into filtered mode for exactly one category bucket by
+/// setting the Filters-bar dropdown and re-rendering. The dropdown is the single
+/// source of truth, so Reset returns to the curated view cleanly.
+fn open_category_filter(ctx: &Rc<AppContext>, bucket_id: &str) {
+    let Some(idx) = CATEGORY_BUCKETS.iter().position(|b| b.id == bucket_id) else {
+        return;
+    };
+    ctx.toast(&format!(
+        "Showing {} — reset filters to return",
+        CATEGORY_BUCKETS[idx].label
+    ));
+    // The dropdown lives on the Explore page; reach it via the registered
+    // category-dropdown slot on AppContext (set when Explore is built).
+    ctx.set_explore_category_selection(idx as u32 + 1);
+}
+
 /// Build a dedicated Search Results page pushed/updated on `NavigationView` during live search.
 pub fn build_search_results_page(
     ctx: &Rc<AppContext>,
@@ -1419,6 +1669,7 @@ mod tests {
             icon_remote_url: None,
             accent_color_hex: None,
             matched_binary: None,
+            categories: Vec::new(),
             score: 1.0,
         }
     }

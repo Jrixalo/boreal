@@ -44,6 +44,7 @@ struct InstalledItem {
     has_update: bool,
     size_bytes: u64,
     icon_local_path: Option<String>,
+    categories: Vec<String>,
     /// Extra Flatpak app IDs associated with this catalog row for canonical deduplication.
     flatpak_ids: Vec<String>,
 }
@@ -406,6 +407,7 @@ pub fn build_installed_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
                     item.canonical_id.clone(),
                     Some(item.source_label.clone()),
                     item.app_kind,
+                    &item.categories,
                     32,
                 );
                 row.add_prefix(&icon_tile);
@@ -783,6 +785,7 @@ fn read_catalog_installed(paths: &BorealPaths) -> Vec<InstalledItem> {
             has_update: a.has_update,
             size_bytes,
             icon_local_path: a.icon_local_path,
+            categories: a.categories,
             flatpak_ids,
         });
     }
@@ -885,6 +888,7 @@ fn merge_installed_items(
                 has_update: false,
                 size_bytes: r.install_bytes,
                 icon_local_path: None,
+                categories: Vec::new(),
                 flatpak_ids: vec![r.app_id],
             });
             key_to_idx.insert(fp_key, idx);
@@ -921,6 +925,7 @@ fn merge_installed_items(
                 has_update: false,
                 size_bytes: 0,
                 icon_local_path: None,
+                categories: Vec::new(),
                 flatpak_ids: Vec::new(),
             });
             key_to_idx.insert(key, idx);
@@ -955,6 +960,7 @@ fn merge_installed_items(
                 has_update: false,
                 size_bytes: img.disk_bytes,
                 icon_local_path: img.icon_path.map(|p| p.display().to_string()),
+                categories: Vec::new(),
                 flatpak_ids: Vec::new(),
             });
             key_to_idx.insert(key, idx);
@@ -1052,6 +1058,7 @@ mod tests {
             has_update: false,
             size_bytes,
             icon_local_path: None,
+            categories: Vec::new(),
             flatpak_ids: vec![id.to_string()],
         }
     }
@@ -1266,6 +1273,7 @@ mod tests {
                 has_update: false,
                 size_bytes: 2_000_000,
                 icon_local_path: None,
+                categories: Vec::new(),
                 flatpak_ids: Vec::new(),
             },
             sample_catalog_flatpak("org.mozilla.firefox", "Firefox", 250_000_000),

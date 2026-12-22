@@ -31,7 +31,10 @@ pub use identity::{
 pub use layout::{LayoutProbe, MountEntry, parse_mountinfo, parse_mountinfo_detailed};
 pub use model::*;
 pub use paths::BorealPaths;
-pub use search::{ParsedQuery, SearchEngine};
+pub use search::{
+    CATEGORY_BUCKETS, CategoryBucket, ParsedQuery, SearchEngine, app_matches_category,
+    bucket_for_category, bucket_ids_for_app,
+};
 pub use trust::{
     AntiFeatureInput, ProvenanceInput, TrustInput, WaylandFitInput, assess_trust,
     classify_confinement, classify_provenance, classify_wayland_fit, detect_anti_features,
