@@ -1512,22 +1512,21 @@ fn render_categories_grid(ctx: &Rc<AppContext>, container: &gtk4::Box) {
         let icon_name = crate::icons::category_bucket_icon(bucket_id);
         let tone = crate::icons::category_bucket_tone(bucket_id);
 
+        // Card fills its grid cell (hexpand); only the emblem inside is centered.
+        // Centering the card itself shrink-wrapped it to content width and left it
+        // floating in a wide column (previous screenshot). The emblem is a fixed
+        // 56x56 square: sizing requests without halign/valign centering on the
+        // *image* stretched it into a tall pill before that.
         let tile_root = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Vertical)
-            .spacing(8)
-            .halign(gtk4::Align::Center)
-            .valign(gtk4::Align::Center)
+            .spacing(10)
+            .hexpand(true)
             .css_classes(["boreal-card"])
-            .height_request(132)
             .build();
 
-        // Fixed square emblem. The previous tile set only width/height *requests*
-        // while its children expanded, so the FlowBox stretched it into a tall
-        // pill (~52x170) — seen as a vertical capsule in the screenshot.
         let tile = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Vertical)
             .halign(gtk4::Align::Center)
-            .valign(gtk4::Align::Center)
             .width_request(56)
             .height_request(56)
             .can_focus(false)
@@ -1542,11 +1541,13 @@ fn render_categories_grid(ctx: &Rc<AppContext>, container: &gtk4::Box) {
         tile.append(&img);
         tile_root.append(&tile);
 
+        // Single-line labels: wrapping made some tiles taller than others and
+        // FlowBox rows inherited the tallest natural height.
         tile_root.append(
             &gtk4::Label::builder()
                 .label(label)
-                .halign(gtk4::Align::Center)
-                .wrap(true)
+                .wrap(false)
+                .ellipsize(gtk4::pango::EllipsizeMode::End)
                 .justify(gtk4::Justification::Center)
                 .css_classes(["heading"])
                 .build(),
@@ -1554,7 +1555,7 @@ fn render_categories_grid(ctx: &Rc<AppContext>, container: &gtk4::Box) {
         tile_root.append(
             &gtk4::Label::builder()
                 .label(count.to_string())
-                .halign(gtk4::Align::Center)
+                .justify(gtk4::Justification::Center)
                 .css_classes(["caption", "dim-label"])
                 .build(),
         );
