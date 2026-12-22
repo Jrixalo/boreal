@@ -2,6 +2,19 @@
 
 All notable user-facing changes to **Boreal** are documented in this file.
 
+## [Unreleased] — planned patch 0.3.3
+
+Fixes queued for the next patch release; version bumps and release assets are published once the remaining planned issues are done.
+
+### Fixed
+- **User-install Sync Lookup:** `boreal-gui` now locates `boreal-sync` in the `$PREFIX/libexec/boreal/` layout, and the user installers add/remove a `$PREFIX/bin/boreal-sync` symlink (#1).
+- **Non-Fedora Host Detection:** `HostProbe` now rejects non-Fedora hosts instead of guessing `MutableFedora`; `boreal doctor` reports `unsupported` with a clear warning, and CLI/TUI/GUI/daemon paths no longer route non-Fedora systems into RPM or Atomic workflows (#2).
+- **Actionable RPM Backend Errors:** dnf5 operations and `sudo dnf5` fallbacks now fail with a clear `RPM backend unavailable` message when dnf5daemon/dnf5 is missing instead of raw D-Bus or spawn errors (#3).
+- **Browse Filters:** `search --source` and anti-feature browse filters now apply before SQL `LIMIT`, and strict-sandbox/Wayland browse scans the full matching set so result pages are no longer nearly empty (#5).
+- **Curated CLI Overlay Provenance:** Overlay-only CLI entries now use the distinct `cli-overlay` origin with unverified curated provenance instead of claiming Fedora Koji/GPG verification; only genuine official Fedora RPMs keep Fedora verification (#11).
+
+---
+
 ## [0.3.2] — 2026-12-22
 
 ### Added
