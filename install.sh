@@ -12,7 +12,7 @@
 set -euo pipefail
 
 REPO="Jrixalo/boreal"
-DEFAULT_TAG="v0.3.4"
+DEFAULT_TAG="v0.3.5"
 PREFIX="${BOREAL_PREFIX:-$HOME/.local}"
 TAG="${BOREAL_VERSION:-}"
 BUNDLE=""

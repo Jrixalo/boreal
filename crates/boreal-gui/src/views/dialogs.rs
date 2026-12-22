@@ -1263,14 +1263,13 @@ pub fn open_about_dialog(ctx: &Rc<AppContext>) {
         .debug_info(&debug_info)
         .debug_info_filename("boreal-diagnostics.txt")
         .release_notes(
-            "<p>Boreal 0.3.4:</p>\
+            "<p>Boreal 0.3.5:</p>\
              <ul>\
-               <li>Real Flatpak permissions and Wayland metadata for all apps; unknown metadata reported honestly</li>\
-               <li>Catalog records only real binary paths; Homebrew sources appear only when Homebrew is installed</li>\
-               <li>Catalog engine-version check rebuilds stale catalogs after upgrades</li>\
-               <li>Safer install --source, local file handling, remove, perms, snapshot, and RPM sideload behavior</li>\
-               <li>Blueprint export excludes runtimes/addons and exports real effective permissions</li>\
-               <li>Fix-It hides Fedora-only recovery workflows on unsupported hosts</li>\
+               <li>Migrate validates installed apps, remotes, and no-ops; running checks use live flatpak ps</li>\
+               <li>Undo accepts history IDs with clear journal guidance; history prints full IDs</li>\
+               <li>Storage reports catalog DB cache and removable downloads separately</li>\
+               <li>CLI exits cleanly when a pipe closes early; install rejects unknown targets without --source</li>\
+               <li>Non-Fedora GUI shows neutral sources, labels, and hides the Fedora Picks tab</li>\
              </ul>",
         )
         .build();

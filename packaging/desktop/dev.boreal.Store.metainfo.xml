@@ -79,6 +79,11 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.3.5" date="2026-12-23">
+      <description>
+        <p>Reliability and safety patch: migrate validates installed apps, remotes, and no-ops and checks live running instances; undo accepts history IDs with clear journal guidance and history shows full IDs; storage separates catalog databases from removable downloads; CLI exits cleanly on broken pipes; install rejects unknown targets without an explicit source; and the GUI is host-aware on non-Fedora systems (sources label, tooltips, search label, Featured heading, help text, and hidden Fedora Picks tab).</p>
+      </description>
+    </release>
     <release version="0.3.4" date="2026-12-23">
       <description>
         <p>Catalog truth and CLI safety patch: real Flatpak permissions and Wayland metadata for all apps from cached remote summaries, honest unknown confinement, existing binary paths only, Homebrew gating, host-installed overlay detection, catalog engine-version invalidation, overlay license fallback, filtered blueprint exports with real permissions, install source/file validation, safer remove/perms/snapshot guards, honest RPM sideload warnings, and Fedora-only Fix-It gating.</p>

@@ -2,6 +2,19 @@
 
 All notable user-facing changes to **Boreal** are documented in this file.
 
+## [0.3.5] — 2026-12-23
+
+### Fixed
+- **Migrate Validation:** `boreal migrate` now rejects uninstalled apps, `--from` mismatches, unknown `--to` remotes, and same-remote no-ops before planning instead of fabricating a `fedora` source remote (#29).
+- **Running-App Detection:** `boreal migrate` determines `app_is_running` from live `flatpak ps` instances instead of stale `/run/user/<uid>/.flatpak/<id>` directories (#30).
+- **Undo & History IDs:** `boreal undo` accepts IDs printed by `boreal history`; numeric DNF5 IDs plan undo, while Boreal journal IDs (`gui-*`) get a clear explanation, and `history` prints full copyable IDs (#28).
+- **Storage Accounting:** `boreal storage` measures Boreal Catalog DB Cache from catalog database files and reports `~/.cache/boreal/downloads` separately as removable (#31).
+- **Broken Pipe Handling:** The CLI restores default `SIGPIPE` handling, so piping to `head`/`less` exits cleanly (141) instead of panicking with exit 101 (#32).
+- **Unknown Install Targets:** `boreal install` without `--source` now errors for IDs not in the catalog instead of printing a Flatpak preview plan (#33).
+- **Host-Aware GUI Chrome:** Non-Fedora hosts show neutral status bar sources (`Flatpak`), tooltips, search label, Featured heading (`Picked for You`), `--help` about text, and hide the Fedora Picks curated tab (#34).
+
+---
+
 ## [0.3.4] — 2026-12-23
 
 ### Fixed
