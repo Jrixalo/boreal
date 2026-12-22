@@ -962,6 +962,23 @@ impl FlatpakBackend {
         })
     }
 
+    /// Return the set of Flatpak application IDs with live running instances.
+    ///
+    /// Queries `flatpak ps` instead of checking `$XDG_RUNTIME_DIR/.flatpak/<id>`, which Flatpak
+    /// leaves behind after an app exits.
+    pub fn list_running_apps(&self) -> BTreeSet<String> {
+        let Ok(out) = std::process::Command::new("flatpak")
+            .args(["ps", "--columns=application"])
+            .output()
+        else {
+            return BTreeSet::new();
+        };
+        if !out.status.success() {
+            return BTreeSet::new();
+        }
+        parse_running_flatpak_apps(&String::from_utf8_lossy(&out.stdout))
+    }
+
     /// Build a 6-Phase Zero-Data-Loss Source Migration plan (handling ID/case mismatches like
     /// `org.mozilla.Firefox` -> `org.mozilla.firefox`, version downgrade schema risk, override
     /// sanitization, pre-snapshot, pre-pull, cutover, and 7-day revert retention).
@@ -983,7 +1000,10 @@ impl FlatpakBackend {
         let id_mismatch = from_app_id != to_app_id;
         let case_only_mismatch = id_mismatch && from_app_id.eq_ignore_ascii_case(to_app_id);
 
-        let app_is_running = self.paths.runtime_flatpak_dir.join(from_app_id).exists();
+        let app_is_running = self
+            .list_running_apps()
+            .iter()
+            .any(|id| id.eq_ignore_ascii_case(from_app_id));
 
         let downgrade_risk = match (installed_version, target_version) {
             (Some(inst), Some(targ)) if as_vercmp(targ, inst) == Ordering::Less => {
@@ -3130,10 +3150,47 @@ fn parse_remote_info_log(output: &str) -> Vec<FlatpakCommitEntry> {
     entries
 }
 
+fn parse_running_flatpak_apps(stdout: &str) -> BTreeSet<String> {
+    stdout
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && *line != "Application")
+        .map(str::to_string)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    #[test]
+    fn stale_runtime_flatpak_directory_is_not_reported_as_running() {
+        let tmp = TempDir::new().unwrap();
+        let paths = FlatpakPaths::from_root(tmp.path());
+        std::fs::create_dir_all(paths.runtime_flatpak_dir.join("org.example.Stale")).unwrap();
+        let backend = FlatpakBackend::with_paths(paths);
+        let plan = backend
+            .plan_migration(
+                "org.example.Stale",
+                "fedora-testing",
+                "org.example.Stale",
+                "flathub",
+                None,
+                None,
+                InstallScope::System,
+            )
+            .expect("plan");
+        assert!(
+            !plan.app_is_running,
+            "a leftover runtime directory must not mark the app as running"
+        );
+        assert_eq!(
+            parse_running_flatpak_apps("org.example.Run\norg.example.Run\n"),
+            BTreeSet::from(["org.example.Run".to_string()])
+        );
+        assert!(parse_running_flatpak_apps("").is_empty());
+    }
 
     fn make_mock_flatpak_env() -> (TempDir, FlatpakBackend) {
         let tmp = TempDir::new().unwrap();
