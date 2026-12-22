@@ -70,8 +70,16 @@ automated checks before submitting:
 ```
 
 If you add or update a dependency, regenerate [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
-with `./scripts/check-license-compliance.py --write` and ensure its license is
+and the embedded licence dataset `data/third-party-licenses.json` with
+`./scripts/check-license-compliance.py --write`, and ensure the license is
 compatible with GPL-3.0-or-later and permitted by the compliance script.
+
+When you change network flows, local storage, diagnostics or user-facing legal
+content, update [PRIVACY.md](PRIVACY.md), [docs/DATA-FLOW-AUDIT.md](docs/DATA-FLOW-AUDIT.md)
+and the bundled legal documents (`crates/boreal-core/src/legal.rs`) together,
+so the GUI Legal & Privacy centre and `boreal legal` stay consistent. Do not
+translate or alter the authoritative GPL licence text; keep third-party
+copyright/licence notices intact and run `./scripts/verify-all.sh`.
 
 ## Security reports and confidential material
 

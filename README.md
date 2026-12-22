@@ -16,7 +16,7 @@ Browse Flatpaks, native Fedora apps, fonts, add-ons, and terminal tools in one c
 [![Built in Rust](https://img.shields.io/badge/Rust-2024%20Edition-B7410E?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-3FB950?style=flat-square)](LICENSE)
 
-[Why Boreal](#-why-boreal) · [Screenshots](#-screenshots) · [Features](#-everything-in-one-place) · [Quick Install](#-install-on-fedora) · [What's New](#-whats-new-in-v035) · [Documentation](#-documentation)
+[Why Boreal](#-why-boreal) · [Screenshots](#-screenshots) · [Features](#-everything-in-one-place) · [Quick Install](#-install-on-fedora) · [What's New](#-whats-new-in-v036) · [Documentation](#-documentation)
 
 <br />
 
@@ -74,6 +74,16 @@ Most Linux app stores either feel sluggish, keep heavy processes running in the 
       <sub><b>ChatGPT — One-Click Official RPM Install</b></sub>
     </td>
   </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/legal-overview-dark.png" alt="Boreal Legal & Privacy centre overview with navigation sections" /><br />
+      <sub><b>Legal &amp; Privacy Centre — Native Offline Documents</b></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/welcome-dark.png" alt="Welcome to Boreal first-launch screen" /><br />
+      <sub><b>First-Launch Welcome — Once Per Profile, No Forced Acceptance</b></sub>
+    </td>
+  </tr>
 </table>
 
 <details>
@@ -101,6 +111,16 @@ Most Linux app stores either feel sluggish, keep heavy processes running in the 
       <sub><b>Clean Preferences & Theme Controls</b></sub>
     </td>
   </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/legal-privacy-dark.png" alt="Boreal Privacy Policy page with in-document search" /><br />
+      <sub><b>Privacy Policy — Search Within Document, Copy & Source Link</b></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/legal-data-dark.png" alt="Boreal Data Management page with live local storage usage" /><br />
+      <sub><b>Data Management — Live Storage Sizes &amp; Safe Cleanup</b></sub>
+    </td>
+  </tr>
 </table>
 
 </details>
@@ -118,6 +138,7 @@ Most Linux app stores either feel sluggish, keep heavy processes running in the 
 | **Two-Lane Updates** | App updates run live; core OS, driver, and firmware updates stage cleanly with optional update pinning, version skipping, or soak delays. |
 | **Optional Power Mode (`Ctrl+Shift+D`)** | Keeps everyday browsing calm by default, and unfolds **CLI & Dev Tools** (`dnf5`, Homebrew, Distrobox, `mise`), **History & Recovery**, and **Workstation Blueprints** (`YAML` export/apply) whenever you want them. |
 | **AI Tools Hub** | Discover and install local AI chat assistants and coding agents, grab the official ChatGPT RPM through Boreal's verified installer, or open Google Antigravity's official downloads. |
+| **Legal & Privacy Centre** | Offline native centre with Privacy Policy, Terms, GPL licence, Third-Party Licence Explorer, warranty disclaimers, trademarks, security reporting, data management and sanitised diagnostics. No telemetry, analytics, advertising or accounts. |
 
 ---
 

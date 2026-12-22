@@ -75,6 +75,11 @@ cp packaging/dbus/dev.boreal.Store1.service "$STAGE/dbus/dev.boreal.Store1.servi
 cp LICENSE "$STAGE/LICENSE"
 cp COPYRIGHT "$STAGE/COPYRIGHT"
 cp THIRD-PARTY-NOTICES.md "$STAGE/THIRD-PARTY-NOTICES.md"
+cp PRIVACY.md "$STAGE/PRIVACY.md"
+cp TERMS.md "$STAGE/TERMS.md"
+cp DISCLAIMER.md "$STAGE/DISCLAIMER.md"
+cp TRADEMARK.md "$STAGE/TRADEMARK.md"
+cp SECURITY.md "$STAGE/SECURITY.md"
 
 tar --sort=name --mtime="@${SOURCE_DATE_EPOCH}" --owner=0 --group=0 --numeric-owner \
     -cf - -C "$STAGE_PARENT" "$STAGE_NAME" | gzip -n -9 > "$OUT_TAR"

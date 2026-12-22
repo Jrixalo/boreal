@@ -61,6 +61,20 @@ proprietary component.
   scripts into a proprietary codebase.
 - Keep separate copyright, license, and third-party notices on both sides.
 
+## Privacy and legal materials
+
+Boreal's bundled legal and privacy documents, the source-level data-flow audit
+(`docs/DATA-FLOW-AUDIT.md`), the contextual safety notices and the generated
+third-party licence dataset (`data/third-party-licenses.json`) are public
+project materials under GPL-3.0-or-later (except third-party licence texts,
+which retain their own licences and attribution). They contain no confidential
+IP analysis, patent-sensitivity research or proprietary architectural details.
+The Legal & Privacy centre, first-launch welcome screen and `boreal legal` /
+`boreal license` / `boreal licenses` / `boreal privacy` commands work fully
+offline.
+
+---
+
 ## Process separation is not by itself a compliance argument
 
 Running two programs in separate processes, communicating over D-Bus, IPC, or

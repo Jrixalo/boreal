@@ -200,7 +200,16 @@ def verify_dist(args: list[str]) -> None:
             with tarfile.open(archive, "r:gz") as tf:
                 names = set(tf.getnames())
             prefix = f"boreal-{version}-linux-x86_64/"
-            for required in ("LICENSE", "COPYRIGHT", "THIRD-PARTY-NOTICES.md"):
+            for required in (
+                "LICENSE",
+                "COPYRIGHT",
+                "THIRD-PARTY-NOTICES.md",
+                "PRIVACY.md",
+                "TERMS.md",
+                "DISCLAIMER.md",
+                "TRADEMARK.md",
+                "SECURITY.md",
+            ):
                 if prefix + required not in names:
                     errors.append(f"release bundle missing {required}")
             for required in ("bin/boreal", "bin/boreal-gui", "libexec/boreal/boreald", "libexec/boreal/boreal-sync"):

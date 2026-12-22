@@ -33,7 +33,8 @@ SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" ./scripts/build-release-assets.sh
 
 `build-release-assets.sh` writes `dist/boreal-<version>-linux-<arch>.tar.gz`
 with normalized archive order/ownership/timestamps and `gzip -n`, copies
-`install.sh`, includes `LICENSE`, `COPYRIGHT`, and `THIRD-PARTY-NOTICES.md` in
+`install.sh`, includes `LICENSE`, `COPYRIGHT`, `THIRD-PARTY-NOTICES.md`,
+`PRIVACY.md`, `TERMS.md`, `DISCLAIMER.md`, `TRADEMARK.md` and `SECURITY.md` in
 the bundle, and writes `dist/SHA256SUMS`. Binary reproducibility also depends on
 the toolchain and system libraries, so use the same Fedora build environment
 and `Cargo.lock` for reproducible binary builds.
@@ -57,7 +58,8 @@ Verify a prepared release directory:
 ```
 
 This checks `SHA256SUMS` against the files on disk, the bundle contents
-(`LICENSE`, `COPYRIGHT`, `THIRD-PARTY-NOTICES.md`, binaries), the version in
+(`LICENSE`, `COPYRIGHT`, `THIRD-PARTY-NOTICES.md`, `PRIVACY.md`, `TERMS.md`,
+`DISCLAIMER.md`, `TRADEMARK.md`, `SECURITY.md`, binaries), the version in
 `install.sh`, and the version/release of any RPMs present in
 `dist/rpms-<version>/`. For a published tag, also verify the tag points to the
 expected commit (`git verify-tag vX.Y.Z` if the tag is signed) and compare the
