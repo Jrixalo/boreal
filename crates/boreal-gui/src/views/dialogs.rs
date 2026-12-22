@@ -1258,13 +1258,13 @@ pub fn open_about_dialog(ctx: &Rc<AppContext>) {
         .debug_info(&debug_info)
         .debug_info_filename("boreal-diagnostics.txt")
         .release_notes(
-            "<p>Boreal 0.2.0:</p>\
+            "<p>Boreal 0.3.0:</p>\
              <ul>\
-               <li>Bento Categories tab with bespoke light and dark vector illustrations and sorted drill-down</li>\
-               <li>Tighter search relevance floor and primary-genre category browse ranking</li>\
-               <li>Frosted Espresso Dark and Warm Paper Light styling across all views and modal dialogs</li>\
-               <li>Expanded Preferences with startup Explore tab, background sync toggle, and disk cache cleanup</li>\
-               <li>Native sudo askpass bridge, two-lane updates, Flatpak overrides, and Btrfs snapshots</li>\
+               <li>AI Tools hub with official ChatGPT and Google Antigravity vendor downloads</li>\
+               <li>Verified ChatGPT RPM download flow and AI vendor search suggestions</li>\
+               <li>Curated local AI chat assistants and AI coding CLI agents</li>\
+               <li>Desktop Updates/Installed actions and user-install catalog discovery fixes</li>\
+               <li>Easy one-command GitHub release installation and refreshed documentation</li>\
              </ul>",
         )
         .build();

@@ -496,6 +496,8 @@ pub struct CuratedSection {
     #[serde(default)]
     pub cli_tools: Vec<String>,
     #[serde(default)]
+    pub vendor_apps: Vec<String>,
+    #[serde(default)]
     pub categories: Vec<String>,
 }
 
@@ -579,9 +581,13 @@ pub fn validate_curated_tab(tab: &CuratedTab) -> Result<(), AppStreamError> {
                 tab.id, sec.id, sec.layout
             )));
         }
-        if sec.apps.is_empty() && sec.cli_tools.is_empty() && sec.categories.is_empty() {
+        if sec.apps.is_empty()
+            && sec.cli_tools.is_empty()
+            && sec.vendor_apps.is_empty()
+            && sec.categories.is_empty()
+        {
             return Err(AppStreamError::Validation(format!(
-                "curated tab '{}' section '{}' must include apps, cli_tools, or categories",
+                "curated tab '{}' section '{}' must include apps, cli_tools, vendor_apps, or categories",
                 tab.id, sec.id
             )));
         }
@@ -639,6 +645,7 @@ enum SecList {
     None,
     Apps,
     CliTools,
+    VendorApps,
     Categories,
 }
 
@@ -778,6 +785,7 @@ pub fn parse_curated_tab_yaml(input: &str) -> Result<CuratedTab, AppStreamError>
                             badge: None,
                             apps: Vec::new(),
                             cli_tools: Vec::new(),
+                            vendor_apps: Vec::new(),
                             categories: Vec::new(),
                         };
                         let rest = after_dash.trim();
@@ -796,6 +804,7 @@ pub fn parse_curated_tab_yaml(input: &str) -> Result<CuratedTab, AppStreamError>
                         match sec_list {
                             SecList::Apps => sec.apps.push(item),
                             SecList::CliTools => sec.cli_tools.push(item),
+                            SecList::VendorApps => sec.vendor_apps.push(item),
                             SecList::Categories => sec.categories.push(item),
                             SecList::None => {
                                 return Err(AppStreamError::Yaml {
@@ -881,6 +890,15 @@ fn apply_section_kv(
                 *sec_list = SecList::None;
             } else {
                 *sec_list = SecList::CliTools;
+            }
+        }
+        "vendor_apps" => {
+            if !val.is_empty() {
+                sec.vendor_apps
+                    .extend(parse_yaml_inline_list(val, line_no)?);
+                *sec_list = SecList::None;
+            } else {
+                *sec_list = SecList::VendorApps;
             }
         }
         "categories" => {

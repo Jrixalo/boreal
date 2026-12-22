@@ -1966,5 +1966,65 @@
     "homepage": "https://gitlab.com/cespedes/ltrace",
     "example": "ltrace -c ./my-app",
     "pop_tier": 3
+  },
+  {
+    "rpm": "ollama",
+    "homebrew": null,
+    "name": "Ollama",
+    "binaries": ["ollama"],
+    "categories": ["Development", "AI", "CLI"],
+    "tags": ["ai", "llm", "local", "models", "openai", "deepseek", "gemma"],
+    "summary": "Run open models like gpt-oss, DeepSeek, Gemma, and Llama locally with one command",
+    "homepage": "https://github.com/ollama/ollama",
+    "example": "ollama run gpt-oss",
+    "pop_tier": 1
+  },
+  {
+    "rpm": "goose",
+    "homebrew": null,
+    "name": "Goose",
+    "binaries": ["goose"],
+    "categories": ["Development", "AI", "CLI"],
+    "tags": ["ai", "agent", "coding", "automation", "cli"],
+    "summary": "Extensible open-source AI agent client for coding and automation",
+    "homepage": "https://github.com/aaif-goose/goose",
+    "example": "goose session",
+    "pop_tier": 2
+  },
+  {
+    "rpm": "python3-llm",
+    "homebrew": null,
+    "name": "LLM",
+    "binaries": ["llm"],
+    "categories": ["Development", "AI", "CLI"],
+    "tags": ["ai", "llm", "openai", "anthropic", "gemini", "cli", "plugins"],
+    "summary": "Command-line tool and Python library for working with remote and local language models",
+    "homepage": "https://github.com/simonw/llm",
+    "example": "llm -m gpt-4o-mini 'Summarize this README'",
+    "pop_tier": 2
+  },
+  {
+    "rpm": "llama-cpp",
+    "homebrew": null,
+    "name": "llama.cpp",
+    "binaries": ["llama-cli", "llama-server"],
+    "categories": ["Development", "AI", "CLI"],
+    "tags": ["ai", "llm", "gguf", "local", "cpu", "gpu"],
+    "summary": "Efficient C/C++ runtime for running quantized GGUF language models locally",
+    "homepage": "https://github.com/ggerganov/llama.cpp",
+    "example": "llama-cli -hf ggml-org/gemma-3-1b-it-GGUF",
+    "pop_tier": 2
+  },
+  {
+    "rpm": "ramalama",
+    "homebrew": null,
+    "name": "RamaLama",
+    "binaries": ["ramalama"],
+    "categories": ["Development", "AI", "CLI"],
+    "tags": ["ai", "llm", "containers", "podman", "models"],
+    "summary": "Run local and remote AI models with container-friendly commands",
+    "homepage": "https://github.com/containers/ramalama",
+    "example": "ramalama run ollama://gemma3",
+    "pop_tier": 3
   }
 ]

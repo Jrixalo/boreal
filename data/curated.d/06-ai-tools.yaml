@@ -1,0 +1,53 @@
+# Boreal Storefront — AI Tools
+schema_version: 1
+id: ai-tools
+title: "AI Tools"
+subtitle: "ChatGPT, Google Antigravity, local assistants, and AI coding agents"
+icon: "boreal-sparkles-symbolic"
+order: 60
+audience: all
+
+hero:
+  app_id: "ai.jan.Jan"
+  headline: "AI Tools for Everyone"
+  tagline: "Private local chat assistants, coding agents, and official vendor downloads in one friendly place"
+  accent_color: "#7c5cff"
+
+sections:
+  - id: vendor-ai
+    title: "ChatGPT & Google Antigravity"
+    subtitle: "Official vendor downloads — Boreal installs the signed ChatGPT RPM or opens the maker's own download page"
+    layout: grid
+    badge: "Official Vendor"
+    vendor_apps:
+      - com.openai.ChatGPT
+      - com.google.Antigravity
+
+  - id: ai-chat-assistants
+    title: "AI Chat & Local Assistants"
+    subtitle: "Private chats, offline models, and OpenAI-compatible clients from Flathub"
+    layout: grid
+    badge: "Sandboxed"
+    apps:
+      - ai.jan.Jan
+      - ai.lmstudio.lm-studio
+      - com.jeffser.Alpaca
+      - io.gpt4all.gpt4all
+      - org.koderoots.chatqt
+      - org.kde.kaichat
+      - dev.ibrahimcetin.reins
+      - io.github.moooossee.Moose
+
+  - id: ai-coding-agents
+    title: "AI Coding & Agent Tools"
+    subtitle: "Open-source coding agents, local model runners, and LLM command-line tools"
+    layout: starter_stack
+    badge: "Developer"
+    apps:
+      - ai.opencode.opencode
+    cli_tools:
+      - goose
+      - ollama
+      - python3-llm
+      - llama-cpp
+      - ramalama

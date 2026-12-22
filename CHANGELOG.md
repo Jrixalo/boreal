@@ -2,6 +2,27 @@
 
 All notable user-facing changes to **Boreal** are documented in this file.
 
+## [0.3.0] — 2026-12-22
+
+### Added
+- **AI Tools Hub:** New curated **AI Tools** Explore tab featuring local AI chat assistants and coding agents from Flathub (`Jan`, `LM Studio`, `Alpaca`, `GPT4All`, `ChatQT`, `KAIChat`, `Reins`, `Moose`, `OpenCode`).
+- **Official Vendor Apps:** Curated official download cards for **ChatGPT** (OpenAI) and **Google Antigravity** (Google) with clear vendor/proprietary labeling. ChatGPT downloads OpenAI's official Fedora RPM and opens Boreal's verified Sideload Inspector; Antigravity opens Google's official downloads or copies the official CLI command.
+- **AI CLI Tools:** Added curated CLI entries for `ollama`, `goose`, `llm`, `llama.cpp`, and `ramalama` with friendly summaries and examples.
+- **Vendor Search Suggestions:** Typing `chatgpt`, `openai`, `codex`, `antigravity`, or `google` in the store search shows official vendor cards alongside catalog results.
+- **Easy Release Installation:** Added a one-command user installer (`install.sh`) that verifies the release SHA-256 checksum and installs Boreal into `~/.local` without root, plus downloadable prebuilt Linux bundles, Fedora 45 RPMs/SRPM, and SHA-256 checksums on every GitHub release.
+- **One-Click ChatGPT Install:** The ChatGPT vendor dialog downloads the official OpenAI RPM with live progress and opens Boreal's existing verified Sideload Inspector for signature/script review and Polkit-approved installation.
+
+### Changed
+- Added shared `data/vendor-apps.json` manifest installed by RPM, user install, and `bootc` container images.
+- Added `vendor_apps` support to the curated storefront YAML schema and custom sparkles icon for the AI tab.
+- Added `scripts/build-release-assets.sh` and updated README/User Guide install instructions for release bundles and RPMs.
+
+### Fixed
+- Desktop **Updates** and **Installed** launcher actions now route correctly through `boreal://updates` and `boreal://installed`.
+- User-scoped installs now discover `curated.d/` and `cli-overlay.json` from `~/.local/share/boreal` (with an embedded CLI overlay fallback).
+
+---
+
 ## [0.2.0] — 2026-12-22
 
 ### Added

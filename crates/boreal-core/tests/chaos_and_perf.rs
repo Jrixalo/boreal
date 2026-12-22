@@ -664,10 +664,14 @@ fn build_10k_fedora_catalog(paths: &BorealPaths) -> CatalogDb {
         }
     }
 
-    // 2. Seed all 164 real curated CLI tools from `data/cli-overlay.json`
+    // 2. Seed all curated CLI tools from `data/cli-overlay.json`
     let cli_entries: Vec<CliOverlayEntry> =
         serde_json::from_str(CLI_OVERLAY_JSON).expect("parse data/cli-overlay.json");
-    assert_eq!(cli_entries.len(), 164, "expected 164 curated CLI tools");
+    assert!(
+        cli_entries.len() >= 164,
+        "expected at least 164 curated CLI tools, got {}",
+        cli_entries.len()
+    );
     let mut seen_brew = std::collections::HashSet::new();
 
     for entry in &cli_entries {

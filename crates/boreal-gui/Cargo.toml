@@ -21,6 +21,7 @@ directories.workspace = true
 gtk4.workspace = true
 jiff.workspace = true
 libadwaita.workspace = true
+reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde-saphyr.workspace = true

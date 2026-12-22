@@ -1119,6 +1119,23 @@ fn render_yaml_sections(
                     }
                 }
             }
+
+            // Curated official vendor downloads (ChatGPT, Google Antigravity, ...).
+            if !section.vendor_apps.is_empty() {
+                let vendor_apps = ctx.vendor_apps();
+                for vendor_id in &section.vendor_apps {
+                    if rendered_ids.contains(vendor_id.as_str()) {
+                        continue;
+                    }
+                    if let Some(app) = vendor_apps
+                        .iter()
+                        .find(|v| v.id.eq_ignore_ascii_case(vendor_id))
+                        && rendered_ids.insert(app.id.clone())
+                    {
+                        cards.push(crate::views::vendor_apps::vendor_home_card(app));
+                    }
+                }
+            }
         }
 
         if !cards.is_empty() {
@@ -2074,6 +2091,8 @@ pub fn build_search_results_page(
 
     outer.append(&jx_section_overline("SEARCH"));
 
+    let vendor_matches = crate::views::vendor_apps::matching_vendor_apps(&ctx.vendor_apps(), query);
+
     let hdr_row = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
         .spacing(12)
@@ -2090,10 +2109,11 @@ pub fn build_search_results_page(
     hdr_row.append(&hdr);
 
     if let Ok(hits) = result {
-        let count_txt = if hits.len() == 1 {
+        let total = hits.len() + vendor_matches.len();
+        let count_txt = if total == 1 {
             "1 match".to_string()
         } else {
-            format!("{} matches", hits.len())
+            format!("{total} matches")
         };
         hdr_row.append(&build_pill(&count_txt, "pill-accent", None));
     }
@@ -2108,7 +2128,7 @@ pub fn build_search_results_page(
                 Some(err),
             ));
         }
-        Ok([]) => {
+        Ok(hits) if hits.is_empty() && vendor_matches.is_empty() => {
             if ctx.catalog.borrow().is_none() {
                 let ctx_sync = Rc::clone(ctx);
                 outer.append(&jx_empty_state(
@@ -2145,6 +2165,12 @@ pub fn build_search_results_page(
                     open_app_detail(&ctx_c, &id);
                 });
                 flow.insert(&card, -1);
+            }
+            for vendor in &vendor_matches {
+                flow.insert(
+                    &crate::views::vendor_apps::build_vendor_search_card(ctx, vendor),
+                    -1,
+                );
             }
             outer.append(&flow);
         }

@@ -9,4 +9,5 @@ pub mod power;
 pub mod storage_doctor;
 pub mod tx_dialog;
 pub mod updates;
+pub mod vendor_apps;
 pub mod widgets;

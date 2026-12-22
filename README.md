@@ -8,13 +8,13 @@
 
 Browse Flatpaks, native Fedora apps, fonts, add-ons, and terminal tools in one calm interface — with instant search, built-in sandbox permissions, safe updates, and zero background bloat when closed.
 
-[![Release](https://img.shields.io/badge/release-v0.2.0-FF7055?style=flat-square)](https://github.com/Jrixalo/boreal/releases/tag/v0.2.0)
+[![Release](https://img.shields.io/badge/release-v0.3.0-FF7055?style=flat-square)](https://github.com/Jrixalo/boreal/releases/tag/v0.3.0)
 [![Fedora 45+](https://img.shields.io/badge/Fedora-45%2B-51A2DA?style=flat-square&logo=fedora&logoColor=white)](https://fedoraproject.org/)
 [![GTK4 & Libadwaita](https://img.shields.io/badge/UI-GTK4%20%C2%B7%20Libadwaita-4A86CF?style=flat-square)](https://gtk.org/)
 [![Built in Rust](https://img.shields.io/badge/Rust-2024%20Edition-B7410E?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-3FB950?style=flat-square)](LICENSE)
 
-[Why Boreal](#-why-boreal) · [Screenshots](#-screenshots) · [Features](#-everything-in-one-place) · [Quick Install](#-install-on-fedora) · [What's New](#-whats-new-in-v020) · [Documentation](#-documentation)
+[Why Boreal](#-why-boreal) · [Screenshots](#-screenshots) · [Features](#-everything-in-one-place) · [Quick Install](#-install-on-fedora) · [What's New](#-whats-new-in-v030) · [Documentation](#-documentation)
 
 <br />
 
@@ -35,6 +35,7 @@ Most Linux app stores either feel sluggish, keep heavy processes running in the 
 - **Safer, calmer updates** — Regular app updates install right away without forcing a restart. System libraries, drivers, and firmware updates wait neatly for reboot with clear safety checks for split `/boot` and Btrfs setups.
 - **Instant search that stays relevant** — Press `Ctrl+K` for sub-10 ms search across desktop apps and command-line tools, with typo tolerance that filters out unrelated noise.
 - **Warm Light & Dark themes** — Built from the ground up with **Frosted Espresso** (Dark) and **Warm Paper** (Light) palettes that adapt seamlessly to your desktop.
+- **AI Tools built in** — A curated AI hub for ChatGPT, Google Antigravity, private local chat assistants, and open-source AI coding agents, with official vendor download links and Boreal's verified installer.
 
 ---
 
@@ -59,6 +60,16 @@ Most Linux app stores either feel sluggish, keep heavy processes running in the 
     <td width="50%" align="center">
       <img src="docs/screenshots/detail-dark.png" alt="Application details with Trust & Compatibility cards" /><br />
       <sub><b>Clear Provenance, Sandbox & License Info</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/ai-tools-dark.png" alt="Boreal AI Tools hub with ChatGPT and Google Antigravity vendor cards" /><br />
+      <sub><b>AI Tools Hub — Official Vendor Apps & Local Assistants</b></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/vendor-chatgpt-dark.png" alt="ChatGPT official vendor download dialog" /><br />
+      <sub><b>ChatGPT — One-Click Official RPM Install</b></sub>
     </td>
   </tr>
 </table>
@@ -104,43 +115,73 @@ Most Linux app stores either feel sluggish, keep heavy processes running in the 
 | **Storage Doctor** | Spot unused Flatpak runtimes, orphaned `~/.var/app` folders, disk cache size, and OS rollback readiness (including split `/boot` guardrails) in one glance. |
 | **Two-Lane Updates** | App updates run live; core OS, driver, and firmware updates stage cleanly with optional update pinning, version skipping, or soak delays. |
 | **Optional Power Mode (`Ctrl+Shift+D`)** | Keeps everyday browsing calm by default, and unfolds **CLI & Dev Tools** (`dnf5`, Homebrew, Distrobox, `mise`), **History & Recovery**, and **Workstation Blueprints** (`YAML` export/apply) whenever you want them. |
+| **AI Tools Hub** | Discover and install local AI chat assistants and coding agents, grab the official ChatGPT RPM through Boreal's verified installer, or open Google Antigravity's official downloads. |
 
 ---
 
 ## 🚀 Install on Fedora
 
-You can install Boreal directly into your user account (`~/.local`) in about two minutes — **no system-wide changes required** and easy to uninstall cleanly anytime.
+Choose the option that fits you — **no build tools required** for the release installs.
 
-### 1. Install build dependencies (Fedora 45+)
+### Option A — One-command user install (recommended)
+
+Installs Boreal into your user account (`~/.local`) from the latest GitHub release. No root and no system-wide changes:
 
 ```bash
-sudo dnf install git make gcc clang mold rust cargo gtk4-devel libadwaita-devel
+curl -fsSL https://github.com/Jrixalo/boreal/releases/latest/download/install.sh | bash
 ```
 
-### 2. Clone, build, and install for your user
+The installer downloads the prebuilt bundle, verifies its SHA-256 checksum, installs the desktop entry, user systemd units, D-Bus activation, and curated data, then prints the two commands to run:
 
 ```bash
-git clone https://github.com/Jrixalo/boreal.git
-cd boreal
-make -f packaging/Makefile release install-user
-```
-
-### 3. Sync your software catalog and launch
-
-```bash
+export PATH="$HOME/.local/bin:$PATH"   # if ~/.local/bin is not already in PATH
 boreal sync
 boreal-gui
 ```
 
-> **Tip:** To keep your local catalog refreshed automatically in the background (lightweight and battery-aware):
->
-> ```bash
-> systemctl --user enable --now boreal-sync.timer
-> ```
+Non-interactive options are also supported:
+
+```bash
+./install.sh --prefix /custom/prefix
+./install.sh --version v0.3.0
+./install.sh --bundle ./boreal-0.3.0-linux-x86_64.tar.gz
+```
+
+To keep your catalog refreshed automatically in the background (lightweight and battery-aware):
+
+```bash
+systemctl --user enable --now boreal-sync.timer
+```
+
+Cleanly remove the user installation (personal app snapshots and Flatpak data are preserved):
+
+```bash
+curl -fsSL https://github.com/Jrixalo/boreal/releases/latest/download/install.sh | bash -s -- --uninstall
+```
+
+### Option B — System RPMs (Fedora 45, recommended for Atomic / full helper support)
+
+Download the RPM set from the [latest GitHub release](https://github.com/Jrixalo/boreal/releases/latest) and install it with DNF:
+
+```bash
+sudo dnf install ./boreal-*.rpm
+```
+
+The RPM set includes the user storefront, the zero-GTK CLI/TUI, the on-demand `boreald` session daemon, curated data/locales, and the privileged `boreal-helper` (Polkit + SELinux policy). The optional `boreal-qt` KDE Plasma subpackage can be built with `rpmbuild --with qt`.
+
+### Option C — Build from source
+
+```bash
+sudo dnf install git make gcc clang mold rust cargo gtk4-devel libadwaita-devel
+git clone https://github.com/Jrixalo/boreal.git
+cd boreal
+make -f packaging/Makefile release install-user
+boreal sync && boreal-gui
+```
 
 ### Keyboard Shortcuts & Terminal Use
 
-- Press **`Ctrl+K`** to search apps or CLI commands right away (`rg`, `ffmpeg`, `firefox`, etc.)
+- Press **`Ctrl+K`** to search apps or CLI commands right away (`rg`, `ffmpeg`, `firefox`, `chatgpt`, etc.)
 - Press **`Ctrl+Shift+D`** to toggle **Standard** vs **Power Mode**
 - Prefer the terminal or SSH? Boreal ships a fast **zero-GTK CLI & TUI**:
 
@@ -150,24 +191,16 @@ boreal doctor                    # Check Fedora health, backends & cleanup oppor
 boreal tui                       # Full interactive terminal storefront
 ```
 
-### Clean Uninstall
-
-Everything installed into `~/.local` can be removed cleanly with one command (without touching your personal app snapshots or Flatpak data):
-
-```bash
-make -f packaging/Makefile uninstall-user
-```
-
 ---
 
-## 🎉 What's New in v0.2.0
+## 🎉 What's New in v0.3.0
 
-See the full release notes in [CHANGELOG.md](CHANGELOG.md). Highlights of **v0.2.0**:
+See the full release notes in [CHANGELOG.md](CHANGELOG.md). Highlights of **v0.3.0**:
 
-- **Redesigned Categories Bento Showcase:** 11 balanced category cards with custom Dark & Light vector artwork, live preview app icons, font specimens, and click-through sorting (`Popular`, `Name A–Z`, `Installed First`).
-- **Smarter Search & Category Ranking:** Tighter relevance floor prevents unrelated substring matches from flooding results, while primary-genre scoring keeps real games, utilities, and apps at the top of category views.
-- **Frosted Espresso & Warm Paper Modal Polish:** Fixed backdrop inheritance so Preferences, About, and dialog sheets render crisply in both Dark and Light color schemes.
-- **Refreshed Preferences & Iconography:** New startup Explore tab choice, startup sync toggle, optional library search toggle, live disk cache cleanup, native sudo askpass prompt support, and consistent custom vector icons across every screen.
+- **AI Tools Hub:** A curated Explore tab featuring **ChatGPT**, **Google Antigravity**, local AI chat assistants, and open-source AI coding agents with one-click Flathub installs and curated Fedora CLI tools.
+- **Official Vendor Downloads:** ChatGPT downloads OpenAI's official Fedora RPM and opens Boreal's verified Sideload Inspector; Google Antigravity opens Google's official downloads or copies the official CLI installer command — always clearly labeled as official vendor/proprietary software.
+- **Smarter AI Search:** Typing `chatgpt`, `openai`, `codex`, `antigravity`, or `google` in the store search shows official vendor cards alongside catalog results.
+- **Easier Installs & Fixes:** One-command release installer with checksum verification, downloadable RPMs/SRPM, working desktop **Updates** and **Installed** actions, and user-scoped data discovery fixes.
 
 ---
 
@@ -191,6 +224,11 @@ See the full release notes in [CHANGELOG.md](CHANGELOG.md). Highlights of **v0.2
   ```bash
   ./scripts/verify-all.sh
   ```
+- **Build release assets:** Create the user-install bundle and checksum file locally:
+  ```bash
+  ./scripts/build-release-assets.sh
+  ```
+- **RPM build:** Build Fedora 45 RPMs from a tagged release with `rpmbuild -ba packaging/boreal.spec` (or `--with qt` for the optional KDE/Qt subpackage).
 
 </details>
 

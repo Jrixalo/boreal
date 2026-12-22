@@ -984,6 +984,18 @@ pub fn build_main_window(
                 }
                 open_sideload_inspector(&ctx_rt, path, kind);
             }
+            LaunchTarget::Updates => {
+                if split_rt.is_collapsed() {
+                    split_rt.set_show_content(true);
+                }
+                navigate_rt(NavPage::Updates);
+            }
+            LaunchTarget::Installed => {
+                if split_rt.is_collapsed() {
+                    split_rt.set_show_content(true);
+                }
+                navigate_rt(NavPage::Installed);
+            }
         })
     };
     ctx.set_route_handler(Rc::clone(&route_target));
@@ -2025,6 +2037,28 @@ fn schedule_smoke_audit_walkthrough(
                 );
             }
             24 => {
+                while let Some(d) = win.visible_dialog() {
+                    d.force_close();
+                }
+                if let Some(app) =
+                    crate::views::vendor_apps::find_vendor_app(&ctx_a, "com.openai.ChatGPT")
+                {
+                    crate::views::vendor_apps::open_vendor_dialog(&ctx_a, app);
+                }
+            }
+            25 => {
+                maybe_capture_window_snapshot(&win, "14-vendor-chatgpt-dark.png");
+                while let Some(d) = win.visible_dialog() {
+                    d.force_close();
+                }
+                if let Some(app) =
+                    crate::views::vendor_apps::find_vendor_app(&ctx_a, "com.google.Antigravity")
+                {
+                    crate::views::vendor_apps::open_vendor_dialog(&ctx_a, app);
+                }
+            }
+            26 => {
+                maybe_capture_window_snapshot(&win, "15-vendor-antigravity-dark.png");
                 while let Some(d) = win.visible_dialog() {
                     d.force_close();
                 }

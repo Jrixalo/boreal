@@ -61,6 +61,10 @@ fn clean_display_version(ver: &str) -> &str {
 /// Deduplicates by `detail:<canonical_id>` tag (never triggers `Duplicate page tag` criticals)
 /// and performs all SQLite, Flatpak, and filesystem inspection asynchronously off the GTK thread.
 pub fn open_app_detail(ctx: &Rc<AppContext>, canonical_id: &str) {
+    if let Some(vendor) = crate::views::vendor_apps::find_vendor_app(ctx, canonical_id) {
+        crate::views::vendor_apps::open_vendor_dialog(ctx, vendor);
+        return;
+    }
     let tag = format!("detail:{canonical_id}");
     let initial_title = quick_initial_title(ctx, canonical_id);
 

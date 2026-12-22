@@ -44,7 +44,7 @@ USER_SYSTEMD    := $(HOME)/.config/systemd/user
 .DEFAULT_GOAL := help
 
 .PHONY: help build release test clippy fmt-check qt selinux \
-        install-user uninstall-user validate-packaging verify-all
+        install-user uninstall-user release-assets validate-packaging verify-all
 
 help:
 	@printf "Boreal Developer & Packager Targets:\n"
@@ -56,6 +56,7 @@ help:
 	@printf "  qt                  Build optional Qt6 / Kirigami frontend (frontends/boreal-qt)\n"
 	@printf "  selinux             Compile packaging/selinux/boreal_helper.pp.bz2\n"
 	@printf "  install-user        Install release binaries, user units & desktop files to ~/.local\n"
+	@printf "  release-assets      Build user-install release bundle + SHA256SUMS in dist/\n"
 	@printf "  uninstall-user      Remove user-installed Boreal binaries, units & desktop files\n"
 	@printf "  validate-packaging  Validate .desktop, AppStream, Polkit XML, D-Bus XML & .spec\n"
 	@printf "  verify-all          Run complete local CI suite (scripts/verify-all.sh)\n"
@@ -150,6 +151,8 @@ install-user:
 		"$(USER_SHARE_DIR)/boreal/cli-overlay.json"
 	install -Dpm 0644 "$(ROOT_DIR)/data/id-equivalences.json" \
 		"$(USER_SHARE_DIR)/boreal/id-equivalences.json"
+	install -Dpm 0644 "$(ROOT_DIR)/data/vendor-apps.json" \
+		"$(USER_SHARE_DIR)/boreal/vendor-apps.json"
 	install -d -m 0755 "$(USER_SHARE_DIR)/boreal/curated.d"
 	find "$(ROOT_DIR)/data/curated.d" -maxdepth 1 -type f -name '*.yaml' \
 		-exec install -Dpm 0644 {} "$(USER_SHARE_DIR)/boreal/curated.d/" \;
@@ -207,7 +210,8 @@ uninstall-user:
 		"$(USER_SHARE_DIR)/icons/hicolor/scalable/apps/dev.boreal.Store.svg" \
 		"$(USER_SHARE_DIR)/icons/hicolor/symbolic/apps/dev.boreal.Store-symbolic.svg" \
 		"$(USER_SHARE_DIR)/boreal/cli-overlay.json" \
-		"$(USER_SHARE_DIR)/boreal/id-equivalences.json"
+		"$(USER_SHARE_DIR)/boreal/id-equivalences.json" \
+		"$(USER_SHARE_DIR)/boreal/vendor-apps.json"
 	rm -rf \
 		"$(USER_LIBEXEC)" \
 		"$(USER_SHARE_DIR)/boreal/vendor.d" \
@@ -239,6 +243,9 @@ validate-packaging:
 	@$(RPMSPEC) -q --qf '  %{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' "$(ROOT_DIR)/packaging/boreal.spec"
 	@echo "With --with qt subpackages (7):"
 	@$(RPMSPEC) --with qt -q --qf '  %{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' "$(ROOT_DIR)/packaging/boreal.spec"
+
+release-assets:
+	"$(ROOT_DIR)/scripts/build-release-assets.sh"
 
 verify-all:
 	"$(ROOT_DIR)/scripts/verify-all.sh"

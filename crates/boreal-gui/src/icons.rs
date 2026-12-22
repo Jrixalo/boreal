@@ -973,9 +973,8 @@ pub fn normalize_curated_icon(raw: Option<&str>) -> &'static str {
         return "boreal-featured-symbolic";
     };
     match name {
-        "boreal-featured-symbolic" | "boreal-sparkles-symbolic" | "starred-symbolic" => {
-            "boreal-featured-symbolic"
-        }
+        "boreal-featured-symbolic" | "starred-symbolic" => "boreal-featured-symbolic",
+        "boreal-sparkles-symbolic" => "boreal-sparkles-symbolic",
         "boreal-verified-symbolic" | "fedora-logo-icon" | "emblem-ok-symbolic" => {
             "boreal-verified-symbolic"
         }
@@ -1069,6 +1068,12 @@ pub fn app_kind_icon_and_tone_for_item(
     categories: &[String],
 ) -> (&'static str, &'static str) {
     let lower_id = canonical_id.to_ascii_lowercase();
+    if lower_id.contains("openai") || lower_id.contains("chatgpt") {
+        return ("boreal-sparkles-symbolic", "tile-tone-accent");
+    }
+    if lower_id.contains("antigravity") {
+        return ("boreal-cat-development-symbolic", "tile-tone-info");
+    }
     if lower_id.contains("langpack") || lower_id.contains("-l10n") || lower_id.contains("-i18n") {
         return ("boreal-globe-symbolic", "tile-tone-info");
     }

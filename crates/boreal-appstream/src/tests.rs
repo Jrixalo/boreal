@@ -702,7 +702,7 @@ pop_tier = 2
     // 3. curated.d/*.yaml
     let curated_dir = dir.join("curated.d");
     let tabs = load_curated_tabs_dir(&curated_dir).unwrap();
-    assert_eq!(tabs.len(), 5);
+    assert_eq!(tabs.len(), 6);
     let ids: Vec<&str> = tabs.iter().map(|t| t.id.as_str()).collect();
     assert_eq!(
         ids,
@@ -711,8 +711,19 @@ pop_tier = 2
             "fedora-picks",
             "creative",
             "dev-systems",
-            "privacy"
+            "privacy",
+            "ai-tools"
         ]
+    );
+    let ai_tab = tabs.iter().find(|t| t.id == "ai-tools").unwrap();
+    let vendor_section = ai_tab
+        .sections
+        .iter()
+        .find(|s| s.id == "vendor-ai")
+        .unwrap();
+    assert_eq!(
+        vendor_section.vendor_apps,
+        vec!["com.openai.ChatGPT", "com.google.Antigravity"]
     );
 
     // Ensure 100% Fedora Legal compliance (no non-free repo names anywhere in curated tabs)

@@ -5,6 +5,7 @@
 use crate::daemon_client::DaemonClient;
 use crate::perf::LaunchTarget;
 use crate::sudo_askpass::{SudoPromptHandle, attach_ui_prompt_loop};
+use crate::views::vendor_apps::{VendorApp, load_vendor_apps};
 use crate::views::widgets::{plain_action_row, plain_toast};
 use boreal_backends::{CoexistenceBackupEntry, CoexistenceBackupStore};
 use boreal_core::{
@@ -360,12 +361,15 @@ pub struct CuratedSection {
     pub apps: Vec<String>,
     #[serde(default)]
     pub cli_tools: Vec<String>,
+    #[serde(default)]
+    pub vendor_apps: Vec<String>,
 }
 
 /// Ordered candidate directories for curated storefront YAML tabs (highest precedence first).
 pub fn curated_search_dirs(paths: &BorealPaths) -> Vec<PathBuf> {
     let mut raw = Vec::new();
     raw.push(paths.config_dir.join("curated.d"));
+    raw.push(paths.data_dir.join("curated.d"));
     if let Some(base) = BaseDirs::new() {
         raw.push(base.config_dir().join("boreal/curated.d"));
     }
@@ -475,17 +479,19 @@ fn builtin_fallback_curated_tab() -> CuratedTab {
                 "org.keepassxc.KeePassXC".to_string(),
             ],
             cli_tools: Vec::new(),
+            vendor_apps: Vec::new(),
         }],
     }
 }
 
 /// Load curated CLI overlay metadata (`data/cli-overlay.json`) for instant CLI browsing.
 pub fn load_cli_overlay() -> Vec<CliOverlayEntry> {
-    let candidates = [
-        PathBuf::from("/usr/share/boreal/cli-overlay.json"),
-        PathBuf::from("data/cli-overlay.json"),
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/cli-overlay.json"),
-    ];
+    let mut candidates = vec![PathBuf::from("/usr/share/boreal/cli-overlay.json")];
+    if let Some(base) = BaseDirs::new() {
+        candidates.push(base.data_dir().join("boreal/cli-overlay.json"));
+    }
+    candidates.push(PathBuf::from("data/cli-overlay.json"));
+    candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/cli-overlay.json"));
     for p in candidates {
         if p.is_file()
             && let Ok(raw) = std::fs::read_to_string(&p)
@@ -494,7 +500,8 @@ pub fn load_cli_overlay() -> Vec<CliOverlayEntry> {
             return entries;
         }
     }
-    Vec::new()
+    const FALLBACK_CLI_OVERLAY_JSON: &str = include_str!("../../../data/cli-overlay.json");
+    serde_json::from_str(FALLBACK_CLI_OVERLAY_JSON).unwrap_or_default()
 }
 
 /// Lifecycle state for a background job shown in the persistent Activity Queue footer.
@@ -881,6 +888,7 @@ pub struct AppContext {
     pub home_cards: RefCell<Vec<HomeCardDto>>,
     pub curated_tabs: RefCell<Vec<CuratedTab>>,
     cli_overlay: OnceLock<Arc<Vec<CliOverlayEntry>>>,
+    vendor_apps: OnceLock<Arc<Vec<VendorApp>>>,
     pub host_profile: RefCell<Option<HostProfile>>,
     pub view_mode: Cell<ViewMode>,
     pub daemon_active: Cell<bool>,
@@ -946,6 +954,7 @@ impl AppContext {
             home_cards: RefCell::new(home_cards),
             curated_tabs: RefCell::new(curated_tabs),
             cli_overlay: OnceLock::new(),
+            vendor_apps: OnceLock::new(),
             host_profile: RefCell::new(None),
             view_mode: Cell::new(initial_mode),
             daemon_active: Cell::new(false),
@@ -1360,6 +1369,13 @@ impl AppContext {
     pub fn cli_overlay(&self) -> Arc<Vec<CliOverlayEntry>> {
         self.cli_overlay
             .get_or_init(|| Arc::new(load_cli_overlay()))
+            .clone()
+    }
+
+    /// Lazily load official vendor app definitions (ChatGPT, Google Antigravity, ...).
+    pub fn vendor_apps(&self) -> Arc<Vec<VendorApp>> {
+        self.vendor_apps
+            .get_or_init(|| Arc::new(load_vendor_apps(&self.paths)))
             .clone()
     }
 
@@ -1977,6 +1993,8 @@ pub fn primary_source_badge(source: &str) -> (&'static str, &'static str) {
         ("mise Runtime", "pill-info")
     } else if lower.contains("rpm") || lower.contains("fedora") || lower.contains("dnf") {
         ("Fedora RPM", "pill-tier1")
+    } else if lower.contains("vendor") {
+        ("Official Vendor", "pill-tier2")
     } else if lower.is_empty() || lower == "installed" || lower == "local" {
         ("Local Package", "pill-muted")
     } else {

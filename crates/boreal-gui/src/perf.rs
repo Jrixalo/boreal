@@ -77,6 +77,8 @@ pub enum LaunchTarget {
     Search(String),
     Blueprint(String),
     Sideload(PathBuf, SideloadKind),
+    Updates,
+    Installed,
 }
 
 /// Parsed startup configuration passed from `fn main()` into the GTK4 application shell.
@@ -187,6 +189,13 @@ pub fn classify_launch_target(raw: &str) -> LaunchTarget {
             if !target.is_empty() {
                 return LaunchTarget::Blueprint(target.to_string());
             }
+        }
+        let route = cleaned.trim_matches('/');
+        if route.eq_ignore_ascii_case("updates") {
+            return LaunchTarget::Updates;
+        }
+        if route.eq_ignore_ascii_case("installed") {
+            return LaunchTarget::Installed;
         }
         // Bare `boreal://org.mozilla.firefox` shorthand.
         if !cleaned.is_empty() && !cleaned.contains('/') {
@@ -399,6 +408,14 @@ mod tests {
         assert_eq!(
             classify_launch_target("boreal://blueprint/my%20workstation.yaml?v=1"),
             LaunchTarget::Blueprint("my workstation.yaml".to_string())
+        );
+        assert_eq!(
+            classify_launch_target("boreal://updates"),
+            LaunchTarget::Updates
+        );
+        assert_eq!(
+            classify_launch_target("boreal://installed/"),
+            LaunchTarget::Installed
         );
         assert_eq!(
             classify_launch_target("/home/user/Downloads/BambuStudio.AppImage"),

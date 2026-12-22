@@ -6,6 +6,37 @@
 
 ## 1. Getting Started
 
+### Installing Boreal
+
+There are two easy installation paths:
+
+**One-command user install (no root, recommended for most people):**
+
+```bash
+curl -fsSL https://github.com/Jrixalo/boreal/releases/latest/download/install.sh | bash
+export PATH="$HOME/.local/bin:$PATH"   # if ~/.local/bin is not already in PATH
+boreal sync
+boreal-gui
+```
+
+This downloads the latest prebuilt release bundle, verifies its SHA-256 checksum, and installs Boreal into `~/.local`. It can also install a specific version (`--version v0.3.0`), a custom prefix (`--prefix DIR`), or a manually downloaded tarball (`--bundle PATH`). Remove it cleanly with:
+
+```bash
+curl -fsSL https://github.com/Jrixalo/boreal/releases/latest/download/install.sh | bash -s -- --uninstall
+```
+
+**System RPM install (Fedora 45, recommended for Atomic systems and full privileged helper support):**
+
+Download the RPM set from the [GitHub release page](https://github.com/Jrixalo/boreal/releases/latest) and run:
+
+```bash
+sudo dnf install ./boreal-*.rpm
+```
+
+The RPM set includes the GTK4 storefront, zero-GTK CLI/TUI, `boreald` session daemon, curated data/locales, and privileged `boreal-helper` with SELinux policy. The optional `boreal-qt` KDE Plasma subpackage can be built with `rpmbuild --with qt`.
+
+### Interfaces
+
 Boreal gives you three synchronized interfaces backed by the exact same catalog and `boreald` session daemon:
 
 | Interface | Command | Best For |
@@ -71,6 +102,18 @@ boreal search --format=fuzzel "editor"
 boreal search --format=rofi "browser"
 boreal status --waybar-json
 ```
+
+### AI Tools & Official Vendor Downloads
+
+The **AI Tools** tab in Explore gathers AI apps in one friendly place:
+
+* **Official vendor downloads** — Cards for **ChatGPT** (OpenAI) and **Google Antigravity** (Google). These are proprietary apps not packaged in Fedora or Flathub, so Boreal clearly labels them as official vendor downloads and links only to the vendor's own HTTPS servers.
+  * **ChatGPT:** Choose **Download & Install** to download OpenAI's official Fedora `.rpm`, review its signature and scripts in Boreal's Sideload Inspector, and install it through the normal Polkit-authenticated flow.
+  * **Google Antigravity:** Choose **Open** for Google's official `.tar.gz` downloads or **Copy** for the official CLI installer command. Boreal never bundles or runs vendor scripts automatically.
+* **AI Chat & Local Assistants** — One-click Flathub installs such as Jan, LM Studio, Alpaca, GPT4All, ChatQT, KAIChat, Reins, and Moose.
+* **AI Coding & Agent Tools** — OpenCode plus curated Fedora CLI tools: Goose, Ollama, LLM, llama.cpp, and RamaLama. Search `chatgpt`, `openai`, `codex`, `antigravity`, or `google` in `Ctrl+K` to jump straight to the vendor cards.
+
+> Third-party names and trademarks belong to their respective owners. Boreal is not affiliated with OpenAI or Google and never redistributes their software.
 
 ---
 

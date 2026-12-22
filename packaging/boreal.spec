@@ -11,7 +11,7 @@
 %global selinux_module boreal_helper
 
 Name:           boreal
-Version:        0.2.0
+Version:        0.3.0
 Release:        %{?autorelease}%{!?autorelease:1%{?dist}}
 Summary:        Next-generation Fedora Linux app and program store (GTK4 / Libadwaita)
 
@@ -240,6 +240,8 @@ install -Dpm 0644 data/cli-overlay.json \
     %{buildroot}%{_datadir}/boreal/cli-overlay.json
 install -Dpm 0644 data/id-equivalences.json \
     %{buildroot}%{_datadir}/boreal/id-equivalences.json
+install -Dpm 0644 data/vendor-apps.json \
+    %{buildroot}%{_datadir}/boreal/vendor-apps.json
 install -d -m 0755 %{buildroot}%{_datadir}/boreal/curated.d
 install -d -m 0755 %{buildroot}%{_datadir}/boreal/remediation.d
 install -d -m 0755 %{buildroot}%{_datadir}/boreal/locales
@@ -345,6 +347,7 @@ fi
 %dir %{_datadir}/boreal
 %{_datadir}/boreal/cli-overlay.json
 %{_datadir}/boreal/id-equivalences.json
+%{_datadir}/boreal/vendor-apps.json
 %dir %{_datadir}/boreal/vendor.d
 %{_datadir}/boreal/vendor.d/fedora-workstation.toml
 %{_datadir}/boreal/vendor.d/fedora-atomic.toml
@@ -384,7 +387,9 @@ fi
 %endif
 
 %changelog
-%{?autochangelog}%{!?autochangelog:* Tue Dec 22 2026 Boreal Contributors <dev@boreal.dev> - 0.2.0-1
+%{?autochangelog}%{!?autochangelog:* Tue Dec 22 2026 Boreal Contributors <dev@boreal.dev> - 0.3.0-1
+- AI Tools hub with official ChatGPT and Google Antigravity vendor cards, curated AI chat assistants and CLI agents, ChatGPT verified RPM download, desktop action routing fix, user-install discovery fix, and easy install docs/assets.
+* Tue Dec 22 2026 Boreal Contributors <dev@boreal.dev> - 0.2.0-1
 - Categories Bento showcase with bespoke light/dark vector artwork, drill-down sorting, search relevance floor, Preferences refresh, native sudo askpass, and modal/theme polish.
 * Tue Dec 22 2026 Boreal Contributors <dev@boreal.dev> - 0.1.0-1
 - Initial Fedora 45 unvendored multi-subpackage specification with Fluent locales and optional boreal-qt.}

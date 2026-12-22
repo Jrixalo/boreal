@@ -159,6 +159,8 @@ RUN set -eux; \
         /out/usr/share/boreal/cli-overlay.json; \
     install -Dpm 0644 data/id-equivalences.json \
         /out/usr/share/boreal/id-equivalences.json; \
+    install -Dpm 0644 data/vendor-apps.json \
+        /out/usr/share/boreal/vendor-apps.json; \
     install -d -m 0755 /out/usr/share/boreal/curated.d /out/usr/share/boreal/remediation.d; \
     find data/curated.d -maxdepth 1 -type f -name '*.yaml' \
         -exec install -Dpm 0644 {} /out/usr/share/boreal/curated.d/ \;; \
