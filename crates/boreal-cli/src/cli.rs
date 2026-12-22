@@ -569,8 +569,8 @@ pub struct HistoryArgs {
 
 #[derive(Debug, Clone, Args)]
 pub struct UndoArgs {
-    /// Historical DNF5 transaction ID from `boreal history`.
-    pub tx_id: u64,
+    /// Transaction ID from `boreal history` (numeric DNF5 history ID).
+    pub tx_id: String,
 }
 
 #[derive(Debug, Clone, Args)]

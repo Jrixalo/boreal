@@ -75,7 +75,7 @@ pub async fn dispatch(cli: &Cli) -> Result<BorealExitCode> {
         Command::Storage(_) => cmd_storage(cli, &paths, &palette).await,
         Command::Clean(args) => cmd_clean(cli, &paths, &palette, args).await,
         Command::History(args) => cmd_history(cli, &paths, &palette, args).await,
-        Command::Undo(args) => cmd_undo(cli, &palette, args).await,
+        Command::Undo(args) => cmd_undo(cli, &paths, &palette, args).await,
         Command::Blueprint(args) => cmd_blueprint(cli, &paths, &palette, args).await,
         Command::Doctor => cmd_doctor(cli, &paths, &palette).await,
         Command::Status(args) => cmd_status(cli, &paths, &palette, args).await,
@@ -3851,8 +3851,16 @@ async fn cmd_history(
         "ITEMS",
         "DESCRIPTION",
     ];
-    let table_rows: Vec<Vec<String>> = rows
-        .iter()
+    let table_rows = history_table_rows(&rows, palette);
+    print!("{}", render_table(&headers, &table_rows, palette));
+    Ok(BorealExitCode::Success)
+}
+
+pub(crate) fn history_table_rows(
+    rows: &[UnifiedHistoryRow],
+    palette: &Palette,
+) -> Vec<Vec<String>> {
+    rows.iter()
         .map(|r| {
             let st = match r.status.to_ascii_lowercase().as_str() {
                 "ok" | "committed" | "done" => palette.green(&r.status),
@@ -3860,7 +3868,7 @@ async fn cmd_history(
                 _ => palette.yellow(&r.status),
             };
             vec![
-                truncate_ellipsis(&r.id, 14),
+                r.id.clone(),
                 r.source.clone(),
                 format_timestamp(r.timestamp),
                 st,
@@ -3868,14 +3876,48 @@ async fn cmd_history(
                 truncate_ellipsis(&r.description, 52),
             ]
         })
-        .collect();
-    print!("{}", render_table(&headers, &table_rows, palette));
-    Ok(BorealExitCode::Success)
+        .collect()
 }
 
-async fn cmd_undo(cli: &Cli, palette: &Palette, args: &UndoArgs) -> Result<BorealExitCode> {
+/// Resolve a `boreal history` transaction ID to a numeric DNF5 history ID.
+///
+/// Boreal journal IDs (`gui-*`) are accepted by the CLI parser and reported with a clear
+/// explanation instead of clap's `invalid digit found in string`; numeric IDs proceed to DNF5.
+pub(crate) fn resolve_undo_history_id(tx_id: &str, paths: &BorealPaths) -> Result<u64> {
+    let tx_id = tx_id.trim();
+    if let Ok(id) = tx_id.parse::<u64>() {
+        return Ok(id);
+    }
+    let state =
+        StateDb::open(paths).map_err(|e| anyhow!("cannot open Boreal transaction journal: {e}"))?;
+    if let Some(tx) = state.get_tx(tx_id)? {
+        let hint = if tx.backend.eq_ignore_ascii_case("dnf5") {
+            " If DNF5 recorded this operation, its numeric ID is listed as a `dnf5` row in `boreal history` (or via `dnf5 history list`)."
+        } else {
+            ""
+        };
+        bail!(
+            "transaction '{tx_id}' is a Boreal {} journal entry ({} {}, state: {}); `boreal undo` only supports numeric DNF5 history IDs.{hint}",
+            tx.backend,
+            tx.operation,
+            tx.targets_json,
+            tx.state.as_str()
+        );
+    }
+    bail!(
+        "transaction '{tx_id}' is not a numeric DNF5 history ID and was not found in the Boreal transaction journal (run `boreal history` to list transactions)"
+    );
+}
+
+async fn cmd_undo(
+    cli: &Cli,
+    paths: &BorealPaths,
+    palette: &Palette,
+    args: &UndoArgs,
+) -> Result<BorealExitCode> {
+    let history_id = resolve_undo_history_id(&args.tx_id, paths)?;
     let dnf = Dnf5Backend::new();
-    let plan = dnf.plan_undo(args.tx_id).await?;
+    let plan = dnf.plan_undo(history_id).await?;
 
     if emit_if_structured(&plan, cli.json, cli.yaml)? {
         return Ok(match plan.feasibility {

@@ -4,9 +4,10 @@ use crate::cli::*;
 use crate::commands::{
     StoreStatusReport, UnifiedHistoryRow, cmd_migrate_with_backend, cmd_perms_with_backend,
     cmd_snapshot_with_backend, collect_live_blueprint_and_state_with_flatpak, dispatch,
-    evaluate_blueprint_yaml, format_info_binaries, format_waybar_payload, hydrate_app_bundle,
-    inspect_rpm_file, local_file_install_error, plan_remove_fallback_target, resolve_app_bundle,
-    resolve_installed_pin_version, resolve_migration_endpoints, update_check_exit_code,
+    evaluate_blueprint_yaml, format_info_binaries, format_waybar_payload, history_table_rows,
+    hydrate_app_bundle, inspect_rpm_file, local_file_install_error, plan_remove_fallback_target,
+    resolve_app_bundle, resolve_installed_pin_version, resolve_migration_endpoints,
+    resolve_undo_history_id, update_check_exit_code,
 };
 use crate::format::*;
 use crate::tui::{ActiveOverlay, AppState, TuiFilter, TuiTab, handle_key_event, render_frame};
@@ -19,7 +20,7 @@ use boreal_core::{
     AntiFeature, AppKind, AppRecord, BinaryRecord, Blueprint, BlueprintApp, BlueprintCliTool,
     BlueprintPermissions, BlueprintProfile, BorealPaths, CatalogBuilder, CatalogDb, HostMode,
     InstallScope, PackageRecord, PermissionEntry, SearchEngine, SourceKind, StateDb, TrustTier,
-    UpdateLane, normalize_search_key, source_bits,
+    TxRecord, TxState, UpdateLane, normalize_search_key, source_bits,
 };
 use clap::Parser;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
@@ -2265,6 +2266,70 @@ fn extract_migrate_args(cli: &Cli) -> &MigrateArgs {
         Command::Migrate(args) => args,
         _ => panic!("expected migrate command"),
     }
+}
+
+#[test]
+fn undo_accepts_history_ids_and_reports_journal_entries_without_truncation() {
+    let tmp = TestTempDir::new("undo-ids");
+    let paths = BorealPaths::from_root(&tmp.path);
+    let state = StateDb::open(&paths).unwrap();
+    let tx_id = "gui-1797965680873-8";
+    state
+        .enqueue_tx(&TxRecord {
+            tx_id: tx_id.to_string(),
+            created_at: 1,
+            updated_at: 1,
+            priority: 0,
+            state: TxState::Committed,
+            phase_cancellable: false,
+            backend: "dnf5".to_string(),
+            operation: "install".to_string(),
+            scope: InstallScope::System,
+            lane: UpdateLane::Lane1Live,
+            targets_json: "[\"goose\"]".to_string(),
+            resolved_plan_json: None,
+            pre_snapshot_ref: None,
+            progress_pct: 100.0,
+            bytes_done: 0,
+            bytes_total: 0,
+            retry_count: 0,
+            error_code: None,
+            error_detail: None,
+            boot_id: "test-boot".to_string(),
+        })
+        .unwrap();
+
+    let err = resolve_undo_history_id(tx_id, &paths)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("only supports numeric DNF5 history IDs"),
+        "{err}"
+    );
+    assert!(err.contains(tx_id), "{err}");
+    assert!(err.contains("dnf5"), "{err}");
+
+    let err = resolve_undo_history_id("gui-unknown-id", &paths)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("not found in the Boreal transaction journal"),
+        "{err}"
+    );
+
+    assert_eq!(resolve_undo_history_id("58", &paths).unwrap(), 58);
+
+    // History table must print the full ID so it can be pasted into `undo`.
+    let rows = vec![UnifiedHistoryRow {
+        source: "boreal:dnf5".to_string(),
+        id: tx_id.to_string(),
+        timestamp: 1,
+        status: "committed".to_string(),
+        description: "install [\"goose\"]".to_string(),
+        items_count: 1,
+    }];
+    let table = history_table_rows(&rows, &Palette::plain());
+    assert_eq!(table[0][0], tx_id);
 }
 
 #[tokio::test]
