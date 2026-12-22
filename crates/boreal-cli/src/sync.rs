@@ -12,11 +12,13 @@ use boreal_appstream::{
 use boreal_backends::{
     Dnf5Backend, FlatpakBackend, HostProbe, InstalledFlatpakRef, RpmListOptions, StreamedRpmPackage,
 };
+use boreal_core::trust::is_fedora_official_rpm_origin;
 use boreal_core::{
     AntiFeatureInput, AppKind, AppRecord, BinaryRecord, BorealPaths, CatalogBuilder, CatalogDb,
     CliOverlayEntry, HostMode, IdentityMerger, InstallScope, PackageRecord, PermissionEntry,
     ProvenanceInput, SourceCandidate, SourceKind, SourcePolicyProfile, SyncStateRecord, TrustInput,
-    WaylandFitInput, assess_trust, is_foss_spdx, normalize_search_key, strip_desktop_suffix,
+    TrustTier, WaylandFitInput, assess_trust, is_foss_spdx, normalize_search_key,
+    strip_desktop_suffix,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -151,6 +153,74 @@ fn find_sibling_boreal_sync() -> Option<PathBuf> {
     None
 }
 
+/// Origin assigned to curated CLI overlay entries with no backing installed RPM.
+pub(crate) const CLI_OVERLAY_ORIGIN: &str = "cli-overlay";
+/// Non-Fedora origin fallback for a real installed RPM whose repository id is unknown.
+pub(crate) const UNKNOWN_RPM_ORIGIN: &str = "local";
+
+/// Provenance assigned to a curated CLI overlay source candidate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OverlayProvenance {
+    pub origin: String,
+    pub trust_tier: TrustTier,
+    pub is_verified: bool,
+    pub verify_method: Option<String>,
+    pub verify_detail: Option<String>,
+}
+
+/// Derive honest provenance for a curated CLI overlay entry.
+///
+/// `rpm_hit_origin` is `None` when no installed RPM matches the overlay entry, and
+/// `Some(origin)` when a matching RPM exists (empty when its repository id is unknown).
+/// Only real official Fedora RPM origins may receive Tier 1 Fedora Koji verification.
+pub(crate) fn overlay_provenance(rpm_hit_origin: Option<&str>) -> OverlayProvenance {
+    let Some(raw_origin) = rpm_hit_origin else {
+        return OverlayProvenance {
+            origin: CLI_OVERLAY_ORIGIN.to_string(),
+            trust_tier: TrustTier::Tier5UnverifiedLocal,
+            is_verified: false,
+            verify_method: None,
+            verify_detail: None,
+        };
+    };
+
+    let origin = raw_origin.trim();
+    if origin.is_empty() {
+        return OverlayProvenance {
+            origin: UNKNOWN_RPM_ORIGIN.to_string(),
+            trust_tier: TrustTier::Tier5UnverifiedLocal,
+            is_verified: false,
+            verify_method: None,
+            verify_detail: None,
+        };
+    }
+
+    if is_fedora_official_rpm_origin(origin) {
+        return OverlayProvenance {
+            origin: origin.to_string(),
+            trust_tier: TrustTier::Tier1OfficialOrVerifiedFoss,
+            is_verified: true,
+            verify_method: Some("fedora-official".to_string()),
+            verify_detail: Some("Fedora Koji".to_string()),
+        };
+    }
+
+    let (trust_tier, _) = boreal_core::classify_provenance(&ProvenanceInput {
+        source_kind: Some(SourceKind::Rpm),
+        origin,
+        is_gpg_signed: false,
+        signed_by_fedora_key: false,
+        ..Default::default()
+    });
+    OverlayProvenance {
+        origin: origin.to_string(),
+        trust_tier,
+        is_verified: false,
+        verify_method: None,
+        verify_detail: None,
+    }
+}
+
 /// Fast built-in AppStream + Flatpak + CLI overlay (+ optional RPM) sync into `CatalogBuilder`.
 pub async fn run_builtin_sync(paths: &BorealPaths, opts: &SyncOptions) -> Result<SyncReport> {
     let started = std::time::Instant::now();
@@ -160,9 +230,10 @@ pub async fn run_builtin_sync(paths: &BorealPaths, opts: &SyncOptions) -> Result
     let host = HostProbe::detect().await;
     let profile = match host.mode {
         HostMode::MutableFedora => SourcePolicyProfile::FedoraBalanced,
-        HostMode::AtomicRpmOstree | HostMode::AtomicBootc | HostMode::UniversalBlue => {
-            SourcePolicyProfile::AtomicDefault
-        }
+        HostMode::AtomicRpmOstree
+        | HostMode::AtomicBootc
+        | HostMode::UniversalBlue
+        | HostMode::Unsupported => SourcePolicyProfile::AtomicDefault,
     };
 
     let mut merger = IdentityMerger::new(profile);
@@ -366,10 +437,13 @@ pub async fn run_builtin_sync(paths: &BorealPaths, opts: &SyncOptions) -> Result
                 format!("{}-{}", p.version, p.release)
             }
         });
-        let origin = rpm_hit
-            .and_then(|p| p.from_repo_id.clone())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "fedora".to_string());
+        let OverlayProvenance {
+            origin,
+            trust_tier,
+            is_verified,
+            verify_method,
+            verify_detail,
+        } = overlay_provenance(rpm_hit.map(|p| p.from_repo_id.as_deref().unwrap_or("")));
 
         let mut binary_paths: Vec<(String, String)> = cli
             .binaries
@@ -426,10 +500,10 @@ pub async fn run_builtin_sync(paths: &BorealPaths, opts: &SyncOptions) -> Result
             homepage_url: cli.homepage.clone(),
             license_spdx: rpm_hit.and_then(|p| p.license.clone()),
             is_foss: true,
-            trust_tier: boreal_core::TrustTier::Tier1OfficialOrVerifiedFoss,
-            is_verified: true,
-            verify_method: Some("fedora-official".to_string()),
-            verify_detail: Some("Fedora Koji".to_string()),
+            trust_tier,
+            is_verified,
+            verify_method,
+            verify_detail,
             is_installed,
             installed_evr,
             available_evr: None,
@@ -644,7 +718,7 @@ pub async fn run_builtin_sync(paths: &BorealPaths, opts: &SyncOptions) -> Result
                     origin: &pc.origin,
                     license_spdx: pc.license_spdx.as_deref(),
                     signed_by_fedora_key: pc.source_kind == SourceKind::Rpm
-                        && pc.origin == "fedora",
+                        && is_fedora_official_rpm_origin(&pc.origin),
                     is_gpg_signed: true,
                     flathub_verified: pc.is_verified && pc.origin == "flathub",
                     flathub_verify_method: pc.verify_method.as_deref(),
@@ -793,10 +867,7 @@ fn component_to_candidate(
         license_spdx: comp.project_license.as_deref(),
         is_gpg_signed: true,
         signed_by_fedora_key: comp.source_kind == SourceKind::Rpm
-            && matches!(
-                comp.origin.as_str(),
-                "fedora" | "updates" | "updates-testing" | "fedora-cisco-openh264"
-            ),
+            && is_fedora_official_rpm_origin(&comp.origin),
         flathub_verified: comp.is_flathub_verified(),
         flathub_verify_method: verify_method.as_deref(),
         flathub_verify_detail: verify_detail.as_deref(),
@@ -813,8 +884,7 @@ fn component_to_candidate(
     };
     let (trust_tier, _) = boreal_core::classify_provenance(&prov_in);
     let is_verified = comp.is_flathub_verified()
-        || (comp.source_kind == SourceKind::Rpm
-            && matches!(comp.origin.as_str(), "fedora" | "updates"))
+        || (comp.source_kind == SourceKind::Rpm && is_fedora_official_rpm_origin(&comp.origin))
         || (comp.source_kind == SourceKind::Flatpak && comp.origin == "fedora");
 
     // Check installed state

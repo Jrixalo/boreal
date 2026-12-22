@@ -81,6 +81,7 @@ pub enum AppInstallBackend {
     Dnf5,
     Homebrew,
     AtomicDeferred,
+    UnsupportedDeferred,
 }
 
 impl AppInstallBackend {
@@ -90,6 +91,7 @@ impl AppInstallBackend {
             Self::Dnf5 => "dnf5",
             Self::Homebrew => "homebrew",
             Self::AtomicDeferred => "atomic-guidance",
+            Self::UnsupportedDeferred => "unsupported-guidance",
         }
     }
 }
@@ -471,10 +473,7 @@ pub fn build_convergence_plan(
 ) -> ConvergencePlan {
     let source_label = source.display_label();
     let origin = source.origin();
-    let is_atomic = matches!(
-        host.mode,
-        HostMode::AtomicRpmOstree | HostMode::AtomicBootc | HostMode::UniversalBlue
-    );
+    let is_atomic = host.mode.is_atomic();
 
     let mut security_warnings = drift.security_warnings.clone();
 
@@ -554,6 +553,18 @@ pub fn build_convergence_plan(
                 Some(format!(
                     "Atomic host ({:?}): avoiding automatic host RPM layering for '{}'",
                     host.mode, pkg_name
+                )),
+            )
+        } else if host.mode == HostMode::Unsupported {
+            (
+                AppInstallBackend::UnsupportedDeferred,
+                format!(
+                    "boreal install {} --source flathub (or use your distro package manager)",
+                    app.id
+                ),
+                Some(format!(
+                    "Non-Fedora host: RPM/dnf5 backend is unavailable for '{}'; use Flatpak, AppImage, Homebrew, or your distro package manager",
+                    pkg_name
                 )),
             )
         } else {
@@ -718,6 +729,33 @@ fn map_cli_tool_for_host(
     host: &HostProfile,
     is_atomic: bool,
 ) -> (CliInstallBackend, String, String) {
+    let requested = tool
+        .atomic_backend
+        .as_deref()
+        .map(|s| s.trim().to_ascii_lowercase());
+
+    if host.mode == HostMode::Unsupported {
+        // Non-Fedora host: never assume dnf5/RPM; prefer user-requested safe managers
+        // or Homebrew guidance.
+        return match requested.as_deref() {
+            Some("mise") => (
+                CliInstallBackend::Mise,
+                format!("mise use -g {}", tool.name),
+                "Non-Fedora host -> mise tool manager".to_string(),
+            ),
+            Some("distrobox") if host.has_distrobox => (
+                CliInstallBackend::Distrobox,
+                format!("distrobox enter -- sudo dnf5 install -y {}", tool.name),
+                "Non-Fedora host -> Distrobox container".to_string(),
+            ),
+            _ => (
+                CliInstallBackend::Homebrew,
+                format!("brew install {}", tool.name),
+                "Non-Fedora host -> Homebrew recommended (RPM/dnf5 unavailable)".to_string(),
+            ),
+        };
+    }
+
     if !is_atomic {
         return (
             CliInstallBackend::Dnf5,
@@ -727,11 +765,6 @@ fn map_cli_tool_for_host(
     }
 
     // Atomic Fedora (Silverblue / Kinoite / bootc / Universal Blue): honor `atomic_backend`!
-    let requested = tool
-        .atomic_backend
-        .as_deref()
-        .map(|s| s.trim().to_ascii_lowercase());
-
     match requested.as_deref() {
         Some("homebrew") | Some("brew") => (
             CliInstallBackend::Homebrew,
@@ -1144,6 +1177,12 @@ async fn execute_convergence_plan(
             AppInstallBackend::AtomicDeferred => {
                 deferred.push(format!(
                     "Atomic host skipped RPM layering for '{}': {}",
+                    app.id, app.command_preview
+                ));
+            }
+            AppInstallBackend::UnsupportedDeferred => {
+                deferred.push(format!(
+                    "Non-Fedora host skipped RPM install for '{}': {}",
                     app.id, app.command_preview
                 ));
             }
@@ -1681,6 +1720,69 @@ apps:
         assert!(rendered.contains("EXPLICIT ADMIN CONFIRMATION REQUIRED"));
         assert!(rendered.contains("distrobox enter"));
         assert!(rendered.contains("brew install ripgrep"));
+    }
+
+    #[test]
+    fn maps_unsupported_non_fedora_host_without_rpm_assumptions() {
+        let bp = Blueprint {
+            schema_version: 1,
+            name: "Non-Fedora Host".to_string(),
+            profile: BlueprintProfile::default(),
+            repositories: BTreeMap::new(),
+            apps: vec![BlueprintApp {
+                id: "ripgrep".to_string(),
+                source: "fedora".to_string(),
+                scope: Some("system".to_string()),
+                verify_tier_min: None,
+                pin_commit: None,
+                permissions: BlueprintPermissions::default(),
+                addons: vec![],
+            }],
+            cli_tools: vec![
+                BlueprintCliTool {
+                    name: "ripgrep".to_string(),
+                    atomic_backend: Some("homebrew".to_string()),
+                },
+                BlueprintCliTool {
+                    name: "strace".to_string(),
+                    atomic_backend: None,
+                },
+            ],
+            appimages: vec![],
+        };
+        let drift = audit_drift(&bp, &LiveSystemState::default());
+        let unsupported_host = mock_host(HostMode::Unsupported, false, false);
+        let plan = build_convergence_plan(
+            &bp,
+            &BlueprintSource::LocalPath(PathBuf::from("non-fedora.yaml")),
+            &drift,
+            &unsupported_host,
+            None,
+            &[],
+            vec![],
+        );
+
+        assert_eq!(plan.host_mode, HostMode::Unsupported);
+        assert!(!plan.is_atomic);
+        assert!(
+            plan.app_installs
+                .iter()
+                .all(|a| a.backend == AppInstallBackend::UnsupportedDeferred),
+            "non-Fedora host must not schedule dnf5/rpm installs: {:?}",
+            plan.app_installs
+        );
+        assert!(
+            plan.app_installs
+                .iter()
+                .all(|a| !a.command_preview.contains("dnf5"))
+        );
+        assert!(
+            plan.cli_installs
+                .iter()
+                .all(|c| c.backend == CliInstallBackend::Homebrew),
+            "non-Fedora host CLI tools should prefer Homebrew: {:?}",
+            plan.cli_installs
+        );
     }
 
     #[tokio::test]

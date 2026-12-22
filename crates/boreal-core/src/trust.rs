@@ -33,6 +33,12 @@ const FEDORA_OFFICIAL_RPM_ORIGINS: &[&str] = &[
 
 const FEDORA_OFFICIAL_FLATPAK_ORIGINS: &[&str] = &["fedora", "fedora-testing"];
 
+/// Return true when `origin` is an official Fedora RPM repository identifier.
+pub fn is_fedora_official_rpm_origin(origin: &str) -> bool {
+    let origin_lc = origin.trim().to_ascii_lowercase();
+    !origin_lc.is_empty() && FEDORA_OFFICIAL_RPM_ORIGINS.iter().any(|&o| o == origin_lc)
+}
+
 /// Machine-verified inputs for Pillar 1 Provenance classification.
 #[derive(Debug, Clone, Default)]
 pub struct ProvenanceInput<'a> {
@@ -131,12 +137,19 @@ pub fn classify_provenance(input: &ProvenanceInput<'_>) -> (TrustTier, String) {
     let origin_lc = input.origin.trim().to_ascii_lowercase();
     let foss = input.license_spdx.map(is_foss_spdx).unwrap_or(false);
 
+    // Boreal-curated CLI overlay metadata has no verified Fedora or host package provenance.
+    if source_kind == SourceKind::Rpm && origin_lc == "cli-overlay" {
+        return (
+            TrustTier::Tier5UnverifiedLocal,
+            "Boreal-curated CLI metadata; no verified Fedora or host package provenance"
+                .to_string(),
+        );
+    }
+
     // Tier 1A: Fedora Official Koji-signed packages or Fedora OCI Flatpaks.
     match source_kind {
         SourceKind::Rpm | SourceKind::RpmOstree | SourceKind::Bootc => {
-            if input.signed_by_fedora_key
-                && FEDORA_OFFICIAL_RPM_ORIGINS.iter().any(|&o| o == origin_lc)
-            {
+            if input.signed_by_fedora_key && is_fedora_official_rpm_origin(&origin_lc) {
                 return (
                     TrustTier::Tier1OfficialOrVerifiedFoss,
                     format!(
@@ -1059,5 +1072,31 @@ mod tests {
             classify_provenance(&opaque_direct).0,
             TrustTier::Tier2VerifiedUpstreamBinary
         );
+    }
+
+    #[test]
+    fn cli_overlay_origin_is_never_fedora_verified() {
+        assert!(is_fedora_official_rpm_origin("fedora"));
+        assert!(is_fedora_official_rpm_origin("updates-testing"));
+        assert!(!is_fedora_official_rpm_origin("cli-overlay"));
+        assert!(!is_fedora_official_rpm_origin("local"));
+        assert!(!is_fedora_official_rpm_origin(""));
+
+        // Even if a caller supplies Fedora-signing flags, curated overlay metadata
+        // must remain Tier 5 with an honest curated-metadata reason.
+        let curated = ProvenanceInput {
+            source_kind: Some(SourceKind::Rpm),
+            origin: "cli-overlay",
+            license_spdx: Some("GPL-3.0-or-later"),
+            is_gpg_signed: true,
+            signed_by_fedora_key: true,
+            has_public_manifest: true,
+            ..Default::default()
+        };
+        let (tier, reason) = classify_provenance(&curated);
+        assert_eq!(tier, TrustTier::Tier5UnverifiedLocal);
+        assert!(reason.contains("Boreal-curated CLI metadata"));
+        assert!(!reason.contains("Fedora Koji"));
+        assert!(!reason.contains("signed with Fedora"));
     }
 }

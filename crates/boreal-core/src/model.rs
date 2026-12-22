@@ -401,6 +401,23 @@ pub enum HostMode {
     AtomicRpmOstree,
     AtomicBootc,
     UniversalBlue,
+    /// Non-Fedora host: RPM/dnf5, SELinux and Atomic OSTree/bootc features are unsupported.
+    Unsupported,
+}
+
+impl HostMode {
+    /// Whether this host is a Fedora Atomic-family host supporting OS deployments.
+    pub fn is_atomic(self) -> bool {
+        matches!(
+            self,
+            Self::AtomicRpmOstree | Self::AtomicBootc | Self::UniversalBlue
+        )
+    }
+
+    /// Whether this host is a recognised Fedora-family mode (mutable or atomic).
+    pub fn is_fedora_family(self) -> bool {
+        !matches!(self, Self::Unsupported)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

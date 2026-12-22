@@ -215,8 +215,14 @@ impl SearchEngine {
         });
         // Search queries rerank at most 200 prelim candidates (speed), but browse /
         // category queries must hydrate the full requested page set or large buckets
-        // (988 games) silently lose most of their apps before ranking.
-        let stage4_cap = if parsed.free_norm.is_empty() {
+        // (988 games) silently lose most of their apps before ranking. Browse queries
+        // with Stage 4-only filters (strict sandbox / Wayland fit) must hydrate every
+        // SQL-matching candidate because rejected rows cannot be backfilled.
+        let post_filtered_browse =
+            parsed.free_norm.is_empty() && (filters.strict_sandbox_only || filters.wayland_only);
+        let stage4_cap = if post_filtered_browse {
+            usize::MAX
+        } else if parsed.free_norm.is_empty() {
             limit.max(STAGE4_CANDIDATE_CAP)
         } else {
             STAGE4_CANDIDATE_CAP
@@ -425,6 +431,8 @@ impl SearchEngine {
         }
         if filters.verified_only || parsed.verified == Some(true) {
             sql.push_str(" AND is_verified = 1");
+        } else if parsed.verified == Some(false) {
+            sql.push_str(" AND is_verified = 0");
         }
         if filters.foss_only {
             sql.push_str(" AND is_foss = 1");
@@ -460,6 +468,22 @@ impl SearchEngine {
                 params_vec.push(Value::Text(format!("%|{}|%", cat.to_ascii_lowercase())));
             }
         }
+        if let Some(ref origin) = filters.source_origin {
+            // Apply the origin filter before LIMIT so a browse query does not truncate
+            // to popular apps from other origins and lose its whole page in Stage 4.
+            sql.push_str(
+                " AND EXISTS (SELECT 1 FROM packages p \
+                 WHERE p.app_id = apps.app_id AND LOWER(p.origin) = ?)",
+            );
+            params_vec.push(Value::Text(origin.to_ascii_lowercase()));
+        }
+        if filters.zero_anti_features {
+            // Exclude anti-featured apps before LIMIT; Stage 4 still re-checks.
+            sql.push_str(
+                " AND NOT EXISTS (SELECT 1 FROM app_anti_features af \
+                 WHERE af.app_id = apps.app_id)",
+            );
+        }
         // Browse recall must cover the whole requested page set; a hard 200 cap here
         // silently hid most of a category (e.g. 970 games) behind the tile count.
         let recall_limit = if filters.limit == 0 {
@@ -467,10 +491,17 @@ impl SearchEngine {
         } else {
             filters.limit
         };
-        sql.push_str(&format!(
-            " ORDER BY popularity_score DESC, app_id ASC LIMIT {}",
-            recall_limit.max(1)
-        ));
+        if filters.strict_sandbox_only || filters.wayland_only {
+            // Confinement / Wayland classification happens in Stage 4 over hydrated
+            // permissions, so a SQL LIMIT could discard every matching row before the
+            // filter runs. Recall all SQL-matching apps and let Stage 4 filter and rank.
+            sql.push_str(" ORDER BY popularity_score DESC, app_id ASC");
+        } else {
+            sql.push_str(&format!(
+                " ORDER BY popularity_score DESC, app_id ASC LIMIT {}",
+                recall_limit.max(1)
+            ));
+        }
 
         let mut stmt = db.connection().prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(params_vec), |r| {
@@ -1572,6 +1603,27 @@ mod tests {
         }
     }
 
+    fn insert_browse_app(
+        b: &mut CatalogBuilder,
+        canonical_id: &str,
+        pop: f64,
+        source_kind: SourceKind,
+        origin: &str,
+    ) -> (i64, i64) {
+        let app = make_test_app(
+            canonical_id,
+            canonical_id,
+            AppKind::Desktop,
+            "Browse regression test app",
+            pop,
+        );
+        let app_id = b.insert_app(&app).unwrap();
+        let pkg_id = b
+            .insert_package(&make_pkg(app_id, source_kind, origin, canonical_id))
+            .unwrap();
+        (app_id, pkg_id)
+    }
+
     #[test]
     fn parses_all_search_operators() {
         let p = ParsedQuery::parse(
@@ -1984,5 +2036,236 @@ mod tests {
             avg_ms < 10.0,
             "expected average hybrid search latency <10ms, got {avg_ms:.2}ms"
         );
+    }
+
+    #[test]
+    fn browse_source_origin_filter_applies_before_limit() {
+        let tmp = TempDir::new().unwrap();
+        let paths = BorealPaths::from_root(tmp.path());
+        let mut b = CatalogBuilder::begin(&paths).unwrap();
+
+        // Most popular apps belong to other origins and would fill a LIMIT-5 window.
+        for i in 0..10 {
+            let cid = format!("org.example.rpm.{i}");
+            let app = make_test_app(
+                &cid,
+                &format!("Rpm App {i}"),
+                AppKind::Desktop,
+                "Popular app from fedora",
+                100.0 - f64::from(i),
+            );
+            let id = b.insert_app(&app).unwrap();
+            b.insert_package(&make_pkg(id, SourceKind::Rpm, "fedora", &cid))
+                .unwrap();
+        }
+        // Less popular Flathub apps must still fill the requested page of 5.
+        for i in 0..7 {
+            let cid = format!("org.example.flathub.{i}");
+            let app = make_test_app(
+                &cid,
+                &format!("Flathub App {i}"),
+                AppKind::Desktop,
+                "Less popular app from flathub",
+                10.0 - f64::from(i),
+            );
+            let id = b.insert_app(&app).unwrap();
+            b.insert_package(&make_pkg(id, SourceKind::Flatpak, "flathub", &cid))
+                .unwrap();
+        }
+        b.finish().unwrap();
+
+        let db = CatalogDb::open_current(&paths).unwrap();
+        let engine = SearchEngine::new();
+
+        let filters = SearchFilters {
+            source_origin: Some("FlatHub".to_string()),
+            limit: 5,
+            ..Default::default()
+        };
+        let hits = engine.search(&db, "", &filters).unwrap();
+        assert_eq!(
+            hits.len(),
+            5,
+            "expected a full page of flathub browse results, got {:?}",
+            hits.iter().map(|h| &h.canonical_id).collect::<Vec<_>>()
+        );
+        assert!(
+            hits.iter()
+                .all(|h| h.canonical_id.starts_with("org.example.flathub.")),
+            "non-flathub app leaked: {:?}",
+            hits.iter().map(|h| &h.canonical_id).collect::<Vec<_>>()
+        );
+        assert_eq!(hits[0].canonical_id, "org.example.flathub.0");
+
+        // Category LIKE placeholders are bound before the origin placeholder.
+        let cat_filters = SearchFilters {
+            source_origin: Some("flathub".to_string()),
+            category: Some("system".to_string()),
+            limit: 5,
+            ..Default::default()
+        };
+        let cat_hits = engine.search(&db, "", &cat_filters).unwrap();
+        assert_eq!(
+            cat_hits.len(),
+            5,
+            "expected category + origin browse page, got {:?}",
+            cat_hits.iter().map(|h| &h.canonical_id).collect::<Vec<_>>()
+        );
+        assert!(
+            cat_hits
+                .iter()
+                .all(|h| h.canonical_id.starts_with("org.example.flathub.")),
+            "category + origin browse returned wrong origin: {:?}",
+            cat_hits.iter().map(|h| &h.canonical_id).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn browse_zero_anti_features_filter_applies_before_limit() {
+        let tmp = TempDir::new().unwrap();
+        let paths = BorealPaths::from_root(tmp.path());
+        let mut b = CatalogBuilder::begin(&paths).unwrap();
+
+        // High-popularity apps carry an anti-feature and must not consume the page.
+        for i in 0..10 {
+            let cid = format!("org.example.noisy.{i}");
+            let app = make_test_app(
+                &cid,
+                &format!("Noisy App {i}"),
+                AppKind::Desktop,
+                "App with an anti-feature",
+                100.0 - f64::from(i),
+            );
+            let id = b.insert_app(&app).unwrap();
+            let pkg_id = b
+                .insert_package(&make_pkg(id, SourceKind::Flatpak, "flathub", &cid))
+                .unwrap();
+            b.insert_anti_feature(
+                id,
+                Some(pkg_id),
+                &AntiFeature {
+                    code: "PROPRIETARY_LICENSE".to_string(),
+                    severity: "warn".to_string(),
+                    evidence_url: None,
+                    detail: "Proprietary".to_string(),
+                },
+                1000,
+            )
+            .unwrap();
+        }
+        for i in 0..7 {
+            let cid = format!("org.example.clean.{i}");
+            insert_browse_app(
+                &mut b,
+                &cid,
+                10.0 - f64::from(i),
+                SourceKind::Flatpak,
+                "flathub",
+            );
+        }
+        b.finish().unwrap();
+
+        let db = CatalogDb::open_current(&paths).unwrap();
+        let engine = SearchEngine::new();
+        let filters = SearchFilters {
+            zero_anti_features: true,
+            limit: 5,
+            ..Default::default()
+        };
+        let hits = engine.search(&db, "", &filters).unwrap();
+        assert_eq!(
+            hits.len(),
+            5,
+            "expected a full page of clean browse results, got {:?}",
+            hits.iter().map(|h| &h.canonical_id).collect::<Vec<_>>()
+        );
+        assert!(
+            hits.iter()
+                .all(|h| h.canonical_id.starts_with("org.example.clean.")),
+            "anti-feature app leaked: {:?}",
+            hits.iter().map(|h| &h.canonical_id).collect::<Vec<_>>()
+        );
+        assert_eq!(hits[0].canonical_id, "org.example.clean.0");
+    }
+
+    #[test]
+    fn browse_strict_sandbox_and_wayland_post_filters_scan_full_catalog() {
+        let tmp = TempDir::new().unwrap();
+        let paths = BorealPaths::from_root(tmp.path());
+        let mut b = CatalogBuilder::begin(&paths).unwrap();
+
+        // High-popularity RPM apps fail both strict-sandbox and Wayland post-filters.
+        for i in 0..10 {
+            let cid = format!("org.example.rpm.{i}");
+            insert_browse_app(
+                &mut b,
+                &cid,
+                100.0 - f64::from(i),
+                SourceKind::Rpm,
+                "fedora",
+            );
+        }
+        // Lower-popularity Flathub apps with only a Wayland socket pass both.
+        for i in 0..7 {
+            let cid = format!("org.example.wayland.{i}");
+            let (app_id, pkg_id) = insert_browse_app(
+                &mut b,
+                &cid,
+                10.0 - f64::from(i),
+                SourceKind::Flatpak,
+                "flathub",
+            );
+            b.insert_permission(
+                app_id,
+                Some(pkg_id),
+                &PermissionEntry {
+                    perm_category: "socket".to_string(),
+                    perm_target: "wayland".to_string(),
+                    access_mode: "allow".to_string(),
+                    risk_tier: "safe".to_string(),
+                    is_overridden: false,
+                    source: "static_manifest".to_string(),
+                },
+            )
+            .unwrap();
+        }
+        b.finish().unwrap();
+
+        let db = CatalogDb::open_current(&paths).unwrap();
+        let engine = SearchEngine::new();
+
+        for (label, filters) in [
+            (
+                "strict_sandbox_only",
+                SearchFilters {
+                    strict_sandbox_only: true,
+                    limit: 5,
+                    ..Default::default()
+                },
+            ),
+            (
+                "wayland_only",
+                SearchFilters {
+                    wayland_only: true,
+                    limit: 5,
+                    ..Default::default()
+                },
+            ),
+        ] {
+            let hits = engine.search(&db, "", &filters).unwrap();
+            assert_eq!(
+                hits.len(),
+                5,
+                "{label} expected a full page, got {:?}",
+                hits.iter().map(|h| &h.canonical_id).collect::<Vec<_>>()
+            );
+            assert!(
+                hits.iter()
+                    .all(|h| h.canonical_id.starts_with("org.example.wayland.")),
+                "{label} returned a non-matching app: {:?}",
+                hits.iter().map(|h| &h.canonical_id).collect::<Vec<_>>()
+            );
+            assert_eq!(hits[0].canonical_id, "org.example.wayland.0");
+        }
     }
 }

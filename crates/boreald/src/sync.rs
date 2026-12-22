@@ -38,11 +38,12 @@ use boreal_backends::dnf5::{
 use boreal_backends::flatpak::{
     EffectivePermissions, FlatpakBackend, FlatpakPaths, InstalledFlatpakRef,
 };
-use boreal_backends::host::HostProbe;
+use boreal_backends::host::{HostProbe, detect_host_mode_offline};
 use boreal_backends::traits::{RepoDescriptor, UpdateItem};
 use boreal_core::paths::{RPMDB_DIR, SESSION_BUS_NAME, SESSION_BUS_PATH};
 use boreal_core::trust::{
     AntiFeatureInput, ProvenanceInput, TrustInput, WaylandFitInput, assess_trust,
+    is_fedora_official_rpm_origin,
 };
 use boreal_core::{
     AdvisoryPackage, AdvisoryRecord, AntiFeature, AppKind, BorealPaths, CatalogBuilder, CatalogDb,
@@ -779,11 +780,9 @@ async fn run_sync_internal(
         (mode, false, false)
     } else if config.skip_rpm {
         // Fast host mode check without unnecessary D-Bus calls when skipping RPM.
-        let mode = if Path::new(boreal_core::paths::OSTREE_BOOTED_MARKER).exists() {
-            HostMode::AtomicRpmOstree
-        } else {
-            HostMode::MutableFedora
-        };
+        // Uses `/etc/os-release` + `/etc/fedora-release` so non-Fedora hosts do not
+        // claim `MutableFedora` (and skip RPM/Atomic paths).
+        let mode = detect_host_mode_offline();
         let has_brew = Path::new("/home/linuxbrew/.linuxbrew/bin/brew").is_file();
         (mode, false, has_brew)
     } else {
@@ -868,6 +867,7 @@ async fn run_sync_internal(
         HostMode::AtomicRpmOstree | HostMode::AtomicBootc | HostMode::UniversalBlue => {
             SourcePolicyProfile::AtomicDefault
         }
+        HostMode::Unsupported => SourcePolicyProfile::AtomicDefault,
     };
     let mut merger = IdentityMerger::new(policy_profile);
     for eq in curated.id_equivalences.entries() {
@@ -992,8 +992,8 @@ async fn run_sync_internal(
         candidate_extras.entry(key).or_insert(extra);
         candidates.push(cand);
 
-        // Include Homebrew secondary candidate on Atomic hosts or hosts with Homebrew installed.
-        if (has_homebrew || host_mode != HostMode::MutableFedora)
+        // Include Homebrew secondary candidate on Atomic or non-Fedora hosts, or hosts with Homebrew installed.
+        if (has_homebrew || host_mode.is_atomic() || host_mode == HostMode::Unsupported)
             && let Some(ref formula) = entry.homebrew
             && !formula.trim().is_empty()
         {
@@ -2701,6 +2701,11 @@ fn format_rpm_evr(pkg: &StreamedRpmPackage) -> String {
     }
 }
 
+/// Origin assigned to curated CLI overlay entries with no backing installed RPM.
+const CLI_OVERLAY_ORIGIN: &str = "cli-overlay";
+/// Non-Fedora origin fallback for a real RPM whose repository id is unknown/blank.
+const UNKNOWN_RPM_ORIGIN: &str = "local";
+
 fn effective_rpm_origin(pkg: &StreamedRpmPackage) -> String {
     if pkg.is_installed
         && let Some(ref from) = pkg.from_repo_id
@@ -2710,9 +2715,16 @@ fn effective_rpm_origin(pkg: &StreamedRpmPackage) -> String {
     }
     let clean = pkg.repo_id.trim_start_matches('@');
     if clean.is_empty() {
-        "fedora".to_string()
+        UNKNOWN_RPM_ORIGIN.to_string()
     } else {
         clean.to_string()
+    }
+}
+
+fn overlay_rpm_origin(rpm_info: Option<&RpmMergedInfo>) -> String {
+    match rpm_info {
+        Some(ri) => effective_rpm_origin(&ri.primary),
+        None => CLI_OVERLAY_ORIGIN.to_string(),
     }
 }
 
@@ -3267,9 +3279,7 @@ fn build_candidate_from_cli_overlay(
         }
     }
 
-    let origin = rpm_info
-        .map(|ri| effective_rpm_origin(&ri.primary))
-        .unwrap_or_else(|| "fedora".to_string());
+    let origin = overlay_rpm_origin(rpm_info);
     let repo_desc = repo_descriptors.get(&origin.to_ascii_lowercase());
     let license_spdx = rpm_info.and_then(|ri| ri.primary.license.clone());
     let rpm_lc = entry.rpm.to_ascii_lowercase();
@@ -3464,18 +3474,9 @@ fn assess_rpm_trust(
     cve_ids: &[String],
 ) -> TrustAssessment {
     let origin_lc = origin.to_ascii_lowercase();
-    let is_official = repo_desc.map(|r| r.is_official).unwrap_or_else(|| {
-        matches!(
-            origin_lc.as_str(),
-            "fedora"
-                | "updates"
-                | "updates-testing"
-                | "fedora-cisco-openh264"
-                | "fedora-modular"
-                | "updates-modular"
-                | "rawhide"
-        )
-    });
+    let is_official = repo_desc
+        .map(|r| r.is_official)
+        .unwrap_or_else(|| is_fedora_official_rpm_origin(&origin_lc));
     let gpgcheck = repo_desc.and_then(|r| r.gpgcheck).unwrap_or(true);
     let is_community_gpg = !is_official
         && gpgcheck
@@ -3980,6 +3981,7 @@ fn host_mode_str(mode: HostMode) -> &'static str {
         HostMode::AtomicRpmOstree => "atomic_rpm_ostree",
         HostMode::AtomicBootc => "atomic_bootc",
         HostMode::UniversalBlue => "universal_blue",
+        HostMode::Unsupported => "unsupported",
     }
 }
 
@@ -4639,5 +4641,110 @@ mod tests {
                 "expected top hit for '{query}' to contain '{expected_substr}', got '{top}'"
             );
         }
+    }
+
+    #[test]
+    fn overlay_only_cli_entries_are_not_fedora_verified() {
+        let entry = CliOverlayEntry {
+            rpm: "ripgrep".to_string(),
+            homebrew: Some("ripgrep".to_string()),
+            name: "ripgrep".to_string(),
+            binaries: vec!["rg".to_string()],
+            categories: vec!["Development".to_string()],
+            tags: vec!["search".to_string()],
+            summary: "Fast recursive search".to_string(),
+            homepage: None,
+            example: Some("rg foo".to_string()),
+            pop_tier: 1,
+        };
+
+        // No matching RPM => curated overlay metadata only, Tier 5, not Fedora verified.
+        let (cand, _) = build_candidate_from_cli_overlay(
+            &entry,
+            None,
+            None,
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+        );
+        assert_eq!(cand.origin, "cli-overlay");
+        assert_eq!(cand.trust_tier, TrustTier::Tier5UnverifiedLocal);
+        assert!(!cand.is_verified);
+        assert!(cand.verify_method.is_none());
+        assert!(cand.verify_detail.is_none());
+
+        let mock_rpm = StreamedRpmPackage {
+            name: "ripgrep".to_string(),
+            epoch: String::new(),
+            version: "14.1".to_string(),
+            release: "1.fc45".to_string(),
+            evr: "14.1-1.fc45".to_string(),
+            arch: "x86_64".to_string(),
+            repo_id: String::new(),
+            from_repo_id: None,
+            is_installed: true,
+            download_size: 0,
+            install_size: 0,
+            summary: String::new(),
+            url: None,
+            license: Some("MIT".to_string()),
+            source_rpm: None,
+            reason: "user".to_string(),
+            build_time: 0,
+            install_time: 0,
+            binary_paths: vec!["/usr/bin/rg".to_string()],
+            binary_names: vec!["rg".to_string()],
+            provides_shared_libs: false,
+        };
+
+        // Real RPM match with blank repository id => "local", never Fedora verified.
+        let merged_local = RpmMergedInfo {
+            primary: mock_rpm.clone(),
+            is_installed: true,
+            installed_evr: None,
+            available_evr: None,
+            has_update: false,
+        };
+        let (cand_local, _) = build_candidate_from_cli_overlay(
+            &entry,
+            Some(&merged_local),
+            None,
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+        );
+        assert_eq!(cand_local.origin, "local");
+        assert_ne!(
+            cand_local.trust_tier,
+            TrustTier::Tier1OfficialOrVerifiedFoss
+        );
+        assert!(!cand_local.is_verified);
+        assert!(cand_local.verify_method.is_none());
+        assert!(cand_local.verify_detail.is_none());
+
+        // Official Fedora origin remains Tier 1 verified.
+        let mut official_rpm = mock_rpm;
+        official_rpm.repo_id = "fedora".to_string();
+        let merged_official = RpmMergedInfo {
+            primary: official_rpm,
+            is_installed: true,
+            installed_evr: None,
+            available_evr: None,
+            has_update: false,
+        };
+        let (cand_official, _) = build_candidate_from_cli_overlay(
+            &entry,
+            Some(&merged_official),
+            None,
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+        );
+        assert_eq!(cand_official.origin, "fedora");
+        assert_eq!(
+            cand_official.trust_tier,
+            TrustTier::Tier1OfficialOrVerifiedFoss
+        );
+        assert!(cand_official.is_verified);
     }
 }

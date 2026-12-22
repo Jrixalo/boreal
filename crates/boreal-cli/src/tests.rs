@@ -1121,3 +1121,55 @@ fn tui_renders_all_seven_tabs_and_overlays_with_test_backend() {
     assert_eq!(rehydrated.binaries.len(), 1);
     assert_eq!(rehydrated.binaries[0].bin_name, "rg");
 }
+
+#[test]
+fn overlay_provenance_distinguishes_curated_metadata_from_fedora_rpms() {
+    use crate::sync::{CLI_OVERLAY_ORIGIN, overlay_provenance};
+
+    // Overlay-only entry (no installed/matching RPM): curated metadata, not Fedora.
+    let curated = overlay_provenance(None);
+    assert_eq!(curated.origin, CLI_OVERLAY_ORIGIN);
+    assert_eq!(curated.origin, "cli-overlay");
+    assert_eq!(curated.trust_tier, TrustTier::Tier5UnverifiedLocal);
+    assert!(!curated.is_verified);
+    assert_eq!(curated.verify_method, None);
+    assert_eq!(curated.verify_detail, None);
+
+    // Real installed RPM from an official Fedora repo keeps Tier 1 Fedora provenance.
+    let fedora = overlay_provenance(Some("fedora"));
+    assert_eq!(fedora.origin, "fedora");
+    assert_eq!(fedora.trust_tier, TrustTier::Tier1OfficialOrVerifiedFoss);
+    assert!(fedora.is_verified);
+    assert_eq!(fedora.verify_method.as_deref(), Some("fedora-official"));
+    assert_eq!(fedora.verify_detail.as_deref(), Some("Fedora Koji"));
+
+    let updates = overlay_provenance(Some("updates"));
+    assert_eq!(updates.origin, "updates");
+    assert_eq!(updates.trust_tier, TrustTier::Tier1OfficialOrVerifiedFoss);
+    assert!(updates.is_verified);
+
+    // Non-Fedora origins are never verified Fedora Koji packages.
+    let copr = overlay_provenance(Some("copr:copr.fedorainfracloud.org:user:pkg"));
+    assert_eq!(copr.origin, "copr:copr.fedorainfracloud.org:user:pkg");
+    assert_eq!(copr.trust_tier, TrustTier::Tier4UnreviewedThirdParty);
+    assert!(!copr.is_verified);
+    assert_eq!(copr.verify_method, None);
+    assert_eq!(copr.verify_detail, None);
+
+    let third_party = overlay_provenance(Some("some-third-party-repo"));
+    assert_eq!(third_party.origin, "some-third-party-repo");
+    assert_eq!(third_party.trust_tier, TrustTier::Tier5UnverifiedLocal);
+    assert!(!third_party.is_verified);
+    assert_eq!(third_party.verify_method, None);
+    assert_eq!(third_party.verify_detail, None);
+
+    // RPM hit with an unknown repository id falls back to a non-Fedora placeholder.
+    for blank in [Some(""), Some("   ")] {
+        let fallback = overlay_provenance(blank);
+        assert_eq!(fallback.origin, "local");
+        assert_eq!(fallback.trust_tier, TrustTier::Tier5UnverifiedLocal);
+        assert!(!fallback.is_verified);
+        assert_eq!(fallback.verify_method, None);
+        assert_eq!(fallback.verify_detail, None);
+    }
+}

@@ -112,7 +112,7 @@ pub fn build_cli_dev_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
         .host_profile
         .borrow()
         .as_ref()
-        .is_some_and(|h| h.mode != HostMode::MutableFedora);
+        .is_some_and(|h| h.mode.is_atomic());
     if is_atomic {
         outer.append(&jx_alert(
             "info",
@@ -1664,10 +1664,12 @@ async fn collect_live_blueprint_and_state_bg(paths: BorealPaths) -> (Blueprint, 
                             .to_string()
                     });
                 if cli_set.insert(tool_name.clone()) {
-                    let default_backend = if host.mode == HostMode::MutableFedora {
-                        "dnf5"
-                    } else {
-                        "homebrew"
+                    let default_backend = match host.mode {
+                        HostMode::MutableFedora => "dnf5",
+                        HostMode::AtomicRpmOstree
+                        | HostMode::AtomicBootc
+                        | HostMode::UniversalBlue
+                        | HostMode::Unsupported => "homebrew",
                     };
                     cli_tools.push(BlueprintCliTool {
                         name: tool_name,
@@ -1734,6 +1736,7 @@ async fn collect_live_blueprint_and_state_bg(paths: BorealPaths) -> (Blueprint, 
         HostMode::AtomicRpmOstree => "atomic-rpm-ostree",
         HostMode::AtomicBootc => "atomic-bootc",
         HostMode::UniversalBlue => "universal-blue",
+        HostMode::Unsupported => "unsupported",
     };
 
     let bp = Blueprint {

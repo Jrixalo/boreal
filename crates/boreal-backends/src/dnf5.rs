@@ -614,11 +614,21 @@ impl Dnf5Backend {
 
     /// Execute an async closure inside a serialized, ephemeral `DnfSessionGuard` that
     /// unconditionally calls `close_session()` on completion or error.
+    ///
+    /// Preflights `dnf5daemon` availability before touching D-Bus so non-Fedora hosts
+    /// (or Fedora hosts without `dnf5daemon-server`) get an actionable error instead of
+    /// a raw `org.rpm.dnf.v0.SessionManager.open_session failed`.
     pub async fn with_session<T, F, Fut>(&self, opts: OpenSessionOptions, f: F) -> Result<T>
     where
         F: FnOnce(DnfSessionHandle) -> Fut,
         Fut: Future<Output = Result<T>>,
     {
+        if let Err(message) = crate::host::check_rpm_backend_available(
+            crate::host::dnf5daemon_available().await,
+            crate::host::host_is_fedora_family(),
+        ) {
+            return Err(anyhow!(message));
+        }
         let _lock = self.session_mutex.lock().await;
         let conn = zbus::Connection::system()
             .await

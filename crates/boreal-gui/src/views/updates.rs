@@ -279,7 +279,7 @@ pub fn build_updates_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
                     .borrow()
                     .as_ref()
                     .map(|h| h.mode)
-                    .unwrap_or(HostMode::MutableFedora);
+                    .unwrap_or(HostMode::Unsupported);
                 let ctx_fast = ctx_weak.clone();
                 let stats_fast = stats_weak.clone();
                 let body_fast = body_weak.clone();
@@ -433,7 +433,7 @@ pub fn build_updates_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
                     }
 
                     // 4. Atomic OS deployments if running Silverblue/Kinoite/bootc/Universal Blue
-                    let atomic_status = if host.mode != HostMode::MutableFedora {
+                    let atomic_status = if host.mode.is_atomic() {
                         let prefer_bootc =
                             matches!(host.mode, HostMode::AtomicBootc | HostMode::UniversalBlue);
                         match AtomicBackend::new(prefer_bootc).status().await {
@@ -1011,9 +1011,7 @@ fn render_updates_snapshot(
         ));
 
         // Still show staged offline status or Atomic deployment timeline if present
-        if snap.offline_status.as_ref().is_some_and(|s| s.pending)
-            || snap.host_mode != HostMode::MutableFedora
-        {
+        if snap.offline_status.as_ref().is_some_and(|s| s.pending) || snap.host_mode.is_atomic() {
             let info_panel = gtk4::Box::builder()
                 .orientation(gtk4::Orientation::Vertical)
                 .spacing(12)
@@ -1032,7 +1030,7 @@ fn render_updates_snapshot(
                     )),
                 ));
             }
-            if snap.host_mode != HostMode::MutableFedora {
+            if snap.host_mode.is_atomic() {
                 append_atomic_deployments_group(&info_panel, &snap);
             }
             body.append(&info_panel);
@@ -1449,7 +1447,7 @@ fn render_updates_snapshot(
     }
 
     // Atomic bootc / rpm-ostree Deployments Timeline when running on an Atomic Fedora host
-    if snap.host_mode != HostMode::MutableFedora {
+    if snap.host_mode.is_atomic() {
         append_atomic_deployments_group(&lane2_card, &snap);
     }
 

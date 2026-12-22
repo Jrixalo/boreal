@@ -548,6 +548,7 @@ async fn load_live_state(paths: &BorealPaths, initial_tab: TuiTabArg) -> AppStat
         HostMode::AtomicRpmOstree => "Atomic · rpm-ostree",
         HostMode::AtomicBootc => "Atomic · bootc",
         HostMode::UniversalBlue => "Atomic · Universal Blue",
+        HostMode::Unsupported => "Unsupported (non-Fedora)",
     };
     let host_label = format!("{} {} · {mode_tag}", host.os_name, host.version_id);
 

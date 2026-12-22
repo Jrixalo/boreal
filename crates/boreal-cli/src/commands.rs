@@ -10,6 +10,9 @@ use boreal_backends::appimage::compute_file_sha256;
 use boreal_backends::dnf5::{
     DNF5_BUS_NAME, DNF5_IFACE_GOAL, DNF5_IFACE_RPM, OpenSessionOptions, SafeDnfConfigKey,
 };
+use boreal_backends::host::{
+    check_rpm_backend_available, dnf5_cli_available, host_is_fedora_family,
+};
 use boreal_backends::{
     AppImageBackend, AppImageIntegrateOptions, AtomicBackend, BackendBase, CatalogBackend,
     CoexistenceBackupEntry, CoexistenceBackupStore, CoexistenceManager, CoexistenceStatus,
@@ -796,10 +799,7 @@ async fn cmd_install(
     args: &InstallArgs,
 ) -> Result<BorealExitCode> {
     let host = HostProbe::detect().await;
-    let is_atomic = matches!(
-        host.mode,
-        HostMode::AtomicRpmOstree | HostMode::AtomicBootc | HostMode::UniversalBlue
-    );
+    let is_atomic = host.mode.is_atomic();
 
     // Resolve target against local catalog if synced; otherwise fall back to raw target heuristics
     let mut chosen_kind = if args
@@ -1083,6 +1083,11 @@ async fn cmd_install(
 /// Run `dnf5 <args...>` as root in CLI mode: directly when UID == 0, or via `sudo` inheriting
 /// the user's terminal (`sudo -A` automatically when stdin is not a TTY and `SUDO_ASKPASS` is set).
 pub(crate) async fn run_sudo_dnf5_cli(args: &[String]) -> Result<()> {
+    if let Err(message) = check_rpm_backend_available(dnf5_cli_available(), host_is_fedora_family())
+    {
+        return Err(anyhow!(message));
+    }
+
     let is_root = std::fs::read_to_string("/proc/self/status")
         .ok()
         .and_then(|s| {
@@ -2844,6 +2849,25 @@ async fn cmd_rollback(
 ) -> Result<BorealExitCode> {
     if args.os {
         let host = HostProbe::detect().await;
+        if host.mode == HostMode::Unsupported {
+            let message = "OS rollback is unsupported on non-Fedora hosts: this system has no \
+                           Atomic rpm-ostree/bootc deployment backend and no Fedora Btrfs Snapper \
+                           OS snapshot rollback. Use your distro's own snapshot tooling or \
+                           `boreal snapshot` for Flatpak app data.";
+            if emit_if_structured(
+                &serde_json::json!({
+                    "mode": "unsupported",
+                    "os_rollback_supported": false,
+                    "error": message,
+                }),
+                cli.json,
+                cli.yaml,
+            )? {
+                return Ok(BorealExitCode::Error);
+            }
+            eprintln!("{} {message}", palette.bold_yellow("UNSUPPORTED:"));
+            return Ok(BorealExitCode::Error);
+        }
         if host.mode == HostMode::MutableFedora {
             let layout = LayoutProbe::detect();
             if emit_if_structured(
@@ -3665,6 +3689,7 @@ pub async fn collect_live_blueprint_and_state(
         HostMode::AtomicRpmOstree => "atomic-rpm-ostree",
         HostMode::AtomicBootc => "atomic-bootc",
         HostMode::UniversalBlue => "universal-blue",
+        HostMode::Unsupported => "unsupported",
     };
 
     let bp = Blueprint {
@@ -3964,12 +3989,16 @@ async fn cmd_doctor(cli: &Cli, paths: &BorealPaths, palette: &Palette) -> Result
     println!("{}", palette.bold_cyan("BOREAL SYSTEM HEALTH DOCTOR"));
     println!();
 
+    let host_mode_label = match host.mode {
+        HostMode::Unsupported => "Unsupported (non-Fedora host)".to_string(),
+        mode => format!("{mode:?}"),
+    };
     let host_line = format!(
-        "{} {} ({}) · {:?} · {} ({})",
+        "{} {} ({}) · {} · {} ({})",
         host.os_name,
         host.version_id,
         host.arch,
-        host.mode,
+        host_mode_label,
         host.desktop,
         if host.is_wayland {
             "Wayland"
@@ -3977,7 +4006,20 @@ async fn cmd_doctor(cli: &Cli, paths: &BorealPaths, palette: &Palette) -> Result
             "X11/Headless"
         }
     );
-    print_check(palette, "OK", "Host Mode", &host_line);
+    let host_status = if host.mode == HostMode::Unsupported {
+        "WARN"
+    } else {
+        "OK"
+    };
+    print_check(palette, host_status, "Host Mode", &host_line);
+    if host.mode == HostMode::Unsupported {
+        print_check(
+            palette,
+            "WARN",
+            "Non-Fedora Host",
+            "RPM/dnf5, SELinux and Atomic features are unavailable on this host; Flatpak, fwupd firmware updates, AppImage and Homebrew still work.",
+        );
+    }
 
     let snap_line = match &host.snapshot_support {
         SystemSnapshotSupport::UnsafeSplitBoot {
