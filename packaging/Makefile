@@ -111,6 +111,7 @@ install-user:
 	install -Dpm 0755 "$(ROOT_DIR)/target/release/boreal" "$(USER_BIN_DIR)/boreal"
 	install -Dpm 0755 "$(ROOT_DIR)/target/release/boreald" "$(USER_LIBEXEC)/boreald"
 	install -Dpm 0755 "$(ROOT_DIR)/target/release/boreal-sync" "$(USER_LIBEXEC)/boreal-sync"
+	ln -sfn ../libexec/boreal/boreal-sync "$(USER_BIN_DIR)/boreal-sync"
 
 	@echo "==> Installing user systemd units & Session D-Bus activation..."
 	install -d -m 0755 "$(USER_SYSTEMD)" "$(USER_SHARE_DIR)/dbus-1/services"
@@ -198,6 +199,7 @@ uninstall-user:
 		"$(USER_BIN_DIR)/boreal-gui" \
 		"$(USER_BIN_DIR)/boreal" \
 		"$(USER_BIN_DIR)/boreal-qt" \
+		"$(USER_BIN_DIR)/boreal-sync" \
 		"$(USER_LIBEXEC)/boreald" \
 		"$(USER_LIBEXEC)/boreal-sync" \
 		"$(USER_SYSTEMD)/boreald.service" \

@@ -94,6 +94,7 @@ uninstall_boreal() {
         "$BIN_DIR/boreal-gui" \
         "$BIN_DIR/boreal" \
         "$BIN_DIR/boreal-qt" \
+        "$BIN_DIR/boreal-sync" \
         "$SYSTEMD_USER_DIR/boreald.service" \
         "$SYSTEMD_USER_DIR/boreal-sync.service" \
         "$SYSTEMD_USER_DIR/boreal-sync.timer" \
@@ -244,6 +245,7 @@ if [[ -x "$ROOT/bin/boreal-qt" ]]; then
 fi
 install -m 0755 "$ROOT/libexec/boreal/boreald" "$LIBEXEC_DIR/boreald"
 install -m 0755 "$ROOT/libexec/boreal/boreal-sync" "$LIBEXEC_DIR/boreal-sync"
+ln -sfn ../libexec/boreal/boreal-sync "$BIN_DIR/boreal-sync"
 
 cp -R "$ROOT/share/boreal/." "$SHARE_DIR/boreal/"
 install -m 0644 "$ROOT/share/metainfo/dev.boreal.Store.metainfo.xml" "$SHARE_DIR/metainfo/dev.boreal.Store.metainfo.xml"

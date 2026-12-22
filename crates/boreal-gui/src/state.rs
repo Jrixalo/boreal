@@ -1840,21 +1840,42 @@ async fn run_boreal_sync_process(paths: &BorealPaths) -> Result<Vec<String>, Str
     }
 }
 
-/// Locate the `boreal-sync` executable (sibling to current binary, `/usr/libexec/boreal-sync`, or `PATH`).
+/// Locate the `boreal-sync` executable (sibling, prefix `libexec/boreal`
+/// layout, `/usr/libexec` layouts, or `PATH`).
 pub fn find_boreal_sync_binary() -> PathBuf {
     if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
+        && let Some(found) = find_boreal_sync_near(&exe)
     {
-        let sibling = dir.join("boreal-sync");
-        if sibling.is_file() {
-            return sibling;
+        return found;
+    }
+    for candidate in [
+        PathBuf::from("/usr/libexec/boreal-sync"),
+        PathBuf::from("/usr/libexec/boreal/boreal-sync"),
+    ] {
+        if candidate.is_file() {
+            return candidate;
         }
     }
-    let libexec = PathBuf::from("/usr/libexec/boreal-sync");
-    if libexec.is_file() {
-        return libexec;
-    }
     PathBuf::from("boreal-sync")
+}
+
+/// Find `boreal-sync` relative to a GUI executable: first as a sibling, then in
+/// the installed prefix layout (`<prefix>/bin/boreal-gui` ->
+/// `<prefix>/libexec/boreal/boreal-sync`).
+fn find_boreal_sync_near(exe: &Path) -> Option<PathBuf> {
+    let dir = exe.parent()?;
+    let sibling = dir.join("boreal-sync");
+    if sibling.is_file() {
+        return Some(sibling);
+    }
+    let prefix = dir.parent()?;
+    for relative in ["libexec/boreal/boreal-sync", "libexec/boreal-sync"] {
+        let candidate = prefix.join(relative);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
 }
 
 // ==================== Pure Formatting & Badge Helpers ====================
@@ -2117,6 +2138,69 @@ mod tests {
             tabs.first().map(|t| t.title.as_str()),
             Some("Custom Live Tab")
         );
+    }
+
+    fn temp_sync_test_root(label: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let root =
+            std::env::temp_dir().join(format!("boreal-gui-{label}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&root).expect("mkdir temp root");
+        root
+    }
+
+    #[test]
+    fn find_boreal_sync_prefers_sibling_binary() {
+        let root = temp_sync_test_root("sync-sibling");
+        let bin_dir = root.join("bin");
+        let libexec_dir = root.join("libexec/boreal");
+        std::fs::create_dir_all(&bin_dir).expect("mkdir bin");
+        std::fs::create_dir_all(&libexec_dir).expect("mkdir libexec");
+        let exe = bin_dir.join("boreal-gui");
+        let sibling = bin_dir.join("boreal-sync");
+        let libexec = libexec_dir.join("boreal-sync");
+        std::fs::write(&exe, "").expect("write exe");
+        std::fs::write(&sibling, "").expect("write sibling");
+        std::fs::write(&libexec, "").expect("write libexec");
+
+        let found = find_boreal_sync_near(&exe);
+        let _ = std::fs::remove_dir_all(&root);
+
+        assert_eq!(found, Some(sibling));
+    }
+
+    #[test]
+    fn find_boreal_sync_finds_prefix_libexec_binary() {
+        let root = temp_sync_test_root("sync-libexec");
+        let bin_dir = root.join("bin");
+        let libexec_dir = root.join("libexec/boreal");
+        std::fs::create_dir_all(&bin_dir).expect("mkdir bin");
+        std::fs::create_dir_all(&libexec_dir).expect("mkdir libexec");
+        let exe = bin_dir.join("boreal-gui");
+        let libexec = libexec_dir.join("boreal-sync");
+        std::fs::write(&exe, "").expect("write exe");
+        std::fs::write(&libexec, "").expect("write libexec");
+
+        let found = find_boreal_sync_near(&exe);
+        let _ = std::fs::remove_dir_all(&root);
+
+        assert_eq!(found, Some(libexec));
+    }
+
+    #[test]
+    fn find_boreal_sync_near_returns_none_when_absent() {
+        let root = temp_sync_test_root("sync-none");
+        let bin_dir = root.join("bin");
+        std::fs::create_dir_all(&bin_dir).expect("mkdir bin");
+        let exe = bin_dir.join("boreal-gui");
+        std::fs::write(&exe, "").expect("write exe");
+
+        let found = find_boreal_sync_near(&exe);
+        let _ = std::fs::remove_dir_all(&root);
+
+        assert_eq!(found, None);
     }
 
     #[test]
