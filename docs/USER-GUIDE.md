@@ -35,6 +35,20 @@ sudo dnf install ./boreal-*.rpm
 
 The RPM set includes the GTK4 storefront, zero-GTK CLI/TUI, `boreald` session daemon, curated data/locales, and privileged `boreal-helper` with SELinux policy. The optional `boreal-qt` KDE Plasma subpackage can be built with `rpmbuild --with qt`.
 
+### Linux (non-Fedora) hosts
+
+The tarball and `install.sh` are cross-distro x86_64 installs for the Flatpak-centric workflow, so Boreal's GUI, CLI, and sync run on non-Fedora Linux distributions with the required tools. The system RPM package set is Fedora 45 only.
+
+| Works on non-Fedora (when the tools are present) | Fedora-only / unavailable |
+|---|---|
+| **Flatpak** — search, install, updates, and permissions via Flathub | **RPM / dnf5 backend** — `boreal install --source rpm` / `--source fedora`, dnf5 history and updates, offline upgrades |
+| **fwupd** — firmware checks and updates if fwupd is installed | **Atomic OS** — rpm-ostree / bootc deployments and rollback |
+| **AppImage** — sideloading with FUSE | **Privileged helpers** — `boreal-helper` and SELinux policy paths |
+| **CLI** — search, index, trust, doctor | |
+| **DevTools backends** — Homebrew, Distrobox, Toolbox, mise if installed separately | |
+
+On non-Fedora hosts, `boreal doctor` reports `Unsupported (non-Fedora host)` and explains what is unavailable, while Flatpak, fwupd, AppImage, and the other installed backends keep working.
+
 ### Interfaces
 
 Boreal gives you three synchronized interfaces backed by the exact same catalog and `boreald` session daemon:

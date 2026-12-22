@@ -121,7 +121,7 @@ Most Linux app stores either feel sluggish, keep heavy processes running in the 
 
 ## 🚀 Install on Fedora
 
-Choose the option that fits you — **no build tools required** for the release installs.
+Choose the option that fits you — **no build tools required** for the release installs. The user install also works on non-Fedora Linux distributions for the Flatpak-centric workflow; see [Linux (non-Fedora) support](#linux-non-fedora-support) below.
 
 ### Option A — One-command user install (recommended)
 
@@ -179,6 +179,20 @@ make -f packaging/Makefile release install-user
 boreal sync && boreal-gui
 ```
 
+### Linux (non-Fedora) support
+
+The user-install tarball (`boreal-*-linux-x86_64.tar.gz`) and `install.sh` are cross-distro x86_64 installs built for the Flatpak-centric workflow. The system RPM package set targets Fedora 45 only.
+
+| Works on non-Fedora (when the tools are present) | Fedora-only / unavailable |
+|---|---|
+| **Flatpak** — search, install, updates, and permissions via Flathub | **RPM / dnf5 backend** — `boreal install --source rpm` / `--source fedora`, dnf5 history and updates, offline upgrades |
+| **fwupd** — firmware checks and updates if fwupd is installed | **Atomic OS** — rpm-ostree / bootc deployments and rollback |
+| **AppImage** — sideloading with FUSE | **Privileged helpers** — `boreal-helper` and SELinux policy paths |
+| **CLI** — search, index, trust, doctor | |
+| **DevTools backends** — Homebrew, Distrobox, Toolbox, mise if installed separately | |
+
+On non-Fedora hosts, `boreal doctor` reports `Unsupported (non-Fedora host)` and explains what is unavailable, while Flatpak, fwupd, AppImage, and the other installed backends keep working.
+
 ### Keyboard Shortcuts & Terminal Use
 
 - Press **`Ctrl+K`** to search apps or CLI commands right away (`rg`, `ffmpeg`, `firefox`, `chatgpt`, etc.)
@@ -202,7 +216,9 @@ See the full release notes in [CHANGELOG.md](CHANGELOG.md). Highlights of **v0.3
 - **Smarter Search Filters:** `--source` now works on browse queries and accepts the SOURCES labels (`flathub`, `fedora-oci`, `flatpak`, `fedora-rpm`, `3p-rpm`, `brew`, `distrobox`, `appimage`) plus `rpm`; anti-feature, sandbox, and Wayland browse filters now fill full result pages.
 - **Honest Curated CLI Provenance:** overlay-only CLI entries use the `cli-overlay` origin with unverified curated metadata instead of claiming Fedora Koji/GPG verification.
 - **Consistent Installed Counts:** `status`, `search --installed`, and the GUI Installed view now agree by excluding runtimes and libraries from the default installed count (`--include-libraries` expands it).
+- **Reliable Pin, Sync & Info Output:** `boreal pin` resolves the real installed EVR/Flatpak commit, delegated `boreal sync` reports real installed Flatpak counts, and `boreal info` lists each binary only once when an app has multiple package sources.
 - **User-Install Sync Fix:** user installs correctly locate `boreal-sync` in `$PREFIX/libexec/boreal/` and include a `$PREFIX/bin/boreal-sync` symlink.
+- **Non-Fedora Support Guide:** README and User Guide explain which features work on non-Fedora Linux (Flatpak, fwupd, AppImage, CLI, optional DevTools) and which are Fedora-only (RPM/dnf5, Atomic OS, SELinux helper).
 - **Includes v0.3.2:** custom ChatGPT and Google Antigravity icons, flat JX styling polish, and refreshed documentation.
 
 ---

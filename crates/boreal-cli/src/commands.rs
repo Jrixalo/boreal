@@ -343,6 +343,20 @@ struct InfoOutput<'a> {
     anti_features: &'a [AntiFeature],
 }
 
+/// Render the `Binaries:` value for `boreal info`, one entry per unique `(bin_name, full_path)`.
+pub(crate) fn format_info_binaries(binaries: &[BinaryRecord], palette: &Palette) -> Option<String> {
+    if binaries.is_empty() {
+        return None;
+    }
+    let mut seen = BTreeSet::new();
+    let bins: Vec<String> = binaries
+        .iter()
+        .filter(|b| seen.insert((b.bin_name.as_str(), b.full_path.as_str())))
+        .map(|b| format!("{} ({})", palette.cyan(&b.bin_name), b.full_path))
+        .collect();
+    Some(bins.join(", "))
+}
+
 fn cmd_info(
     cli: &Cli,
     paths: &BorealPaths,
@@ -428,13 +442,8 @@ fn cmd_info(
     if let Some(vcs) = &app.vcs_url {
         println!("{:<14} {vcs}", palette.bold("Source Code:"));
     }
-    if !bundle.binaries.is_empty() {
-        let bins: Vec<String> = bundle
-            .binaries
-            .iter()
-            .map(|b| format!("{} ({})", palette.cyan(&b.bin_name), b.full_path))
-            .collect();
-        println!("{:<14} {}", palette.bold("Binaries:"), bins.join(", "));
+    if let Some(bins) = format_info_binaries(&bundle.binaries, palette) {
+        println!("{:<14} {}", palette.bold("Binaries:"), bins);
     }
 
     if !bundle.packages.is_empty() {
@@ -2401,16 +2410,74 @@ fn print_two_lane_plan(plan: &TwoLanePlan, needs_reboot: bool, palette: &Palette
 // 10. `pin`, `unpin`, `skip`, `soak` (Persisted in `StateDb::user_pins`)
 // ============================================================================
 
+/// Resolve the current installed version/commit for `query` from the active catalog,
+/// falling back to live Flatpak refs when an installed Flatpak lacks a catalogued commit.
+pub(crate) fn resolve_installed_pin_version(db: &CatalogDb, query: &str) -> Result<String> {
+    let bundle = resolve_app_bundle(db, query)?;
+    let installed: Vec<&PackageRecord> =
+        bundle.packages.iter().filter(|p| p.is_installed).collect();
+    if installed.is_empty() {
+        bail!(
+            "application '{}' is not installed; install it first or pass an explicit VERSION to pin",
+            bundle.app.canonical_id
+        );
+    }
+
+    if let Some(evr) = installed
+        .iter()
+        .filter_map(|p| p.installed_evr.as_deref())
+        .map(str::trim)
+        .find(|evr| !evr.is_empty())
+    {
+        return Ok(evr.to_string());
+    }
+
+    if installed
+        .iter()
+        .any(|p| p.source_kind == SourceKind::Flatpak)
+    {
+        let mut targets = vec![
+            bundle.app.canonical_id.trim().to_ascii_lowercase(),
+            query.trim().to_ascii_lowercase(),
+        ];
+        targets.extend(
+            installed
+                .iter()
+                .filter(|p| p.source_kind == SourceKind::Flatpak)
+                .map(|p| p.pkg_name.trim().to_ascii_lowercase()),
+        );
+        targets.retain(|t| !t.is_empty());
+
+        if let Ok(refs) = FlatpakBackend::new().list_installed_refs(false) {
+            for r in refs {
+                let app_id = r.app_id.trim().to_ascii_lowercase();
+                let commit = r.commit.trim();
+                if !commit.is_empty() && targets.contains(&app_id) {
+                    return Ok(commit.chars().take(12).collect());
+                }
+            }
+        }
+    }
+
+    bail!(
+        "could not determine the installed version for '{}'; pass an explicit VERSION to pin",
+        bundle.app.canonical_id
+    );
+}
+
 fn cmd_pin(
     cli: &Cli,
     paths: &BorealPaths,
     palette: &Palette,
     args: &PinArgs,
 ) -> Result<BorealExitCode> {
-    let val = args
-        .version
-        .clone()
-        .unwrap_or_else(|| "installed".to_string());
+    let val = match &args.version {
+        Some(version) => version.clone(),
+        None => {
+            let db = open_catalog_or_hint(paths)?;
+            resolve_installed_pin_version(&db, &args.id)?
+        }
+    };
     let now = jiff::Timestamp::now().as_second();
     let rec = UserPinRecord {
         pin_id: 0,

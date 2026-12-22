@@ -97,12 +97,15 @@ async fn main() -> Result<()> {
         );
     } else {
         println!(
-            "boreal-sync: activated catalog g{} ({} apps, {} packages, {} binaries, {} advisories, {:.2} MiB) in {} ms",
+            "boreal-sync: activated catalog g{} ({} apps, {} packages, {} binaries, {} advisories, {} flatpaks installed ({} apps, {} runtimes), {:.2} MiB) in {} ms",
             summary.generation,
             summary.apps_inserted,
             summary.packages_inserted,
             summary.binaries_inserted,
             summary.advisories_count,
+            summary.flatpak_installed_apps_count + summary.flatpak_installed_runtimes_count,
+            summary.flatpak_installed_apps_count,
+            summary.flatpak_installed_runtimes_count,
             summary.db_size_bytes as f64 / (1024.0 * 1024.0),
             summary.timings.total_ms
         );

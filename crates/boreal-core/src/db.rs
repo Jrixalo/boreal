@@ -638,10 +638,12 @@ impl CatalogDb {
 
     pub fn get_binaries_for_app(&self, app_id: i64) -> Result<Vec<BinaryRecord>, DbError> {
         let mut stmt = self.conn.prepare(
-            "SELECT bin_name, full_path, package_id, app_id, is_primary
+            "SELECT bin_name, full_path, MIN(package_id) AS package_id, app_id,
+                    MAX(is_primary) AS is_primary
              FROM binaries
              WHERE app_id = ?1
-             ORDER BY is_primary DESC, bin_name ASC",
+             GROUP BY app_id, bin_name, full_path
+             ORDER BY MAX(is_primary) DESC, bin_name ASC, full_path ASC",
         )?;
         let rows = stmt.query_map(params![app_id], |r| {
             Ok(BinaryRecord {
@@ -3467,5 +3469,97 @@ mod tests {
         assert_eq!(stats.installed_apps_count, 2);
         // list_installed_apps still returns every installed row for other consumers.
         assert_eq!(db.list_installed_apps().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn get_binaries_for_app_dedupes_identical_binary_rows_across_packages() {
+        let dir = TempDir::new().unwrap();
+        let paths = BorealPaths::from_root(dir.path());
+        let mut builder = CatalogBuilder::begin(&paths).unwrap();
+
+        let app_id = builder
+            .insert_app(&sample_app("com.helix_editor.Helix", "Helix", true))
+            .unwrap();
+
+        let make_pkg = |origin: &str, pkg_name: &str| PackageRecord {
+            package_id: 0,
+            app_id,
+            source_kind: SourceKind::Flatpak,
+            origin: origin.to_string(),
+            pkg_name: pkg_name.to_string(),
+            pkg_name_norm: pkg_name.to_ascii_lowercase(),
+            arch: "x86_64".to_string(),
+            scope: InstallScope::System,
+            branch: "stable".to_string(),
+            ref_string: format!("app/{pkg_name}/x86_64/stable"),
+            is_installed: false,
+            installed_evr: None,
+            available_evr: Some("1.0".to_string()),
+            has_update: false,
+            install_reason: "available".to_string(),
+            download_bytes: 0,
+            install_bytes: 0,
+            license_spdx: None,
+            summary: String::new(),
+            homepage_url: None,
+            source_rpm: None,
+            comps_group: None,
+            flatpak_runtime: None,
+            flatpak_eol: None,
+            build_time: 0,
+            install_time: 0,
+            provenance_json: None,
+        };
+
+        let pkg1 = builder
+            .insert_package(&make_pkg("flathub", "com.helix_editor.Helix"))
+            .unwrap();
+        let pkg2 = builder
+            .insert_package(&make_pkg("fedora", "com.helix_editor.Helix"))
+            .unwrap();
+
+        // Same binary duplicated across two package rows: non-primary first, primary second.
+        builder
+            .insert_binary(&BinaryRecord {
+                bin_name: "hx".to_string(),
+                full_path: "/usr/bin/hx".to_string(),
+                package_id: pkg1,
+                app_id,
+                is_primary: false,
+            })
+            .unwrap();
+        builder
+            .insert_binary(&BinaryRecord {
+                bin_name: "hx".to_string(),
+                full_path: "/usr/bin/hx".to_string(),
+                package_id: pkg2,
+                app_id,
+                is_primary: true,
+            })
+            .unwrap();
+        // A distinct binary must still be returned.
+        builder
+            .insert_binary(&BinaryRecord {
+                bin_name: "helix".to_string(),
+                full_path: "/usr/bin/helix".to_string(),
+                package_id: pkg1,
+                app_id,
+                is_primary: false,
+            })
+            .unwrap();
+
+        builder.finish().unwrap();
+        let db = CatalogDb::open_current(&paths).unwrap();
+        let bins = db.get_binaries_for_app(app_id).unwrap();
+
+        assert_eq!(bins.len(), 2);
+        assert_eq!(bins[0].bin_name, "hx");
+        assert_eq!(bins[0].full_path, "/usr/bin/hx");
+        assert!(bins[0].is_primary, "deduped row keeps MAX(is_primary)");
+        assert_eq!(bins[0].package_id, pkg1.min(pkg2));
+        assert_eq!(bins[1].bin_name, "helix");
+        assert_eq!(bins[1].full_path, "/usr/bin/helix");
+        assert!(!bins[1].is_primary);
+        assert_eq!(bins[1].package_id, pkg1);
     }
 }

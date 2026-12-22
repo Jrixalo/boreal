@@ -2,9 +2,7 @@
 
 All notable user-facing changes to **Boreal** are documented in this file.
 
-## [0.3.3] — Unreleased
-
-Planned 0.3.3 patch release (versioned in the workspace and packaging metadata; tagged release assets will be published once the remaining planned issues are done).
+## [0.3.3] — 2026-12-23
 
 ### Fixed
 - **User-install Sync Lookup:** `boreal-gui` now locates `boreal-sync` in the `$PREFIX/libexec/boreal/` layout, and the user installers add/remove a `$PREFIX/bin/boreal-sync` symlink (#1).
@@ -14,6 +12,10 @@ Planned 0.3.3 patch release (versioned in the workspace and packaging metadata; 
 - **Curated CLI Overlay Provenance:** Overlay-only CLI entries now use the distinct `cli-overlay` origin with unverified curated provenance instead of claiming Fedora Koji/GPG verification; only genuine official Fedora RPMs keep Fedora verification (#11).
 - **Source Label Filters:** `search --source` now accepts the labels shown in the SOURCES column (`flathub`, `fedora-oci`, `flatpak`, `fedora-rpm`, `3p-rpm`, `brew`, `distrobox`, `appimage`) plus `rpm`, with case/space/underscore normalization, while keeping raw package origins (`fedora`, `updates`, `extra`, `cli-overlay`, etc.) (#6).
 - **Consistent Installed Counts:** `CatalogStats.installed_apps_count` now counts installed apps and addons while excluding `runtime` and `library` rows, matching `boreal search --installed` and the GUI Installed view; `--include-libraries` remains the explicit expansion (#9).
+- **Pin Resolves Installed Version:** `boreal pin <id>` without an explicit `[VERSION]` now stores the actual installed EVR or Flatpak commit (and errors clearly when the app is not installed) instead of persisting the literal `"installed"` placeholder (#7).
+- **Accurate Sibling Sync Count:** `boreal sync` now reports the real installed Flatpak count when delegating to the sibling `boreal-sync` binary, and the standalone `boreal-sync` summary includes the Flatpak app/runtime counts (#8).
+- **Deduped Binary Listing:** `boreal info` (plus TUI, GUI detail, and daemon detail API via `get_binaries_for_app`) now lists each unique `(bin_name, full_path)` once when an app has multiple merged package rows (#10).
+- **Non-Fedora Support Docs:** README and User Guide now document what works on non-Fedora Linux (Flatpak, fwupd, AppImage, CLI, optional DevTools) versus Fedora-only features (RPM/dnf5, Atomic OS, SELinux helper), matching `boreal doctor`'s `Unsupported (non-Fedora host)` report (#4).
 
 ---
 

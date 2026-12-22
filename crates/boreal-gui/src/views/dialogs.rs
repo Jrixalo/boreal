@@ -1267,6 +1267,8 @@ pub fn open_about_dialog(ctx: &Rc<AppContext>) {
                <li>Search --source works on browse queries and accepts SOURCES labels like 3p-rpm and fedora-rpm</li>\
                <li>Curated CLI overlay entries no longer claim false Fedora verification</li>\
                <li>Installed counts agree across status, search --installed, and the Installed view</li>\
+               <li>Pin resolves the current installed version, info deduplicates binaries, and delegated sync reports real Flatpak counts</li>\
+               <li>README and User Guide document non-Fedora Linux support and Fedora-only features</li>\
                <li>User installs correctly locate boreal-sync for catalog sync</li>\
              </ul>",
         )

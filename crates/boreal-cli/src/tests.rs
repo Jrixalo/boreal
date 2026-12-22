@@ -2,8 +2,9 @@
 
 use crate::cli::*;
 use crate::commands::{
-    StoreStatusReport, UnifiedHistoryRow, dispatch, evaluate_blueprint_yaml, format_waybar_payload,
-    hydrate_app_bundle, resolve_app_bundle, update_check_exit_code,
+    StoreStatusReport, UnifiedHistoryRow, dispatch, evaluate_blueprint_yaml, format_info_binaries,
+    format_waybar_payload, hydrate_app_bundle, resolve_app_bundle, resolve_installed_pin_version,
+    update_check_exit_code,
 };
 use crate::format::*;
 use crate::tui::{ActiveOverlay, AppState, TuiFilter, TuiTab, handle_key_event, render_frame};
@@ -144,7 +145,7 @@ fn seed_test_catalog(paths: &BorealPaths) -> CatalogDb {
         })
         .expect("insert flathub pkg");
 
-    builder
+    let ff_oci_pkg = builder
         .insert_package(&PackageRecord {
             package_id: 0,
             app_id: ff_id,
@@ -175,6 +176,35 @@ fn seed_test_catalog(paths: &BorealPaths) -> CatalogDb {
             provenance_json: None,
         })
         .expect("insert fedora oci pkg");
+
+    // Duplicate binaries across the two Firefox packages: `info` must only show each once.
+    builder
+        .insert_binary(&BinaryRecord {
+            bin_name: "firefox".to_string(),
+            full_path: "/usr/bin/firefox".to_string(),
+            package_id: ff_flathub_pkg,
+            app_id: ff_id,
+            is_primary: false,
+        })
+        .expect("insert firefox binary");
+    builder
+        .insert_binary(&BinaryRecord {
+            bin_name: "firefox".to_string(),
+            full_path: "/usr/bin/firefox".to_string(),
+            package_id: ff_oci_pkg,
+            app_id: ff_id,
+            is_primary: true,
+        })
+        .expect("insert duplicate firefox binary");
+    builder
+        .insert_binary(&BinaryRecord {
+            bin_name: "firefox-bin".to_string(),
+            full_path: "/usr/bin/firefox-bin".to_string(),
+            package_id: ff_oci_pkg,
+            app_id: ff_id,
+            is_primary: false,
+        })
+        .expect("insert firefox-bin binary");
 
     builder
         .insert_permission(
@@ -809,6 +839,137 @@ async fn end_to_end_cli_blueprint_diff_pins_and_sideload_exit_codes() {
         let c = Cli::parse_from(argv);
         assert_eq!(dispatch(&c).await.unwrap(), BorealExitCode::Success);
     }
+}
+
+#[tokio::test]
+async fn pin_without_version_resolves_installed_version_and_rejects_uninstalled() {
+    let tmp = TestTempDir::new("pin-resolve");
+    let paths = BorealPaths::from_root(&tmp.path);
+    let db = seed_test_catalog(&paths);
+
+    // Installed package resolution skips uninstalled rows and returns the installed EVR.
+    assert_eq!(
+        resolve_installed_pin_version(&db, "org.mozilla.firefox").unwrap(),
+        "134.0"
+    );
+    assert_eq!(
+        resolve_installed_pin_version(&db, "ripgrep").unwrap(),
+        "14.1.1-1.fc45"
+    );
+    let err = resolve_installed_pin_version(&db, "md.obsidian.Obsidian").unwrap_err();
+    assert!(err.to_string().contains("not installed"), "{err}");
+
+    // Dry-run resolves the version and emits JSON without writing state.
+    let dry_cli = Cli::parse_from([
+        "boreal",
+        "--root",
+        tmp.path.to_str().unwrap(),
+        "--dry-run",
+        "--json",
+        "pin",
+        "org.mozilla.firefox",
+    ]);
+    assert_eq!(dispatch(&dry_cli).await.unwrap(), BorealExitCode::Success);
+    let state = StateDb::open(&paths).unwrap();
+    assert!(
+        state
+            .get_user_pin("app", "org.mozilla.firefox", "pin_version")
+            .unwrap()
+            .is_none()
+    );
+
+    // Non-dry-run without VERSION persists the resolved installed EVR, not "installed".
+    let pin_cli = Cli::parse_from([
+        "boreal",
+        "--root",
+        tmp.path.to_str().unwrap(),
+        "--no-color",
+        "pin",
+        "org.mozilla.firefox",
+    ]);
+    assert_eq!(dispatch(&pin_cli).await.unwrap(), BorealExitCode::Success);
+    assert_eq!(
+        state
+            .get_user_pin("app", "org.mozilla.firefox", "pin_version")
+            .unwrap()
+            .unwrap()
+            .pref_value,
+        "134.0"
+    );
+
+    // Uninstalled app without VERSION fails and writes no pin.
+    let missing_cli = Cli::parse_from([
+        "boreal",
+        "--root",
+        tmp.path.to_str().unwrap(),
+        "--no-color",
+        "pin",
+        "md.obsidian.Obsidian",
+    ]);
+    let err = dispatch(&missing_cli).await.unwrap_err();
+    assert!(err.to_string().contains("not installed"), "{err}");
+    assert!(
+        state
+            .get_user_pin("app", "md.obsidian.Obsidian", "pin_version")
+            .unwrap()
+            .is_none()
+    );
+
+    // Dry-run on an uninstalled app also errors.
+    let dry_missing_cli = Cli::parse_from([
+        "boreal",
+        "--root",
+        tmp.path.to_str().unwrap(),
+        "--dry-run",
+        "pin",
+        "md.obsidian.Obsidian",
+    ]);
+    assert!(dispatch(&dry_missing_cli).await.is_err());
+
+    // Explicit VERSION still works for a non-installed app and is stored verbatim.
+    let explicit_cli = Cli::parse_from([
+        "boreal",
+        "--root",
+        tmp.path.to_str().unwrap(),
+        "--no-color",
+        "pin",
+        "md.obsidian.Obsidian",
+        "1.8.0",
+    ]);
+    assert_eq!(
+        dispatch(&explicit_cli).await.unwrap(),
+        BorealExitCode::Success
+    );
+    assert_eq!(
+        state
+            .get_user_pin("app", "md.obsidian.Obsidian", "pin_version")
+            .unwrap()
+            .unwrap()
+            .pref_value,
+        "1.8.0"
+    );
+}
+
+#[test]
+fn info_lists_each_unique_binary_once_when_app_has_multiple_packages() {
+    let tmp = TestTempDir::new("info-dedupe");
+    let paths = BorealPaths::from_root(&tmp.path);
+    let db = seed_test_catalog(&paths);
+
+    let bundle = resolve_app_bundle(&db, "org.mozilla.firefox").unwrap();
+    assert_eq!(bundle.binaries.len(), 2);
+    assert_eq!(bundle.binaries[0].bin_name, "firefox");
+    assert_eq!(bundle.binaries[0].full_path, "/usr/bin/firefox");
+    assert_eq!(bundle.binaries[1].bin_name, "firefox-bin");
+    assert_eq!(bundle.binaries[1].full_path, "/usr/bin/firefox-bin");
+
+    let rendered =
+        format_info_binaries(&bundle.binaries, &Palette::plain()).expect("binaries should render");
+    assert_eq!(
+        rendered,
+        "firefox (/usr/bin/firefox), firefox-bin (/usr/bin/firefox-bin)"
+    );
+    assert_eq!(rendered.matches("firefox (/usr/bin/firefox)").count(), 1);
 }
 
 // ============================================================================

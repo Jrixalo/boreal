@@ -123,7 +123,7 @@ async fn try_sibling_boreal_sync(
         sources_discovered: db.list_sync_states().map(|v| v.len()).unwrap_or(0),
         components_parsed: stats.apps_count as usize,
         cli_overlay_entries: 0,
-        installed_flatpaks: 0,
+        installed_flatpaks: installed_flatpak_ref_count(&FlatpakBackend::new()),
         rpm_packages_indexed: stats.packages_count as usize,
         apps_written: stats.apps_count as usize,
         packages_written: stats.packages_count as usize,
@@ -131,6 +131,15 @@ async fn try_sibling_boreal_sync(
         duration_ms: started.elapsed().as_millis() as u64,
         warnings: Vec::new(),
     })
+}
+
+/// Count installed Flatpak app/addon refs with the same semantics as the built-in
+/// sync path (`include_runtimes = false`). A failed Flatpak query degrades to 0.
+fn installed_flatpak_ref_count(backend: &FlatpakBackend) -> usize {
+    backend
+        .list_installed_refs(false)
+        .map(|refs| refs.len())
+        .unwrap_or(0)
 }
 
 fn find_sibling_boreal_sync() -> Option<PathBuf> {
@@ -1108,5 +1117,94 @@ pub fn default_rpm_permission() -> PermissionEntry {
         risk_tier: "host".to_string(),
         is_overridden: false,
         source: "rpm_unsandboxed".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use boreal_backends::FlatpakPaths;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static TEST_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+    struct TestTempDir {
+        path: PathBuf,
+    }
+
+    impl TestTempDir {
+        fn new(label: &str) -> Self {
+            let id = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "boreal-sync-test-{label}-{}-{id}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).expect("create test temp dir");
+            Self { path }
+        }
+    }
+
+    impl Drop for TestTempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+
+    fn write_installed_ref(
+        root: &Path,
+        kind: &str,
+        id: &str,
+        arch: &str,
+        branch: &str,
+        metadata: &str,
+    ) {
+        let commit = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let branch_dir = root.join(kind).join(id).join(arch).join(branch);
+        let commit_dir = branch_dir.join(commit);
+        std::fs::create_dir_all(&commit_dir).unwrap();
+        std::fs::write(commit_dir.join("metadata"), metadata).unwrap();
+        std::os::unix::fs::symlink(commit, branch_dir.join("active")).unwrap();
+    }
+
+    #[test]
+    fn installed_flatpak_ref_count_matches_builtin_semantics() {
+        let tmp = TestTempDir::new("flatpak-count");
+        let fp_paths = FlatpakPaths::from_root(&tmp.path);
+
+        assert_eq!(
+            installed_flatpak_ref_count(&FlatpakBackend::with_paths(fp_paths.clone())),
+            0
+        );
+
+        write_installed_ref(
+            &fp_paths.user_root,
+            "app",
+            "org.example.One",
+            "x86_64",
+            "stable",
+            "[Application]\nname=org.example.One\n",
+        );
+        write_installed_ref(
+            &fp_paths.system_root,
+            "app",
+            "org.example.Two",
+            "x86_64",
+            "stable",
+            "[Application]\nname=org.example.Two\n",
+        );
+        // Runtimes are excluded, matching `run_builtin_sync`'s `list_installed_refs(false)`.
+        write_installed_ref(
+            &fp_paths.system_root,
+            "runtime",
+            "org.freedesktop.Platform",
+            "x86_64",
+            "24.08",
+            "[Runtime]\nname=org.freedesktop.Platform\n",
+        );
+
+        let backend = FlatpakBackend::with_paths(fp_paths);
+        assert_eq!(installed_flatpak_ref_count(&backend), 2);
+        assert_eq!(backend.list_installed_refs(true).unwrap().len(), 3);
     }
 }
