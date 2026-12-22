@@ -1914,7 +1914,7 @@ fn build_tab_overview(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::
         }
 
         let cfg_dir = bundle.config_dir.clone();
-        let cfg_display = cfg_dir.display().to_string();
+        let cfg_display = display_config_dir(&cfg_dir);
         let row_cfg = plain_action_row("Configuration & Data Folder", Some(&cfg_display));
         row_icon(&row_cfg, "boreal-folder-symbolic");
         let btn_open_cfg = gtk4::Button::builder()
@@ -4822,6 +4822,28 @@ fn app_config_dir(canonical_id: &str, pkg: Option<&PackageRecord>) -> PathBuf {
     base_config
 }
 
+/// Render a path with the current user's home directory abbreviated to `~`, so personal
+/// usernames never appear in the UI or screenshots.
+fn display_config_dir(path: &Path) -> String {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .or_else(|| directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf()));
+    display_config_dir_for_home(path, home.as_deref())
+}
+
+fn display_config_dir_for_home(path: &Path, home: Option<&Path>) -> String {
+    if let Some(home) = home
+        && let Ok(rel) = path.strip_prefix(home)
+    {
+        return if rel.as_os_str().is_empty() {
+            "~".to_string()
+        } else {
+            format!("~/{}", rel.display())
+        };
+    }
+    path.display().to_string()
+}
+
 fn quick_dir_bytes(path: &Path) -> (u64, bool) {
     if !path.is_dir() {
         return (0, false);
@@ -5006,6 +5028,26 @@ mod tests {
         let fp = sample_pkg(SourceKind::Flatpak, "flathub", "org.mozilla.firefox");
         let dir = app_config_dir("firefox-canonical", Some(&fp));
         assert!(dir.ends_with("org.mozilla.firefox"));
+    }
+
+    #[test]
+    fn display_config_dir_abbreviates_home_to_tilde() {
+        let home = Path::new("/home/alice");
+        assert_eq!(
+            display_config_dir_for_home(Path::new("/home/alice/.config/firefox"), Some(home)),
+            "~/.config/firefox"
+        );
+        assert_eq!(
+            display_config_dir_for_home(
+                Path::new("/home/alice/.var/app/org.mozilla.firefox"),
+                Some(home)
+            ),
+            "~/.var/app/org.mozilla.firefox"
+        );
+        assert_eq!(
+            display_config_dir_for_home(Path::new("/etc/boreal"), Some(home)),
+            "/etc/boreal"
+        );
     }
 
     #[test]

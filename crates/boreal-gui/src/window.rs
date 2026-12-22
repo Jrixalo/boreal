@@ -800,7 +800,9 @@ pub fn build_main_window(
                 }
                 ctx_m.nav_view.replace(&rebuilt_stack);
             }
-            ctx_m.toast(&format!("Switched to {} Mode", next_mode.label()));
+            if std::env::var_os("BOREAL_AUDIT_SCREENSHOT_DIR").is_none() {
+                ctx_m.toast(&format!("Switched to {} Mode", next_mode.label()));
+            }
         });
     }
 
@@ -1877,13 +1879,18 @@ fn schedule_smoke_audit_walkthrough(
             }
             8 => nav_a(NavPage::Blueprints),
             9 => {
-                let job_id = ctx_a.start_activity("Audit & <Test> Job", "flatpak");
-                ctx_a.log_activity("Line with & ampersand and <tag>");
-                ctx_a.finish_activity(job_id, true, "Done & verified");
+                // Screenshot captures keep the status bar clean; headless smoke runs still
+                // exercise markup escaping in the activity drawer.
+                if std::env::var_os("BOREAL_AUDIT_SCREENSHOT_DIR").is_none() {
+                    let job_id = ctx_a.start_activity("Audit & <Test> Job", "flatpak");
+                    ctx_a.log_activity("Line with & ampersand and <tag>");
+                    ctx_a.finish_activity(job_id, true, "Done & verified");
+                }
                 act_a.set_active(true);
             }
             10 => {
                 act_a.set_active(false);
+                mode_a.set_active(false);
                 search_a.set_text("firefox");
             }
             11 => {
@@ -1900,7 +1907,6 @@ fn schedule_smoke_audit_walkthrough(
             13 => {
                 maybe_capture_window_snapshot(&win, "09-detail-light.png");
                 adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
-                mode_a.set_active(false);
             }
             14 => {
                 open_preferences_dialog(&ctx_a, Some("appearance"));

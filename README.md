@@ -64,7 +64,7 @@ Most Linux app stores either feel sluggish, keep heavy processes running in the 
 </table>
 
 <details>
-<summary><b>More screenshots:</b> Light mode details, System Doctor, Preferences & More Categories</summary>
+<summary><b>More screenshots:</b> Light mode details, Two-Lane Updates, Preferences & More Categories</summary>
 <br />
 
 <table>
@@ -80,8 +80,8 @@ Most Linux app stores either feel sluggish, keep heavy processes running in the 
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/screenshots/doctor-dark.png" alt="Storage, Health and System Doctor" /><br />
-      <sub><b>Storage & System Health Doctor</b></sub>
+      <img src="docs/screenshots/updates-dark.png" alt="Two-Lane Updates view" /><br />
+      <sub><b>Two-Lane Updates — Live Apps vs. Reboot Updates</b></sub>
     </td>
     <td width="50%" align="center">
       <img src="docs/screenshots/preferences-dark.png" alt="Boreal Preferences dialog" /><br />
