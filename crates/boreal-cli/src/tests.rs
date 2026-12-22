@@ -2334,6 +2334,72 @@ fn undo_accepts_history_ids_and_reports_journal_entries_without_truncation() {
 }
 
 #[tokio::test]
+async fn install_rejects_unknown_app_ids_without_explicit_source() {
+    let tmp = TestTempDir::new("install-unknown");
+    let paths = BorealPaths::from_root(&tmp.path);
+    let _db = seed_issue_catalog(&paths);
+
+    for id in ["org.unknown.App", "unknown-tool-name"] {
+        let cli = Cli::parse_from([
+            "boreal",
+            "--root",
+            tmp.path.to_str().unwrap(),
+            "--dry-run",
+            "--no-color",
+            "install",
+            id,
+        ]);
+        let err = dispatch(&cli).await.unwrap_err().to_string();
+        assert!(
+            err.contains(&format!("no application found matching '{id}'")),
+            "{id}: {err}"
+        );
+    }
+
+    let cli = Cli::parse_from([
+        "boreal",
+        "--root",
+        tmp.path.to_str().unwrap(),
+        "--dry-run",
+        "--no-color",
+        "install",
+        "io.missioncenter.MissionCenter",
+    ]);
+    assert_eq!(dispatch(&cli).await.unwrap(), BorealExitCode::Success);
+
+    // Explicit --source still allows choosing a backend without a catalog entry.
+    let cli = Cli::parse_from([
+        "boreal",
+        "--root",
+        tmp.path.to_str().unwrap(),
+        "--dry-run",
+        "--no-color",
+        "install",
+        "org.unknown.App",
+        "--source",
+        "flathub",
+    ]);
+    assert_eq!(dispatch(&cli).await.unwrap(), BorealExitCode::Success);
+
+    // No synced catalog at all: unknown id without --source is rejected.
+    let tmp2 = TestTempDir::new("install-unknown-nocat");
+    let cli = Cli::parse_from([
+        "boreal",
+        "--root",
+        tmp2.path.to_str().unwrap(),
+        "--dry-run",
+        "--no-color",
+        "install",
+        "org.unknown.App",
+    ]);
+    let err = dispatch(&cli).await.unwrap_err().to_string();
+    assert!(
+        err.contains("no application found matching 'org.unknown.App'"),
+        "{err}"
+    );
+}
+
+#[tokio::test]
 async fn storage_catalog_cache_excludes_downloads_and_media() {
     let tmp = TestTempDir::new("storage-cache");
     let paths = BorealPaths::from_root(&tmp.path);

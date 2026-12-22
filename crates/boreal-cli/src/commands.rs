@@ -906,40 +906,58 @@ async fn cmd_install(
     let mut chosen_scope = args.scope.map(Into::into).unwrap_or(InstallScope::System);
     let mut resolved_trust_tier: Option<TrustTier> = None;
 
-    if let Ok(db) = CatalogDb::open_current(paths)
-        && let Ok(bundle) = resolve_app_bundle(&db, &args.id)
-    {
-        resolved_trust_tier = Some(bundle.trust.provenance);
-        let picked = if let Some(src_req) = &args.source {
-            match bundle.packages.iter().find(|p| {
-                p.origin.eq_ignore_ascii_case(src_req)
-                    || p.source_kind.as_str().eq_ignore_ascii_case(src_req)
-            }) {
-                Some(pkg) => Some(pkg),
-                None => bail!(
-                    "{}",
-                    format_missing_source_error(&args.id, src_req, &bundle)
-                ),
-            }
-        } else if is_atomic {
-            // Prefer Flatpak / Homebrew over host RPM layering on Atomic systems
-            bundle
-                .packages
-                .iter()
-                .find(|p| matches!(p.source_kind, SourceKind::Flatpak | SourceKind::Homebrew))
-                .or_else(|| bundle.packages.first())
-        } else {
-            bundle.packages.first()
-        };
+    match CatalogDb::open_current(paths) {
+        Ok(db) => match resolve_app_bundle(&db, &args.id) {
+            Ok(bundle) => {
+                resolved_trust_tier = Some(bundle.trust.provenance);
+                let picked = if let Some(src_req) = &args.source {
+                    match bundle.packages.iter().find(|p| {
+                        p.origin.eq_ignore_ascii_case(src_req)
+                            || p.source_kind.as_str().eq_ignore_ascii_case(src_req)
+                    }) {
+                        Some(pkg) => Some(pkg),
+                        None => bail!(
+                            "{}",
+                            format_missing_source_error(&args.id, src_req, &bundle)
+                        ),
+                    }
+                } else if is_atomic {
+                    // Prefer Flatpak / Homebrew over host RPM layering on Atomic systems
+                    bundle
+                        .packages
+                        .iter()
+                        .find(|p| {
+                            matches!(p.source_kind, SourceKind::Flatpak | SourceKind::Homebrew)
+                        })
+                        .or_else(|| bundle.packages.first())
+                } else {
+                    bundle.packages.first()
+                };
 
-        if let Some(pkg) = picked {
-            chosen_kind = pkg.source_kind;
-            chosen_origin = pkg.origin.clone();
-            chosen_pkg = pkg.pkg_name.clone();
-            if args.scope.is_none() {
-                chosen_scope = pkg.scope;
+                if let Some(pkg) = picked {
+                    chosen_kind = pkg.source_kind;
+                    chosen_origin = pkg.origin.clone();
+                    chosen_pkg = pkg.pkg_name.clone();
+                    if args.scope.is_none() {
+                        chosen_scope = pkg.scope;
+                    }
+                }
             }
+            Err(_) if args.source.is_none() => {
+                bail!(
+                    "no application found matching '{}' (try `boreal search` or pass --source <origin|kind>)",
+                    args.id
+                );
+            }
+            Err(_) => {}
+        },
+        Err(_) if args.source.is_none() => {
+            bail!(
+                "no application found matching '{}' (no catalog synced; run `boreal sync` first or pass --source <origin|kind>)",
+                args.id
+            );
         }
+        Err(_) => {}
     }
 
     // Trust policy enforcement (`--min-trust`)
