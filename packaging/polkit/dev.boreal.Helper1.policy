@@ -6,7 +6,7 @@
 <!-- Polkit action definitions for Boreal Privileged System Helper (dev.boreal.Helper1) -->
 <policyconfig>
   <vendor>Boreal</vendor>
-  <vendor_url>https://github.com/boreal-linux/boreal</vendor_url>
+  <vendor_url>https://github.com/Jrixalo/boreal</vendor_url>
   <icon_name>dev.boreal.Store</icon_name>
 
   <!-- 1. Read-only DNF5 history undo inspection -->

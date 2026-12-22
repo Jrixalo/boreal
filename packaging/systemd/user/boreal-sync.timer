@@ -3,7 +3,7 @@
 
 [Unit]
 Description=Periodic Boreal Catalog Synchronization
-Documentation=https://github.com/boreal-linux/boreal
+Documentation=https://github.com/Jrixalo/boreal
 
 [Timer]
 OnStartupSec=5min

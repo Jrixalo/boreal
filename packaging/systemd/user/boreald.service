@@ -5,7 +5,7 @@
 
 [Unit]
 Description=Boreal Software Store Session Daemon
-Documentation=https://github.com/boreal-linux/boreal
+Documentation=https://github.com/Jrixalo/boreal
 PartOf=graphical-session.target
 After=graphical-session.target dbus.socket
 

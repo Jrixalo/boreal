@@ -3,7 +3,7 @@
 
 [Unit]
 Description=Boreal Catalog and Metadata Synchronization
-Documentation=https://github.com/boreal-linux/boreal
+Documentation=https://github.com/Jrixalo/boreal
 After=dbus.socket
 
 # NOTE: ConditionACPower=true is intentionally OMITTED.

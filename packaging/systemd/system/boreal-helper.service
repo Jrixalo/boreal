@@ -4,7 +4,7 @@
 
 [Unit]
 Description=Boreal Privileged System Helper
-Documentation=https://github.com/boreal-linux/boreal
+Documentation=https://github.com/Jrixalo/boreal
 After=dbus-broker.service polkit.service
 
 [Service]

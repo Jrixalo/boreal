@@ -36,9 +36,9 @@
 
   <launchable type="desktop-id">dev.boreal.Store.desktop</launchable>
 
-  <url type="homepage">https://github.com/boreal-linux/boreal</url>
-  <url type="bugtracker">https://github.com/boreal-linux/boreal/issues</url>
-  <url type="vcs-browser">https://github.com/boreal-linux/boreal</url>
+  <url type="homepage">https://github.com/Jrixalo/boreal</url>
+  <url type="bugtracker">https://github.com/Jrixalo/boreal/issues</url>
+  <url type="vcs-browser">https://github.com/Jrixalo/boreal</url>
 
   <branding>
     <color type="primary" scheme_preference="light">#3584e4</color>
@@ -79,6 +79,11 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.2.0" date="2026-12-22">
+      <description>
+        <p>Major visual and usability update featuring a Bento Categories showcase with custom light/dark vector illustrations, smarter category browse ranking, tighter search relevance filtering, refreshed Preferences, native sudo authentication support, and full Frosted Espresso Dark / Warm Paper Light modal polish.</p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-22">
       <description>
         <p>Initial Fedora 45 release of Boreal featuring the unvendored Rust workspace, SQLite FTS5 hybrid search, DNF5/Flatpak/fwupd/bootc backends, four-pillar trust cards, and GTK4/Libadwaita storefront.</p>

@@ -1253,18 +1253,18 @@ pub fn open_about_dialog(ctx: &Rc<AppContext>) {
             "Software center and package manager for Fedora Linux unifying DNF5, Flatpak, AppImages, CLI toolchains, and Atomic workstation blueprints.",
         )
         .license_type(gtk4::License::Gpl30)
-        .website("https://github.com/Jrixalo/jrixalo-design-system")
-        .issue_url("https://github.com/boreal-linux/boreal/issues")
+        .website("https://github.com/Jrixalo/boreal")
+        .issue_url("https://github.com/Jrixalo/boreal/issues")
         .debug_info(&debug_info)
         .debug_info_filename("boreal-diagnostics.txt")
         .release_notes(
-            "<p>Boreal 0.1:</p>\
+            "<p>Boreal 0.2.0:</p>\
              <ul>\
-               <li>Fast Wayland native startup backed by an indexed local SQLite catalog</li>\
-               <li>Trust provenance and sandbox inspection across Flatpak and DNF5</li>\
-               <li>Separate live user-space updates from offline OS, driver, and firmware updates</li>\
-               <li>Built-in Flatpak permission overrides, Btrfs data snapshots, and package migration</li>\
-               <li>Workstation blueprint export/audit, sideload inspector, and Fedora recovery helpers</li>\
+               <li>Bento Categories tab with bespoke light and dark vector illustrations and sorted drill-down</li>\
+               <li>Tighter search relevance floor and primary-genre category browse ranking</li>\
+               <li>Frosted Espresso Dark and Warm Paper Light styling across all views and modal dialogs</li>\
+               <li>Expanded Preferences with startup Explore tab, background sync toggle, and disk cache cleanup</li>\
+               <li>Native sudo askpass bridge, two-lane updates, Flatpak overrides, and Btrfs snapshots</li>\
              </ul>",
         )
         .build();

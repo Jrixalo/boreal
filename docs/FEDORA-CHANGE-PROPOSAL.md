@@ -19,7 +19,7 @@ Boreal eliminates the ~800 MiB idle background memory tax of today's persistent 
 * **Name:** Boreal Contributors (Fedora Software Store Working Group / Package Maintainers)
 * **Email:** `dev@boreal.dev`
 * **Release Notes Owner:** Boreal Contributors
-* **Upstream Repository:** `https://github.com/boreal-linux/boreal`
+* **Upstream Repository:** `https://github.com/Jrixalo/boreal`
 
 ---
 

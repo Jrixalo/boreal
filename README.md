@@ -1,130 +1,203 @@
+<div align="center">
+
+<img src="packaging/desktop/icons/dev.boreal.Store.svg" width="96" height="96" alt="Boreal logo" />
+
 # Boreal
 
-**Boreal** is a fast, host-native app and program store for **Fedora Linux 45+**, built in 100% unvendored Rust with a GTK4/Libadwaita primary storefront, an optional thin Qt6/Kirigami frontend for KDE Plasma, an exit-on-idle session daemon, and a zero-GTK headless CLI + `ratatui` TUI — supporting both **Mutable Fedora** (Workstation, KDE Plasma, COSMIC, Spins) and **Atomic Fedora** (Silverblue, Kinoite, COSMIC Atomic, `bootc`).
+**A fast, thoughtful app store for Fedora Linux.**
 
-## Documentation
+Browse Flatpaks, native Fedora apps, fonts, add-ons, and terminal tools in one calm interface — with instant search, built-in sandbox permissions, safe updates, and zero background bloat when closed.
 
-* **[User Guide](docs/USER-GUIDE.md)** — `boreal-gui`, `/usr/bin/boreal` CLI & `boreal tui`, Standard vs. Power Mode (`Ctrl+Shift+D`), Two-Lane Updates, Flatseal/Warehouse/Gear Lever Lifecycle Cockpit, Blueprints, Atomic workflows, and `boreal-qt`.
-* **[Architecture Guide](docs/ARCHITECTURE.md)** — Workspace crate map, `dev.boreal.Store1` & `dev.boreal.Helper1` D-Bus contracts, SQLite 3.54 atomic generation swap, 4-stage hybrid search, 4-pillar trust rules, and live Fedora 45 invariants.
-* **[Fedora System-Wide Change Proposal](docs/FEDORA-CHANGE-PROPOSAL.md)** — Formal FESCo / Fedora Wiki proposal including live Fedora 45 benchmarks, legal/trademark compliance, reversible coexistence handoff, and test plan.
+[![Release](https://img.shields.io/badge/release-v0.2.0-FF7055?style=flat-square)](https://github.com/Jrixalo/boreal/releases/tag/v0.2.0)
+[![Fedora 45+](https://img.shields.io/badge/Fedora-45%2B-51A2DA?style=flat-square&logo=fedora&logoColor=white)](https://fedoraproject.org/)
+[![GTK4 & Libadwaita](https://img.shields.io/badge/UI-GTK4%20%C2%B7%20Libadwaita-4A86CF?style=flat-square)](https://gtk.org/)
+[![Built in Rust](https://img.shields.io/badge/Rust-2024%20Edition-B7410E?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
+[![License](https://img.shields.io/badge/license-GPL--3.0--or--later-3FB950?style=flat-square)](LICENSE)
+
+[Why Boreal](#-why-boreal) · [Screenshots](#-screenshots) · [Features](#-everything-in-one-place) · [Quick Install](#-install-on-fedora) · [What's New](#-whats-new-in-v020) · [Documentation](#-documentation)
+
+<br />
+
+<img src="docs/screenshots/explore-dark.png" width="92%" alt="Boreal Explore view in Frosted Espresso Dark theme" />
+
+<sub><i>Explore curated Fedora Picks, Flatpaks, and native RPM applications — styled in <b>Frosted Espresso</b>.</i></sub>
+
+</div>
 
 ---
 
-## Live Fedora 45 Benchmark Highlights
+## ✨ Why Boreal?
 
-| Metric | Fedora 45 Status Quo | Boreal (Measured on Fedora 45) |
-|---|---|---|
-| **Idle Background RAM (closed)** | ~800 MiB (`gnome-software` + `packagekitd` + pinned `dnf5daemon` + helpers) | **0 MiB** (GUI exits on close; `boreald` 45 s / `boreal-helper` 30 s idle exit) |
-| **Indexed Software Corpus** | 2,517 AppStream entries (3.67% of repos; 5 console apps) | **80,507 indexed apps & packages** (AppStream + 76,816 RPMs + `/usr/bin/*` + CLI overlay + Flatpaks) |
-| **Full AppStream XML Parse** | Multi-second DOM rebuild | **326 ms** streaming zero-DOM parse across **105.7 MiB** of live XML |
-| **Hybrid Search Latency** | Multi-hundred ms plugin queries | **`<10 ms`** (`p50 < 3 ms`, `p99 < 10 ms`) 4-stage B-tree + FTS5 + trigram + `nucleo-matcher` |
-| **GUI Cold Start & Hybrid GPU** | Persistent service needed | **`<150 ms`** target Frame-1 (`catalog.current` RO mmap); **0 NVIDIA dGPU wake** (`GSK_RENDERER=gl` + `GDK_DISABLE=vulkan`) |
-| **Fedora Rust Packaging** | Hundreds of vendored crates | **100% unvendored** Fedora 45 system crates & shared C libraries (0 vendoring) |
+Most Linux app stores either feel sluggish, keep heavy processes running in the background after you close them, or scatter basic tasks across three or four separate utilities. **Boreal** brings it all together without getting in your way:
+
+- **0 MiB when closed** — Boreal opens fast from a local indexed catalog and exits cleanly when you close the window. Its helper services wake only when needed and shut down automatically when idle.
+- **Flatpaks, Fedora RPMs & local files together** — Install verified Flathub apps, native Fedora packages, fonts, extensions, `.rpm`, `.flatpak`, `.flatpakref`, or `.AppImage` downloads from one place.
+- **Safer, calmer updates** — Regular app updates install right away without forcing a restart. System libraries, drivers, and firmware updates wait neatly for reboot with clear safety checks for split `/boot` and Btrfs setups.
+- **Instant search that stays relevant** — Press `Ctrl+K` for sub-10 ms search across desktop apps and command-line tools, with typo tolerance that filters out unrelated noise.
+- **Warm Light & Dark themes** — Built from the ground up with **Frosted Espresso** (Dark) and **Warm Paper** (Light) palettes that adapt seamlessly to your desktop.
 
 ---
 
-## Quick Start
+## 🎨 Screenshots
 
-### 1. Build & Run Locally
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/categories-dark.png" alt="Boreal Categories view in Frosted Espresso Dark" /><br />
+      <sub><b>Browse by Category — Frosted Espresso (Dark)</b></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/categories-light.png" alt="Boreal Categories view in Warm Paper Light" /><br />
+      <sub><b>Browse by Category — Warm Paper (Light)</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/category-games-dark.png" alt="Games category drill-down with sorting and filtering" /><br />
+      <sub><b>Focused Category Drill-Down & Sorting</b></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/detail-dark.png" alt="Application details with Trust & Compatibility cards" /><br />
+      <sub><b>Clear Provenance, Sandbox & License Info</b></sub>
+    </td>
+  </tr>
+</table>
+
+<details>
+<summary><b>More screenshots:</b> Light mode details, System Doctor, Preferences & More Categories</summary>
+<br />
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/categories-more-dark.png" alt="System, Science, Education, Fonts, and Add-ons categories" /><br />
+      <sub><b>System, Knowledge, Fonts & Extensions</b></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/detail-light.png" alt="Application detail view in Warm Paper Light" /><br />
+      <sub><b>App Detail — Warm Paper (Light)</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/doctor-dark.png" alt="Storage, Health and System Doctor" /><br />
+      <sub><b>Storage & System Health Doctor</b></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/preferences-dark.png" alt="Boreal Preferences dialog" /><br />
+      <sub><b>Clean Preferences & Theme Controls</b></sub>
+    </td>
+  </tr>
+</table>
+
+</details>
+
+---
+
+## 🧩 Everything in One Place
+
+| Everyday Needs | What Boreal Gives You |
+|---|---|
+| **Explore & Categories** | Curated collections (**Featured**, **Fedora Picks**, **Creative Studio**, **Privacy & Security**) plus 11 category buckets with live previews and `Popular` / `A–Z` / `Installed First` sorting. |
+| **App Permissions & Backups** | Built-in **Flatpak permissions toggles**, **CoW/Btrfs app data snapshots** before upgrades or uninstalls, clean **Uninstall + residual data removal**, and **commit rollbacks**. |
+| **Source Switching** | Move apps cleanly between Fedora Flatpak and Flathub without losing your user data or breaking overrides. |
+| **Storage Doctor** | Spot unused Flatpak runtimes, orphaned `~/.var/app` folders, disk cache size, and OS rollback readiness (including split `/boot` guardrails) in one glance. |
+| **Two-Lane Updates** | App updates run live; core OS, driver, and firmware updates stage cleanly with optional update pinning, version skipping, or soak delays. |
+| **Optional Power Mode (`Ctrl+Shift+D`)** | Keeps everyday browsing calm by default, and unfolds **CLI & Dev Tools** (`dnf5`, Homebrew, Distrobox, `mise`), **History & Recovery**, and **Workstation Blueprints** (`YAML` export/apply) whenever you want them. |
+
+---
+
+## 🚀 Install on Fedora
+
+You can install Boreal directly into your user account (`~/.local`) in about two minutes — **no system-wide changes required** and easy to uninstall cleanly anytime.
+
+### 1. Install build dependencies (Fedora 45+)
 
 ```bash
-# Development build (bundled SQLite for quick iteration)
-make -f packaging/Makefile build
-make -f packaging/Makefile test
-
-# Fedora 45 unvendored system-linked release build
-make -f packaging/Makefile SYSTEM_SQLITE=1 release
+sudo dnf install git make gcc clang mold rust cargo gtk4-devel libadwaita-devel
 ```
 
-### 2. Daily-Use User Install (No Root Required)
-
-Install release binaries, user systemd units (`boreald.service`, `boreal-sync.timer`), Session D-Bus activation, desktop entry, vector icons, curated tabs, overlays, and Fluent locales directly into `~/.local/`:
+### 2. Clone, build, and install for your user
 
 ```bash
+git clone https://github.com/Jrixalo/boreal.git
+cd boreal
 make -f packaging/Makefile release install-user
 ```
 
-Then synchronize your live Fedora catalog and launch Boreal:
+### 3. Sync your software catalog and launch
 
 ```bash
 boreal sync
-boreal doctor
-boreal search rg
-boreal tui
 boreal-gui
 ```
 
-To enable periodic background sync (`Nice=15`, `IOSchedulingClass=idle`, battery-aware in-process):
+> **Tip:** To keep your local catalog refreshed automatically in the background (lightweight and battery-aware):
+>
+> ```bash
+> systemctl --user enable --now boreal-sync.timer
+> ```
+
+### Keyboard Shortcuts & Terminal Use
+
+- Press **`Ctrl+K`** to search apps or CLI commands right away (`rg`, `ffmpeg`, `firefox`, etc.)
+- Press **`Ctrl+Shift+D`** to toggle **Standard** vs **Power Mode**
+- Prefer the terminal or SSH? Boreal ships a fast **zero-GTK CLI & TUI**:
 
 ```bash
-systemctl --user enable --now boreal-sync.timer
+boreal search "video editor"     # Sub-10 ms search from terminal
+boreal doctor                    # Check Fedora health, backends & cleanup opportunities
+boreal tui                       # Full interactive terminal storefront
 ```
 
-To cleanly remove the user installation (preserving user snapshots and state):
+### Clean Uninstall
+
+Everything installed into `~/.local` can be removed cleanly with one command (without touching your personal app snapshots or Flatpak data):
 
 ```bash
 make -f packaging/Makefile uninstall-user
 ```
 
-### 3. Optional KDE Plasma Qt6 / Kirigami Frontend (`boreal-qt`)
+---
 
-```bash
-make -f packaging/Makefile qt
-```
+## 🎉 What's New in v0.2.0
 
-Or build the RPM with all 7 subpackages including `boreal-qt`:
+See the full release notes in [CHANGELOG.md](CHANGELOG.md). Highlights of **v0.2.0**:
 
-```bash
-rpmspec --with qt -q --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' packaging/boreal.spec
-```
+- **Redesigned Categories Bento Showcase:** 11 balanced category cards with custom Dark & Light vector artwork, live preview app icons, font specimens, and click-through sorting (`Popular`, `Name A–Z`, `Installed First`).
+- **Smarter Search & Category Ranking:** Tighter relevance floor prevents unrelated substring matches from flooding results, while primary-genre scoring keeps real games, utilities, and apps at the top of category views.
+- **Frosted Espresso & Warm Paper Modal Polish:** Fixed backdrop inheritance so Preferences, About, and dialog sheets render crisply in both Dark and Light color schemes.
+- **Refreshed Preferences & Iconography:** New startup Explore tab choice, startup sync toggle, optional library search toggle, live disk cache cleanup, native sudo askpass prompt support, and consistent custom vector icons across every screen.
 
 ---
 
-## Architecture & Multi-Subpackage RPM Layout
+## 📚 Documentation
 
-| RPM Subpackage | Installed Artifacts | Role |
-|---|---|---|
-| **`boreal`** | `/usr/bin/boreal-gui`, `dev.boreal.Store.{desktop,metainfo.xml}`, icons | Native GTK4/Libadwaita storefront opening `catalog.current` read-only on Frame-1; exits on window close. |
-| **`boreal-daemon`** | `/usr/libexec/{boreald,boreal-sync}`, user systemd units, `dev.boreal.Store1`, GNOME `SearchProvider2`, KDE `KRunner1`, COSMIC `pop-launcher` | Exit-on-idle (45 s) Session D-Bus orchestrator, SQLite WAL/FTS5 catalog indexer, and desktop search providers. Rich dep `Recommends: (dnf5daemon-server >= 5.4 if dnf5)` keeps Atomic images clean. |
-| **`boreal-cli`** | `/usr/bin/boreal` | Headless CLI (`--json`, `--yaml`, `--format=rofi\|fuzzel\|wofi`, `--waybar-json`) and 7-tab `ratatui` TUI with **zero GTK/Wayland dependencies**. |
-| **`boreal-data`** (`noarch`) | `/usr/share/boreal/{vendor.d,curated.d,remediation.d,locales/{en-US,es,ar}/boreal.ftl,cli-overlay.json,id-equivalences.json}` | Fedora Legal-compliant vendor policy profiles, live-reloading curated YAML drop-ins, Fluent locales, and catalog overlays. |
-| **`boreal-helper`** | `/usr/libexec/boreal-helper`, `boreal-helper.service`, `dev.boreal.Helper1.{service,conf,policy}` | Minimal exit-on-idle (30 s) privileged System D-Bus helper covering verified upstream daemon gaps (`dnf5` history undo/rollback, validated `.repo`/COPR, FD-staged local RPMs, `bootc`, `systemd-sysext`) under Polkit. |
-| **`boreal-selinux`** (`noarch`) | `boreal_helper.pp.bz2` | Targeted SELinux policy confining `boreal_helper_t` with Fedora 45 transitions to `rpm_t` (`dnf5`) and `install_t` (`bootc`) and zero `user_home_t` access. |
-| **`boreal-qt`** *(optional, `--with qt`)* | `/usr/bin/boreal-qt`, `dev.boreal.StoreQt.desktop` | Thin C++20/QML Qt6/Kirigami frontend sharing `dev.boreal.Store1` for native KDE Plasma Breeze/SSD integration. |
+* **[CHANGELOG.md](CHANGELOG.md)** — Release history and upgrade highlights.
+* **[User Guide](docs/USER-GUIDE.md)** — Keyboard shortcuts, search operators, Flatpak permissions/snapshots, blueprints, and Atomic (`Silverblue` / `Kinoite` / `bootc`) workflows.
+* **[Architecture Guide](docs/ARCHITECTURE.md)** — Multi-crate design, D-Bus services, SQLite catalog swap, and 4-stage hybrid search.
+* **[Fedora Change Proposal](docs/FEDORA-CHANGE-PROPOSAL.md)** — Technical proposal, benchmarks, RPM subpackages, SELinux policy, and Fedora trademark compliance.
 
----
+<details>
+<summary><b>For Contributors, KDE Plasma Users & Fedora Packagers</b></summary>
+<br />
 
-## Atomic / `bootc` Image Integration
+- **KDE Plasma Qt6 / Kirigami companion (`boreal-qt`):**
+  ```bash
+  make -f packaging/Makefile qt
+  ```
+- **Fedora Atomic / `bootc` container builds:** Build Boreal directly into bootable OCI images without client-side layering using [`packaging/Containerfile.bootc-example`](packaging/Containerfile.bootc-example).
+- **Local CI & RPM spec verification:** Run formatting, Clippy (`-D warnings`), full tests, zero-GTK CLI checks, `.desktop` / AppStream validation, Polkit/D-Bus XML checks, and RPM subpackage parsing:
+  ```bash
+  ./scripts/verify-all.sh
+  ```
 
-Bake Boreal directly into Fedora Silverblue, Kinoite, COSMIC Atomic, or Universal Blue OCI images with **zero client-side RPM layering** and full `bootc container lint` compliance using [`packaging/Containerfile.bootc-example`](packaging/Containerfile.bootc-example):
-
-```bash
-podman build -f packaging/Containerfile.bootc-example \
-    --build-arg BASE_IMAGE=quay.io/fedora/fedora-silverblue:45 \
-    -t ghcr.io/<you>/fedora-silverblue-boreal:45 .
-```
-
----
-
-## Local CI & Packaging Verification
-
-Run the complete local verification suite (`cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, zero-GTK verification on `boreal-cli`, `desktop-file-validate`, `appstreamcli validate --no-net`, Polkit DTD `xmllint`, `rpmspec --parse` for both 6-package default and 7-package `--with qt`, optional SELinux module build, and optional `boreal-qt` CMake build):
-
-```bash
-./scripts/verify-all.sh
-# Or packaging checks only:
-./scripts/verify-all.sh --packaging-only
-# Or via Makefile:
-make -f packaging/Makefile verify-all
-```
+</details>
 
 ---
 
-## Fedora Legal & Trademark Discipline
+## 📄 License & Credits
 
-* Boreal uses the neutral upstream reverse-DNS namespace **`dev.boreal.*`** and does not squat on `org.fedoraproject.*`.
-* Official Fedora builds ship with **zero non-free or third-party repositories enabled by default** and **zero hardcoded patent-encumbered codec swap tables**. Third-party enablement integrates strictly with Fedora's `fedora-third-party` and `fedora-cisco-openh264` opt-in flows.
-
-## License
-
-Boreal is free software licensed under the **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)**. See [LICENSE](LICENSE) for the full license text. AppStream metadata in `packaging/desktop/dev.boreal.Store.metainfo.xml` is licensed under `CC0-1.0`.
+* Licensed under the **GNU General Public License v3.0 or later ([`GPL-3.0-or-later`](LICENSE))**.
+* AppStream metadata ([`dev.boreal.Store.metainfo.xml`](packaging/desktop/dev.boreal.Store.metainfo.xml)) is licensed under `CC0-1.0`.
+* UI styling follows the **Jrixalo Design System v2.0.1** (*Frosted Espresso* Dark & *Warm Paper* Light).

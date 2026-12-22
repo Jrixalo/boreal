@@ -11,12 +11,12 @@
 %global selinux_module boreal_helper
 
 Name:           boreal
-Version:        0.1.0
+Version:        0.2.0
 Release:        %{?autorelease}%{!?autorelease:1%{?dist}}
 Summary:        Next-generation Fedora Linux app and program store (GTK4 / Libadwaita)
 
 License:        GPL-3.0-or-later
-URL:            https://github.com/boreal-linux/boreal
+URL:            https://github.com/Jrixalo/boreal
 Source0:        %{url}/archive/v%{version}/%{name}-%{version}.tar.gz
 
 ExclusiveArch:  %{rust_arches}
@@ -384,5 +384,7 @@ fi
 %endif
 
 %changelog
-%{?autochangelog}%{!?autochangelog:* Tue Dec 22 2026 Boreal Contributors <dev@boreal.dev> - 0.1.0-1
+%{?autochangelog}%{!?autochangelog:* Tue Dec 22 2026 Boreal Contributors <dev@boreal.dev> - 0.2.0-1
+- Categories Bento showcase with bespoke light/dark vector artwork, drill-down sorting, search relevance floor, Preferences refresh, native sudo askpass, and modal/theme polish.
+* Tue Dec 22 2026 Boreal Contributors <dev@boreal.dev> - 0.1.0-1
 - Initial Fedora 45 unvendored multi-subpackage specification with Fluent locales and optional boreal-qt.}
