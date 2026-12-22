@@ -17,9 +17,10 @@ use boreal_backends::{
     AppImageBackend, AppImageIntegrateOptions, AtomicBackend, BackendBase, CatalogBackend,
     CoexistenceBackupEntry, CoexistenceBackupStore, CoexistenceManager, CoexistenceStatus,
     DevToolBackend, DevToolsBackend, Dnf5Backend, FirmwareBackend, FlatpakBackend, FwupdBackend,
-    HistoryEntry, HostProbe, LocalAppImageBackend, MigrationExecOptions, OsDeploymentBackend,
-    PermissionOverrideDiff, PlanFailure, ResolvedPlan, SolverRemediation, TransactionBackend,
-    TwoLaneClassifier, TwoLanePlan, TxOperation, TxRequest, UndoFeasibility, UpdateItem,
+    HistoryEntry, HostProbe, InstalledFlatpakRef, LocalAppImageBackend, MigrationExecOptions,
+    OsDeploymentBackend, PermissionOverrideDiff, PlanFailure, RepoDescriptor, ResolvedPlan,
+    SolverRemediation, TransactionBackend, TwoLaneClassifier, TwoLanePlan, TxOperation, TxRequest,
+    UndoFeasibility, UpdateItem,
 };
 use boreal_core::blueprint::{
     BlueprintError, BlueprintOrigin, LiveAppState, LiveSystemState, audit_drift, from_yaml,
@@ -1792,6 +1793,53 @@ async fn cmd_remove(
 // 7. `migrate`
 // ============================================================================
 
+/// Resolve and validate the installed app, source remote, and target remote for `migrate`.
+/// Never fabricates a source remote when the app is not installed.
+pub(crate) fn resolve_migration_endpoints(
+    id: &str,
+    from: Option<&str>,
+    to: &str,
+    installed_refs: &[InstalledFlatpakRef],
+    remotes: &[RepoDescriptor],
+) -> Result<(String, String, InstallScope)> {
+    let Some(installed) = installed_refs
+        .iter()
+        .find(|r| r.app_id.eq_ignore_ascii_case(id))
+    else {
+        bail!("Flatpak app '{id}' is not installed (use `boreal search` to find installed apps)");
+    };
+    if let Some(requested_from) = from
+        && !installed.origin.eq_ignore_ascii_case(requested_from)
+    {
+        bail!(
+            "Flatpak app '{id}' is installed from '{}', not '{requested_from}'",
+            installed.origin
+        );
+    }
+    let mut available: Vec<String> = remotes.iter().map(|r| r.id.clone()).collect();
+    available.sort();
+    available.dedup();
+    if !remotes.iter().any(|r| r.id.eq_ignore_ascii_case(to)) {
+        let list = if available.is_empty() {
+            "none".to_string()
+        } else {
+            available.join(", ")
+        };
+        bail!("'{to}' is not a configured Flatpak remote (available: {list})");
+    }
+    if installed.origin.eq_ignore_ascii_case(to) {
+        bail!(
+            "Flatpak app '{id}' is already installed from '{}'; nothing to migrate",
+            installed.origin
+        );
+    }
+    Ok((
+        installed.app_id.clone(),
+        installed.origin.clone(),
+        installed.scope,
+    ))
+}
+
 async fn cmd_migrate(
     cli: &Cli,
     paths: &BorealPaths,
@@ -1799,29 +1847,29 @@ async fn cmd_migrate(
     args: &MigrateArgs,
 ) -> Result<BorealExitCode> {
     let fp = FlatpakBackend::new();
+    cmd_migrate_with_backend(cli, paths, palette, args, &fp).await
+}
+
+pub(crate) async fn cmd_migrate_with_backend(
+    cli: &Cli,
+    paths: &BorealPaths,
+    palette: &Palette,
+    args: &MigrateArgs,
+    fp: &FlatpakBackend,
+) -> Result<BorealExitCode> {
     let installed_refs = fp.list_installed_refs(false).unwrap_or_default();
-
-    let matched = installed_refs.iter().find(|r| {
-        r.app_id.eq_ignore_ascii_case(&args.id)
-            && args
-                .from
-                .as_deref()
-                .is_none_or(|f| r.origin.eq_ignore_ascii_case(f))
-    });
-
-    let from_app_id = matched
-        .map(|r| r.app_id.clone())
-        .unwrap_or_else(|| args.id.clone());
-    let from_remote = args
-        .from
-        .clone()
-        .or_else(|| matched.map(|r| r.origin.clone()))
-        .unwrap_or_else(|| "fedora".to_string());
+    let remotes = fp.list_remotes_sync().unwrap_or_default();
+    let (from_app_id, from_remote, installed_scope) = resolve_migration_endpoints(
+        &args.id,
+        args.from.as_deref(),
+        &args.to,
+        &installed_refs,
+        &remotes,
+    )?;
     let scope = args
         .scope
         .map(InstallScope::from)
-        .or_else(|| matched.map(|r| r.scope))
-        .unwrap_or(InstallScope::System);
+        .unwrap_or(installed_scope);
 
     let merger = IdentityMerger::new(SourcePolicyProfile::FedoraBalanced);
     let to_app_id = args.to_id.clone().unwrap_or_else(|| {

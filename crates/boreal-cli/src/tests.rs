@@ -2,16 +2,17 @@
 
 use crate::cli::*;
 use crate::commands::{
-    StoreStatusReport, UnifiedHistoryRow, cmd_perms_with_backend, cmd_snapshot_with_backend,
-    collect_live_blueprint_and_state_with_flatpak, dispatch, evaluate_blueprint_yaml,
-    format_info_binaries, format_waybar_payload, hydrate_app_bundle, inspect_rpm_file,
-    local_file_install_error, plan_remove_fallback_target, resolve_app_bundle,
-    resolve_installed_pin_version, update_check_exit_code,
+    StoreStatusReport, UnifiedHistoryRow, cmd_migrate_with_backend, cmd_perms_with_backend,
+    cmd_snapshot_with_backend, collect_live_blueprint_and_state_with_flatpak, dispatch,
+    evaluate_blueprint_yaml, format_info_binaries, format_waybar_payload, hydrate_app_bundle,
+    inspect_rpm_file, local_file_install_error, plan_remove_fallback_target, resolve_app_bundle,
+    resolve_installed_pin_version, resolve_migration_endpoints, update_check_exit_code,
 };
 use crate::format::*;
 use crate::tui::{ActiveOverlay, AppState, TuiFilter, TuiTab, handle_key_event, render_frame};
 use boreal_backends::{
-    DuplicateRuntimeCost, FlatpakBackend, FlatpakPaths, OrphanedAppData, TwoLanePlan, UpdateItem,
+    DuplicateRuntimeCost, FlatpakBackend, FlatpakPaths, InstalledFlatpakRef, OrphanedAppData,
+    RepoDescriptor, TwoLanePlan, UpdateItem,
 };
 use boreal_core::blueprint::{BlueprintOrigin, LiveAppState, LiveSystemState, to_yaml};
 use boreal_core::{
@@ -2078,6 +2079,192 @@ async fn blueprint_export_includes_effective_permissions_without_user_override()
         drift.is_converged(),
         "exported blueprint should converge: {drift:?}"
     );
+}
+
+#[test]
+fn migrate_validates_installed_app_target_remote_and_same_source() {
+    let installed = |app_id: &str, origin: &str| InstalledFlatpakRef {
+        app_id: app_id.to_string(),
+        arch: "x86_64".to_string(),
+        branch: "stable".to_string(),
+        is_runtime: false,
+        scope: InstallScope::User,
+        origin: origin.to_string(),
+        commit: "abc123".to_string(),
+        runtime: None,
+        sdk: None,
+        command: None,
+        eol: None,
+        install_bytes: 0,
+        metadata_path: PathBuf::from("/tmp/boreal-test/flatpak/metadata"),
+    };
+    let remote = |id: &str| RepoDescriptor {
+        id: id.to_string(),
+        name: id.to_string(),
+        source_kind: SourceKind::Flatpak,
+        scope: InstallScope::System,
+        enabled: true,
+        url: None,
+        metalink: None,
+        mirrorlist: None,
+        gpgcheck: None,
+        gpgkey: Vec::new(),
+        file_path: None,
+        is_official: false,
+        is_oci: false,
+        trust_tier: TrustTier::Tier1OfficialOrVerifiedFoss,
+        raw_options: BTreeMap::new(),
+    };
+    let remotes = vec![remote("flathub"), remote("fedora")];
+    let refs = vec![installed("com.example.App", "flathub")];
+
+    let err = resolve_migration_endpoints("org.gnome.Boxes", None, "flathub", &refs, &remotes)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("'org.gnome.Boxes' is not installed"), "{err}");
+
+    let err = resolve_migration_endpoints(
+        "com.example.App",
+        None,
+        "nonexistent-remote",
+        &refs,
+        &remotes,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        err.contains("'nonexistent-remote' is not a configured Flatpak remote"),
+        "{err}"
+    );
+    assert!(err.contains("available: fedora, flathub"), "{err}");
+
+    let err = resolve_migration_endpoints("com.example.App", None, "flathub", &refs, &remotes)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("already installed from 'flathub'; nothing to migrate"),
+        "{err}"
+    );
+
+    let err =
+        resolve_migration_endpoints("com.example.App", Some("fedora"), "fedora", &refs, &remotes)
+            .unwrap_err()
+            .to_string();
+    assert!(
+        err.contains("installed from 'flathub', not 'fedora'"),
+        "{err}"
+    );
+
+    assert!(
+        resolve_migration_endpoints("COM.EXAMPLE.APP", None, "Flathub", &refs, &remotes).is_err()
+    );
+    let (app_id, from, scope) =
+        resolve_migration_endpoints("com.example.App", None, "fedora", &refs, &remotes).unwrap();
+    assert_eq!(app_id, "com.example.App");
+    assert_eq!(from, "flathub");
+    assert_eq!(scope, InstallScope::User);
+}
+
+#[tokio::test]
+async fn migrate_plans_against_fake_flatpak_installation_and_rejects_noop() {
+    let tmp = TestTempDir::new("migrate-endpoints");
+    let fp_paths = FlatpakPaths::from_root(&tmp.path);
+    write_fake_flatpak_app(
+        &fp_paths.user_root,
+        "org.example.Migratable",
+        perm_app_metadata(),
+    );
+    // Record origin via repo/refs/remotes and configure two remotes.
+    let ref_dir = fp_paths
+        .user_root
+        .join("repo/refs/remotes/flathub/app/org.example.Migratable/x86_64/stable");
+    std::fs::create_dir_all(&ref_dir).unwrap();
+    std::fs::write(ref_dir.join("abc123"), b"ref").unwrap();
+    std::fs::create_dir_all(fp_paths.user_root.join("repo")).unwrap();
+    std::fs::write(
+        fp_paths.user_root.join("repo/config"),
+        "[core]\nrepo_version=1\n\n[remote \"flathub\"]\nurl=https://dl.flathub.org/repo/\n\n[remote \"fedora\"]\nurl=oci+https://registry.fedoraproject.org\n",
+    )
+    .unwrap();
+    let fp = FlatpakBackend::with_paths(fp_paths);
+    let paths = BorealPaths::from_root(&tmp.path);
+
+    let noop = Cli::parse_from([
+        "boreal",
+        "--dry-run",
+        "--no-color",
+        "migrate",
+        "org.example.Migratable",
+        "--to",
+        "flathub",
+    ]);
+    let err = cmd_migrate_with_backend(
+        &noop,
+        &paths,
+        &Palette::plain(),
+        extract_migrate_args(&noop),
+        &fp,
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(
+        err.contains("already installed from 'flathub'; nothing to migrate"),
+        "{err}"
+    );
+
+    let unknown_target = Cli::parse_from([
+        "boreal",
+        "--dry-run",
+        "--no-color",
+        "migrate",
+        "org.example.Migratable",
+        "--to",
+        "nonexistent-remote",
+    ]);
+    let err = cmd_migrate_with_backend(
+        &unknown_target,
+        &paths,
+        &Palette::plain(),
+        extract_migrate_args(&unknown_target),
+        &fp,
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(
+        err.contains("'nonexistent-remote' is not a configured Flatpak remote"),
+        "{err}"
+    );
+
+    let valid = Cli::parse_from([
+        "boreal",
+        "--dry-run",
+        "--no-color",
+        "migrate",
+        "org.example.Migratable",
+        "--to",
+        "fedora",
+    ]);
+    assert_eq!(
+        cmd_migrate_with_backend(
+            &valid,
+            &paths,
+            &Palette::plain(),
+            extract_migrate_args(&valid),
+            &fp
+        )
+        .await
+        .unwrap(),
+        BorealExitCode::Success
+    );
+}
+
+fn extract_migrate_args(cli: &Cli) -> &MigrateArgs {
+    match &cli.command {
+        Command::Migrate(args) => args,
+        _ => panic!("expected migrate command"),
+    }
 }
 
 #[tokio::test]
