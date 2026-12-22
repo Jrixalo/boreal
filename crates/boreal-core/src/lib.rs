@@ -1,13 +1,18 @@
 // SPDX-FileCopyrightText: 2026 Jrixalo
 // SPDX-License-Identifier: GPL-3.0-or-later
 pub mod blueprint;
+pub mod data_management;
 pub mod db;
 pub mod i18n;
 pub mod identity;
 pub mod layout;
+pub mod legal;
 pub mod model;
+pub mod notices;
 pub mod paths;
+pub mod privacy;
 pub mod search;
+pub mod third_party;
 pub mod trust;
 pub mod vercmp;
 

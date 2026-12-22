@@ -131,8 +131,58 @@ pub enum Command {
     Coexistence(CoexistenceArgs),
     /// Sync AppStream, Flatpak, RPM, and CLI overlay metadata into the local catalog.
     Sync(SyncArgs),
+    /// Show bundled legal documents (overview, privacy, terms, disclaimer, trademarks, licence, security).
+    Legal(LegalArgs),
+    /// Print the GNU General Public License v3.0 or later text bundled with Boreal.
+    License,
+    /// Explore bundled third-party dependency licences offline (search, filter, --json).
+    Licenses(LicensesArgs),
+    /// Show the Privacy Policy or live local privacy status (`boreal privacy status`).
+    Privacy(PrivacyArgs),
     /// Launch the interactive Ratatui terminal UI.
     Tui(TuiArgs),
+}
+
+#[derive(Debug, Clone, Args)]
+pub struct LegalArgs {
+    /// Topic to display: privacy, terms, disclaimer, trademarks, license, security,
+    /// overview (default when omitted).
+    pub topic: Option<String>,
+
+    /// List available legal document topics instead of printing a document.
+    #[arg(long)]
+    pub list: bool,
+}
+
+#[derive(Debug, Clone, Args)]
+pub struct LicensesArgs {
+    /// Search package name, version, SPDX expression, copyright notices or notes.
+    #[arg(long, short = 's')]
+    pub search: Option<String>,
+
+    /// Filter by exact SPDX licence expression (e.g. `MPL-2.0`).
+    #[arg(long)]
+    pub license: Option<String>,
+
+    /// Filter by dependency kind: direct, transitive, or system.
+    #[arg(long)]
+    pub kind: Option<String>,
+
+    /// Show full details and bundled licence text for a package name.
+    #[arg(long)]
+    pub show: Option<String>,
+}
+
+#[derive(Debug, Clone, Args)]
+pub struct PrivacyArgs {
+    #[command(subcommand)]
+    pub action: Option<PrivacyAction>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Subcommand)]
+pub enum PrivacyAction {
+    /// Show live privacy status, local data locations and storage usage.
+    Status,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]

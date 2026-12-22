@@ -19,6 +19,7 @@ bitflags.workspace = true
 blake3.workspace = true
 directories.workspace = true
 nucleo-matcher.workspace = true
+regex.workspace = true
 rusqlite.workspace = true
 rustix.workspace = true
 serde.workspace = true

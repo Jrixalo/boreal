@@ -10,6 +10,7 @@ Usage:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -19,6 +20,47 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 NOTICES = ROOT / "THIRD-PARTY-NOTICES.md"
+DATA_LICENSES = ROOT / "data" / "third-party-licenses.json"
+DOCUMENT_VERSION = "1.0"
+LAST_UPDATED = "2026-12-23"
+
+SYSTEM_LIBRARIES = [
+    (
+        "gtk4",
+        "LGPL-2.0-or-later AND LGPL-2.1-or-later AND Apache-2.0 AND CC0-1.0 AND MIT AND MIT-open-group AND HPND-sell-variant AND GPL-2.0-or-later AND GPL-3.0-or-later AND OFL-1.1",
+        "Dynamically linked system library (Fedora 45 gtk4 package metadata shown; other distributions may vary).",
+    ),
+    (
+        "libadwaita",
+        "LGPL-2.1-or-later AND MIT",
+        "Dynamically linked system library (Fedora 45 libadwaita package metadata shown; other distributions may vary).",
+    ),
+    (
+        "flatpak",
+        "LGPL-2.1-or-later",
+        "Dynamically linked/used system runtime (Flatpak CLI and libraries; distribution package metadata).",
+    ),
+    (
+        "sqlite",
+        "blessing",
+        "Dynamically linked system library (SQLite public-domain blessing; distribution package metadata).",
+    ),
+    (
+        "libwebp",
+        "Apache-2.0 AND BSD-3-Clause WITH Google-Patent-WebM AND BSD-3-Clause AND FSFULLRWD",
+        "Dynamically linked system library (Fedora 45 libwebp package metadata shown; other distributions may vary).",
+    ),
+    (
+        "glycin-loaders",
+        "(MPL-2.0 OR LGPL-2.1-or-later) AND Apache-2.0 WITH LLVM-exception AND BSD-3-Clause AND CC0-1.0 AND GPL-3.0-or-later AND IJG AND ISC AND MIT AND Unicode-3.0 AND Unicode-DFS-2016 AND (0BSD OR MIT OR Apache-2.0) AND (Apache-2.0 OR MIT) AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT) AND (BSD-2-Clause OR Apache-2.0 OR MIT) AND (BSD-3-Clause OR Apache-2.0) AND (MIT OR Apache-2.0 OR Zlib) AND (Unlicense OR MIT)",
+        "System image loader runtime (Fedora 45 glycin-loaders package metadata shown; not bundled by Boreal).",
+    ),
+    (
+        "appstream",
+        "GPL-2.0-or-later AND LGPL-2.1-or-later",
+        "Build-time validation tool and system library (Fedora 45 appstream package metadata shown; not bundled by Boreal).",
+    ),
+]
 COPYRIGHT_TAG = "SPDX-FileCopyrightText: 2026 Jrixalo"
 GPL_TAG = "SPDX-License-Identifier: GPL-3.0-or-later"
 METADATA_FILE = "packaging/desktop/dev.boreal.Store.metainfo.xml"
@@ -219,9 +261,13 @@ def render_notices(rows: list[tuple[str, str, str, str]]) -> str:
         "",
         "# Third-Party Notices",
         "",
+        f"**Document version:** {DOCUMENT_VERSION}",
+        f"**Last updated:** {LAST_UPDATED}",
+        "",
         "Boreal is licensed under GPL-3.0-or-later (see LICENSE and COPYRIGHT). This",
         "file records third-party components used by Boreal. The Rust dependency table",
-        "is generated from Cargo.lock via `cargo metadata --locked`; regenerate with",
+        "and structured explorer data (`data/third-party-licenses.json`) are generated",
+        "from Cargo.lock via `cargo metadata --locked`; regenerate with",
         "`./scripts/check-license-compliance.py --write` and verify with",
         "`./scripts/check-license-compliance.py --check` (also run by",
         "`scripts/verify-all.sh`).",
@@ -280,6 +326,164 @@ def render_notices(rows: list[tuple[str, str, str, str]]) -> str:
     return "\n".join(lines)
 
 
+def collect_license_files(pkg: dict) -> list[tuple[str, str]]:
+    manifest = pkg.get("manifest_path")
+    if not manifest:
+        return []
+    root = Path(manifest).parent
+    candidates: list[Path] = []
+    license_file = pkg.get("license_file")
+    if license_file:
+        candidates.append(root / license_file)
+    try:
+        entries = sorted(root.iterdir(), key=lambda p: p.name)
+    except OSError:
+        entries = []
+    for path in entries:
+        name = path.name.upper()
+        if name.startswith(("LICENSE", "LICENCE", "COPYING", "NOTICE", "UNLICENSE")):
+            candidates.append(path)
+    files: list[tuple[str, str]] = []
+    seen: set[Path] = set()
+    for path in candidates:
+        try:
+            resolved = path.resolve()
+        except OSError:
+            continue
+        if resolved in seen or not path.is_file():
+            continue
+        seen.add(resolved)
+        try:
+            if path.stat().st_size > 2 * 1024 * 1024:
+                continue
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        files.append((path.name, text))
+    return files
+
+
+def build_license_data(
+    meta: dict, rows: list[tuple[str, str, str, str]]
+) -> tuple[dict, list[str]]:
+    errors: list[str] = []
+    workspace = set(meta["workspace_members"])
+    nodes = {
+        n["id"]: n for n in meta.get("resolve", {}).get("nodes", [])
+    }
+    direct_ids: set[str] = set()
+    for member in workspace:
+        node = nodes.get(member)
+        if not node:
+            continue
+        for dep in node.get("deps", []):
+            direct_ids.add(dep.get("pkg", ""))
+    workspace_pkgs = [p for p in meta["packages"] if p["id"] not in workspace]
+    by_key = {(p["name"], p["version"]): p for p in workspace_pkgs}
+
+    license_texts: dict[str, str] = {}
+    packages: list[dict] = []
+    for name, version, license_expr, source_label in rows:
+        pkg = by_key.get((name, version))
+        if not pkg:
+            errors.append(f"{name} {version}: missing from cargo metadata packages")
+            continue
+        license_files = collect_license_files(pkg)
+        text_ids: list[str] = []
+        notices: set[str] = set()
+        for _fname, raw in license_files:
+            text = raw.replace("\r\n", "\n").replace("\r", "\n").strip()
+            if not text:
+                continue
+            digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+            license_texts.setdefault(digest, text)
+            text_ids.append(digest)
+            for line in text.splitlines():
+                stripped = line.strip()
+                low = stripped.lower()
+                if (
+                    "copyright" in low
+                    or "©" in stripped
+                    or low.startswith("required notice:")
+                ) and len(stripped) <= 400:
+                    notices.add(stripped)
+        upstream = None
+        for key in ("repository", "homepage"):
+            value = (pkg.get(key) or "").strip()
+            if value.startswith("https://") and not any(c.isspace() for c in value):
+                upstream = value
+                break
+        source_url = None
+        if source_label == "crates.io":
+            source_url = f"https://crates.io/crates/{name}/{version}"
+        if "MPL-2.0" in license_expr:
+            source_availability = (
+                "MPL-2.0 source is available from crates.io and the upstream repository; "
+                "modifications to MPL-2.0 files must remain available under MPL-2.0."
+            )
+        elif source_label == "crates.io":
+            source_availability = "Crate source and package are published on crates.io."
+        else:
+            source_availability = f"Source listed as: {source_label}."
+        notes = ""
+        if not text_ids:
+            notes = (
+                "Crate package does not include a license file; declared licence "
+                "expression and upstream/source links are provided instead."
+            )
+        packages.append(
+            {
+                "name": name,
+                "version": version,
+                "license": license_expr,
+                "dependency_kind": "direct"
+                if pkg.get("id") in direct_ids
+                else "transitive",
+                "bundled": True,
+                "upstream_url": upstream,
+                "source_url": source_url,
+                "source_availability": source_availability,
+                "license_text_ids": sorted(set(text_ids)),
+                "copyright_notices": sorted(notices),
+                "notes": notes,
+            }
+        )
+
+    for name, license_expr, notes in SYSTEM_LIBRARIES:
+        packages.append(
+            {
+                "name": name,
+                "version": "distribution-provided",
+                "license": license_expr,
+                "dependency_kind": "system",
+                "bundled": False,
+                "upstream_url": None,
+                "source_url": None,
+                "source_availability": (
+                    "Provided dynamically by the system distribution; not bundled in "
+                    "Boreal artifacts. See distribution package metadata for exact version "
+                    "and license texts."
+                ),
+                "license_text_ids": [],
+                "copyright_notices": [],
+                "notes": notes,
+            }
+        )
+    packages.sort(key=lambda p: (p["name"].lower(), p["version"], p["dependency_kind"]))
+    data = {
+        "schema_version": 1,
+        "document_version": DOCUMENT_VERSION,
+        "last_updated": LAST_UPDATED,
+        "generated_from": (
+            "Cargo.lock via `cargo metadata --locked`; system library entries from "
+            "Fedora 45 package metadata"
+        ),
+        "packages": packages,
+        "license_texts": dict(sorted(license_texts.items())),
+    }
+    return data, errors
+
+
 def check_dependencies(meta: dict) -> tuple[list[str], list[tuple[str, str, str, str]]]:
     errors: list[str] = []
     workspace = set(meta["workspace_members"])
@@ -321,9 +525,15 @@ def main() -> int:
         dep_errors, rows = check_dependencies(meta)
         errors += dep_errors
         rendered = render_notices(rows)
+        license_data, data_errors = build_license_data(meta, rows)
+        errors += data_errors
+        rendered_json = json.dumps(license_data, indent=2, ensure_ascii=False) + "\n"
         if write_mode:
             NOTICES.write_text(rendered, encoding="utf-8")
+            DATA_LICENSES.parent.mkdir(parents=True, exist_ok=True)
+            DATA_LICENSES.write_text(rendered_json, encoding="utf-8")
             print(f"Wrote {NOTICES.relative_to(ROOT)}")
+            print(f"Wrote {DATA_LICENSES.relative_to(ROOT)}")
         else:
             if not NOTICES.is_file():
                 errors.append("THIRD-PARTY-NOTICES.md is missing; run --write")
@@ -333,6 +543,14 @@ def main() -> int:
                 )
             else:
                 print("THIRD-PARTY-NOTICES.md matches Cargo.lock dependency metadata")
+            if not DATA_LICENSES.is_file():
+                errors.append("data/third-party-licenses.json is missing; run --write")
+            elif DATA_LICENSES.read_text(encoding="utf-8") != rendered_json:
+                errors.append(
+                    "data/third-party-licenses.json is out of date; run scripts/check-license-compliance.py --write"
+                )
+            else:
+                print("data/third-party-licenses.json matches dependency notices")
     if errors:
         print("\nLicense compliance errors:", file=sys.stderr)
         for err in errors:

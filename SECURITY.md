@@ -3,6 +3,9 @@
 
 # Security Policy
 
+**Document version:** 1.0
+**Last updated:** 2026-12-23
+
 ## Supported versions
 
 Security fixes are provided for the latest released Boreal version (currently

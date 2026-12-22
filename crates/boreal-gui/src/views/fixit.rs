@@ -1417,6 +1417,9 @@ fn build_media_codecs_ui(
         "100% Fedora-Legal Media Guidance",
         Some("Uses Fedora's official Cisco OpenH264 repository and fedora-third-party. Flatpak apps from Flathub ship sandboxed FFmpeg/VA-API runtime extensions automatically."),
     ));
+    body.append(&crate::views::widgets::contextual_notice_alert(
+        boreal_core::notices::ContextualNoticeKind::ThirdPartyRepository,
+    ));
 
     if let Some(note) = context_note
         && !note.trim().is_empty()

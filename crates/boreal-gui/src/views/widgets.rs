@@ -7,7 +7,9 @@ use crate::icons::app_kind_icon_and_tone_for_item;
 use crate::state::{
     AppContext, DeferredIconRequest, primary_source_badge, source_mask_labels, trust_tier_badge,
 };
+use boreal_core::notices::{ContextualNoticeKind, contextual_notice};
 use boreal_core::{AppKind, HomeCardDto, SearchHit};
+use gtk4::gio;
 use gtk4::glib;
 use gtk4::prelude::*;
 use libadwaita as adw;
@@ -231,6 +233,7 @@ pub fn jx_alert(tone: &str, icon_name: &str, title: &str, detail: Option<&str>) 
         .xalign(0.0)
         .wrap(true)
         .wrap_mode(gtk4::pango::WrapMode::WordChar)
+        .max_width_chars(76)
         .css_classes(["heading"])
         .build();
     text_col.append(&title_lbl);
@@ -243,6 +246,7 @@ pub fn jx_alert(tone: &str, icon_name: &str, title: &str, detail: Option<&str>) 
             .xalign(0.0)
             .wrap(true)
             .wrap_mode(gtk4::pango::WrapMode::WordChar)
+            .max_width_chars(76)
             .css_classes(["caption", "dim-label"])
             .build();
         text_col.append(&detail_lbl);
@@ -250,6 +254,60 @@ pub fn jx_alert(tone: &str, icon_name: &str, title: &str, detail: Option<&str>) 
 
     row.append(&text_col);
     row
+}
+
+/// Build the concise inline contextual safety notice used by operation dialogs.
+pub fn contextual_notice_alert(kind: ContextualNoticeKind) -> gtk4::Box {
+    let notice = contextual_notice(kind);
+    jx_alert(
+        notice.severity,
+        notice.icon,
+        notice.title,
+        Some(notice.detail),
+    )
+}
+
+/// Confirm with the user before opening an external HTTP(S) website, naming the exact
+/// destination and explaining that the destination receives ordinary request metadata.
+pub fn confirm_open_external_url(ctx: &Rc<AppContext>, url: &str) {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+        ctx.toast("Blocked non-HTTP(S) link for safety");
+        return;
+    }
+    let notice = contextual_notice(ContextualNoticeKind::ExternalWebsite);
+    let body = format!("{}\n\nDestination:\n{trimmed}", notice.detail);
+    let dlg = plain_alert_dialog(notice.title, &body);
+    dlg.add_response("cancel", "Cancel");
+    dlg.add_response("open", "Open Website");
+    dlg.set_response_appearance("open", adw::ResponseAppearance::Suggested);
+    dlg.set_default_response(Some("cancel"));
+    dlg.set_close_response("cancel");
+
+    let ctx_c = Rc::clone(ctx);
+    let url_c = trimmed.to_string();
+    let parent = ctx
+        .window_widget()
+        .unwrap_or_else(|| ctx.nav_view.clone().upcast::<gtk4::Widget>());
+    dlg.choose(&parent, None::<&gio::Cancellable>, move |resp| {
+        if resp != "open" {
+            return;
+        }
+        let launcher = gtk4::UriLauncher::new(&url_c);
+        let ctx_weak = Rc::downgrade(&ctx_c);
+        let url_owned = url_c.clone();
+        launcher.launch(
+            ctx_c.window().as_ref(),
+            None::<&gio::Cancellable>,
+            move |res| {
+                if let Err(err) = res
+                    && let Some(ctx) = ctx_weak.upgrade()
+                {
+                    ctx.toast(&format!("Could not open {url_owned}: {err}"));
+                }
+            },
+        );
+    });
 }
 
 /// Safely configure `ellipsize` + `max_width_chars` on a `gtk4::Label` without triggering

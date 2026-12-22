@@ -83,6 +83,10 @@ pub async fn dispatch(cli: &Cli) -> Result<BorealExitCode> {
         Command::Status(args) => cmd_status(cli, &paths, &palette, args).await,
         Command::Coexistence(args) => cmd_coexistence(cli, &paths, &palette, args).await,
         Command::Sync(args) => cmd_sync(cli, &paths, &palette, args).await,
+        Command::Legal(args) => cmd_legal(cli, &palette, args),
+        Command::License => cmd_license(cli, &palette),
+        Command::Licenses(args) => cmd_licenses(cli, &palette, args),
+        Command::Privacy(args) => cmd_privacy(cli, &paths, &palette, args),
         Command::Tui(args) => {
             tui::run_tui(paths, args.tab).await?;
             Ok(BorealExitCode::Success)
@@ -5156,6 +5160,474 @@ pub fn dir_bytes(root: &Path) -> u64 {
         }
     }
     total
+}
+
+// ============================================================================
+// Legal, Licence & Privacy Commands (offline, zero daemon / zero GTK)
+// ============================================================================
+
+#[derive(Debug, Clone, Serialize)]
+struct LegalDocumentOutput {
+    document: String,
+    title: String,
+    summary: String,
+    version: String,
+    last_updated: String,
+    source_path: String,
+    body: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct LegalOverviewOutput {
+    document: String,
+    version: String,
+    last_updated: String,
+    body: String,
+    documents: Vec<LegalDocumentSummary>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct LegalDocumentSummary {
+    id: String,
+    title: String,
+    summary: String,
+    version: String,
+    last_updated: String,
+    source_path: String,
+}
+
+fn legal_document_output(doc: &boreal_core::legal::LegalDocument) -> LegalDocumentOutput {
+    LegalDocumentOutput {
+        document: doc.id.to_string(),
+        title: doc.title.to_string(),
+        summary: doc.summary.to_string(),
+        version: doc.version.to_string(),
+        last_updated: doc.last_updated.to_string(),
+        source_path: doc.source_path.to_string(),
+        body: boreal_core::legal::document_text(doc),
+    }
+}
+
+fn cmd_legal(cli: &Cli, palette: &Palette, args: &LegalArgs) -> Result<BorealExitCode> {
+    use boreal_core::legal::{
+        LEGAL_DOCUMENT_VERSION, LEGAL_DOCUMENTS, LEGAL_LAST_UPDATED, legal_document,
+        overview_markdown,
+    };
+
+    if args.list {
+        let docs: Vec<LegalDocumentSummary> = LEGAL_DOCUMENTS
+            .iter()
+            .map(|d| LegalDocumentSummary {
+                id: d.id.to_string(),
+                title: d.title.to_string(),
+                summary: d.summary.to_string(),
+                version: d.version.to_string(),
+                last_updated: d.last_updated.to_string(),
+                source_path: d.source_path.to_string(),
+            })
+            .collect();
+        if emit_if_structured(&docs, cli.json, cli.yaml)? {
+            return Ok(BorealExitCode::Success);
+        }
+        println!("{}", palette.bold_cyan("BOREAL LEGAL & PRIVACY DOCUMENTS"));
+        println!(
+            "Document version {} · last updated {}",
+            LEGAL_DOCUMENT_VERSION, LEGAL_LAST_UPDATED
+        );
+        println!();
+        for doc in LEGAL_DOCUMENTS {
+            println!(
+                "  {:<12} {} ({}) — {}",
+                doc.id, doc.title, doc.source_path, doc.summary
+            );
+        }
+        println!();
+        println!(
+            "Use `boreal legal <topic>` to read a document, or `boreal legal` for the overview."
+        );
+        return Ok(BorealExitCode::Success);
+    }
+
+    let topic = args
+        .topic
+        .as_deref()
+        .map(|t| t.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+
+    if topic.is_empty() || topic == "overview" {
+        let overview = overview_markdown();
+        let payload = LegalOverviewOutput {
+            document: "overview".to_string(),
+            version: LEGAL_DOCUMENT_VERSION.to_string(),
+            last_updated: LEGAL_LAST_UPDATED.to_string(),
+            body: overview.clone(),
+            documents: LEGAL_DOCUMENTS
+                .iter()
+                .map(|d| LegalDocumentSummary {
+                    id: d.id.to_string(),
+                    title: d.title.to_string(),
+                    summary: d.summary.to_string(),
+                    version: d.version.to_string(),
+                    last_updated: d.last_updated.to_string(),
+                    source_path: d.source_path.to_string(),
+                })
+                .collect(),
+        };
+        if emit_if_structured(&payload, cli.json, cli.yaml)? {
+            return Ok(BorealExitCode::Success);
+        }
+        print!("{overview}");
+        return Ok(BorealExitCode::Success);
+    }
+
+    let Some(doc) = legal_document(&topic) else {
+        eprintln!(
+            "error: unknown legal topic '{topic}'. Available topics: overview, privacy, terms, license, disclaimer, trademarks, security. Use `boreal legal --list`."
+        );
+        return Ok(BorealExitCode::Usage);
+    };
+    let payload = legal_document_output(doc);
+    if emit_if_structured(&payload, cli.json, cli.yaml)? {
+        return Ok(BorealExitCode::Success);
+    }
+    print!("{}", payload.body);
+    if !payload.body.ends_with('\n') {
+        println!();
+    }
+    Ok(BorealExitCode::Success)
+}
+
+fn cmd_license(cli: &Cli, palette: &Palette) -> Result<BorealExitCode> {
+    use boreal_core::legal::DOC_LICENSE;
+    let payload = legal_document_output(&DOC_LICENSE);
+    if emit_if_structured(&payload, cli.json, cli.yaml)? {
+        return Ok(BorealExitCode::Success);
+    }
+    println!(
+        "{}",
+        palette.bold_cyan("Boreal — GNU General Public License v3.0 or later")
+    );
+    println!(
+        "Document version {} · last updated {}",
+        payload.version, payload.last_updated
+    );
+    println!();
+    print!("{}", payload.body);
+    if !payload.body.ends_with('\n') {
+        println!();
+    }
+    Ok(BorealExitCode::Success)
+}
+
+fn cmd_licenses(cli: &Cli, palette: &Palette, args: &LicensesArgs) -> Result<BorealExitCode> {
+    use boreal_core::third_party::{
+        filter_packages, license_texts_for, third_party_license_data, unique_license_expressions,
+    };
+
+    if let Some(kind) = args.kind.as_deref() {
+        let k = kind.to_ascii_lowercase();
+        if !matches!(k.as_str(), "direct" | "transitive" | "system" | "all") {
+            eprintln!(
+                "error: unknown --kind '{kind}' (expected direct, transitive, system, or all)"
+            );
+            return Ok(BorealExitCode::Usage);
+        }
+    }
+
+    let data = third_party_license_data();
+    let query = args.search.as_deref().unwrap_or("");
+
+    if let Some(show) = args.show.as_deref() {
+        let needle = show.trim();
+        let mut matches: Vec<&boreal_core::third_party::ThirdPartyPackage> = data
+            .packages
+            .iter()
+            .filter(|p| p.name.eq_ignore_ascii_case(needle))
+            .collect();
+        if matches.is_empty() {
+            matches = filter_packages(data, needle, args.license.as_deref(), args.kind.as_deref());
+        }
+        if matches.is_empty() {
+            eprintln!("error: no bundled third-party licence entry matches '{needle}'");
+            return Ok(BorealExitCode::Error);
+        }
+        let detailed: Vec<serde_json::Value> = matches
+            .iter()
+            .map(|pkg| {
+                let texts: Vec<&'static str> = license_texts_for(pkg);
+                serde_json::json!({
+                    "name": pkg.name,
+                    "version": pkg.version,
+                    "license": pkg.license,
+                    "dependency_kind": pkg.dependency_kind,
+                    "bundled": pkg.bundled,
+                    "upstream_url": pkg.upstream_url,
+                    "source_url": pkg.source_url,
+                    "source_availability": pkg.source_availability,
+                    "copyright_notices": pkg.copyright_notices,
+                    "notes": pkg.notes,
+                    "license_texts": texts,
+                })
+            })
+            .collect();
+        if emit_if_structured(&detailed, cli.json, cli.yaml)? {
+            return Ok(BorealExitCode::Success);
+        }
+        for (idx, pkg) in matches.iter().enumerate() {
+            if idx > 0 {
+                println!(
+                    "\n{}",
+                    palette.dim("────────────────────────────────────────")
+                );
+            }
+            println!(
+                "{}",
+                palette.bold_cyan(&format!("{} {}", pkg.name, pkg.version))
+            );
+            println!("Licence:    {}", pkg.license);
+            println!(
+                "Kind:       {} ({})",
+                pkg.dependency_kind,
+                if pkg.bundled {
+                    "bundled in Boreal"
+                } else {
+                    "system library, not bundled"
+                }
+            );
+            if let Some(url) = pkg.upstream_url.as_deref() {
+                println!("Upstream:   {url}");
+            }
+            if let Some(url) = pkg.source_url.as_deref() {
+                println!("Source:     {url}");
+            }
+            if !pkg.source_availability.is_empty() {
+                println!("Source availability: {}", pkg.source_availability);
+            }
+            if !pkg.copyright_notices.is_empty() {
+                println!("Copyright:  {}", pkg.copyright_notices.join("; "));
+            }
+            if !pkg.notes.is_empty() {
+                println!("Notes:      {}", pkg.notes);
+            }
+            let texts = license_texts_for(pkg);
+            if texts.is_empty() {
+                println!(
+                    "\n(No licence text file was bundled with this entry; see THIRD-PARTY-NOTICES.md.)"
+                );
+            } else {
+                for text in texts {
+                    println!("\n{}", palette.bold("Licence text:"));
+                    println!("{text}");
+                }
+            }
+        }
+        return Ok(BorealExitCode::Success);
+    }
+
+    let hits = filter_packages(data, query, args.license.as_deref(), args.kind.as_deref());
+    let payload = serde_json::json!({
+        "document_version": data.document_version,
+        "last_updated": data.last_updated,
+        "generated_from": data.generated_from,
+        "total_packages": data.packages.len(),
+        "returned_packages": hits.len(),
+        "filters": {
+            "search": args.search,
+            "license": args.license,
+            "kind": args.kind,
+        },
+        "license_expressions": unique_license_expressions(data),
+        "packages": hits.iter().map(|p| serde_json::json!({
+            "name": p.name,
+            "version": p.version,
+            "license": p.license,
+            "dependency_kind": p.dependency_kind,
+            "bundled": p.bundled,
+            "upstream_url": p.upstream_url,
+            "source_url": p.source_url,
+            "source_availability": p.source_availability,
+            "copyright_notices": p.copyright_notices,
+            "notes": p.notes,
+            "license_text_ids": p.license_text_ids,
+        })).collect::<Vec<_>>(),
+    });
+    if emit_if_structured(&payload, cli.json, cli.yaml)? {
+        return Ok(BorealExitCode::Success);
+    }
+
+    println!(
+        "{}",
+        palette.bold_cyan("BOREAL THIRD-PARTY LICENCES (offline)")
+    );
+    println!(
+        "Dataset version {} · last updated {} · {} of {} packages · generated from {}",
+        data.document_version,
+        data.last_updated,
+        hits.len(),
+        data.packages.len(),
+        data.generated_from
+    );
+    println!();
+    let headers = [
+        "PACKAGE",
+        "VERSION",
+        "SPDX LICENCE",
+        "KIND",
+        "BUNDLED",
+        "UPSTREAM",
+    ];
+    let rows: Vec<Vec<String>> = hits
+        .iter()
+        .map(|p| {
+            vec![
+                p.name.clone(),
+                p.version.clone(),
+                p.license.clone(),
+                p.dependency_kind.clone(),
+                if p.bundled {
+                    "yes".to_string()
+                } else {
+                    "no".to_string()
+                },
+                p.upstream_url.clone().unwrap_or_else(|| "-".to_string()),
+            ]
+        })
+        .collect();
+    print!("{}", render_table(&headers, &rows, palette));
+    println!();
+    println!(
+        "Use `boreal licenses --show <name>` for licence text and attribution, or `boreal licenses --json` for machine-readable output."
+    );
+    Ok(BorealExitCode::Success)
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct PrivacyStatusOutput {
+    telemetry: &'static str,
+    analytics: &'static str,
+    advertising: &'static str,
+    tracking: &'static str,
+    crash_reporting: &'static str,
+    accounts_required: bool,
+    licence_acceptance_required: bool,
+    diagnostics_uploaded: bool,
+    diagnostics_sanitised_by_default: bool,
+    policy_version: &'static str,
+    policy_last_updated: &'static str,
+    data_flow_audit: &'static str,
+    local_data: boreal_core::data_management::LocalDataUsage,
+    locations: Vec<boreal_core::data_management::DataLocation>,
+    external_connections: Vec<&'static str>,
+}
+
+fn cmd_privacy(
+    cli: &Cli,
+    paths: &BorealPaths,
+    palette: &Palette,
+    args: &PrivacyArgs,
+) -> Result<BorealExitCode> {
+    use boreal_core::data_management::{data_locations, inspect_local_data};
+    use boreal_core::legal::{
+        DOC_PRIVACY, LEGAL_DOCUMENT_VERSION, LEGAL_LAST_UPDATED, document_text,
+    };
+
+    match args.action {
+        None => {
+            let payload = legal_document_output(&DOC_PRIVACY);
+            if emit_if_structured(&payload, cli.json, cli.yaml)? {
+                return Ok(BorealExitCode::Success);
+            }
+            print!("{}", document_text(&DOC_PRIVACY));
+            if !payload.body.ends_with('\n') {
+                println!();
+            }
+            Ok(BorealExitCode::Success)
+        }
+        Some(PrivacyAction::Status) => {
+            let usage = inspect_local_data(paths);
+            let locations = data_locations(paths);
+            let report = PrivacyStatusOutput {
+                telemetry: "none",
+                analytics: "none",
+                advertising: "none",
+                tracking: "none",
+                crash_reporting: "none",
+                accounts_required: false,
+                licence_acceptance_required: false,
+                diagnostics_uploaded: false,
+                diagnostics_sanitised_by_default: true,
+                policy_version: LEGAL_DOCUMENT_VERSION,
+                policy_last_updated: LEGAL_LAST_UPDATED,
+                data_flow_audit: "docs/DATA-FLOW-AUDIT.md",
+                local_data: usage.clone(),
+                locations: locations.clone(),
+                external_connections: vec![
+                    "Catalogue sync through system package managers / Flathub remote (only when you run sync or enable auto-sync)",
+                    "Remote app media (icons/screenshots) downloaded on demand and cached locally",
+                    "Vendor download servers when you start a vendor download",
+                    "External websites opened from detail links in your browser",
+                ],
+            };
+            if emit_if_structured(&report, cli.json, cli.yaml)? {
+                return Ok(BorealExitCode::Success);
+            }
+            println!("{}", palette.bold_cyan("BOREAL PRIVACY STATUS"));
+            println!();
+            println!("Telemetry / analytics / advertising / tracking: none");
+            println!("Crash reporting: none · diagnostics uploaded: no (sanitised by default)");
+            println!("Accounts required: no · licence acceptance required: no");
+            println!(
+                "Privacy Policy version {} · last updated {} · audit: docs/DATA-FLOW-AUDIT.md",
+                LEGAL_DOCUMENT_VERSION, LEGAL_LAST_UPDATED
+            );
+            println!();
+            println!("{}", palette.bold("Local Boreal-managed data"));
+            println!("  Total:             {}", format_bytes(usage.total_bytes));
+            println!(
+                "  Catalogue DB:      {}",
+                format_bytes(usage.catalog_db_bytes)
+            );
+            println!(
+                "  Media cache:       {}",
+                format_bytes(usage.media_cache_bytes)
+            );
+            println!(
+                "  Download cache:    {}",
+                format_bytes(usage.downloads_bytes)
+            );
+            println!(
+                "  Snapshots:         {}",
+                format_bytes(usage.snapshots_bytes)
+            );
+            println!(
+                "  State database:    {}",
+                format_bytes(usage.state_db_bytes)
+            );
+            println!("  Config:            {}", format_bytes(usage.config_bytes));
+            println!(
+                "  Diagnostic logs:   {} (Boreal writes diagnostics to stderr, not log files)",
+                format_bytes(usage.diagnostic_logs_bytes)
+            );
+            println!();
+            println!("{}", palette.bold("Locations"));
+            for loc in &locations {
+                println!("  {:<28} {}", loc.label, loc.path.display());
+            }
+            println!();
+            println!(
+                "{}",
+                palette.bold("External connections (user-initiated or feature-specific)")
+            );
+            for line in &report.external_connections {
+                println!("  • {line}");
+            }
+            println!();
+            println!(
+                "Clear eligible local caches with `boreal clean --cache`; see `boreal legal privacy` for full details."
+            );
+            Ok(BorealExitCode::Success)
+        }
+    }
 }
 
 /// Decode `source_mask` bitfield cleanly for TUI badges.

@@ -18,14 +18,16 @@ use crate::views::tx_dialog::{
     TxActionKind, TxDiffItem, TxDiffSection, TxPreviewSpec, open_tx_dialog,
 };
 use crate::views::widgets::{
-    build_pill, expander_row_icon, jx_alert, jx_empty_state, jx_section_overline, jx_stat_card,
-    plain_action_row, plain_banner, plain_expander_row, plain_pref_group, row_icon,
+    build_pill, contextual_notice_alert, expander_row_icon, jx_alert, jx_empty_state,
+    jx_section_overline, jx_stat_card, plain_action_row, plain_banner, plain_expander_row,
+    plain_pref_group, row_icon,
 };
 use boreal_backends::{
     AtomicBackend, CatalogBackend, Dnf5Backend, FirmwareBackend, FirmwareBatteryGate,
     FirmwareUpdate, FlatpakBackend, FwupdBackend, HostProbe, OfflineStatus, OsDeploymentBackend,
     OsDeploymentStatus, TwoLaneClassifier, TwoLanePlan, UpdateItem,
 };
+use boreal_core::notices::ContextualNoticeKind;
 use boreal_core::{
     AdvisoryRecord, BorealPaths, CatalogDb, HostMode, SourceKind, StateDb, UserPinRecord,
 };
@@ -1396,6 +1398,9 @@ fn render_updates_snapshot(
                 "Firmware & UEFI Capsule Pre-Flight Safety Gate (fwupd)",
                 None,
             );
+            fw_group.add(&contextual_notice_alert(
+                ContextualNoticeKind::FirmwareUpdate,
+            ));
             let power_sub = if gate.is_desktop_ac_sentinel {
                 "Desktop / AC-only host (BatteryLevel=101 sentinel — firmware flashing permitted)"
                     .to_string()

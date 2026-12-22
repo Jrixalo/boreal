@@ -10,7 +10,7 @@
 
 Browse Flatpaks, native Fedora apps, fonts, add-ons, and terminal tools in one calm interface — with instant search, built-in sandbox permissions, safe updates, and zero background bloat when closed.
 
-[![Release](https://img.shields.io/badge/release-v0.3.5-FF7055?style=flat-square)](https://github.com/Jrixalo/boreal/releases/tag/v0.3.5)
+[![Release](https://img.shields.io/badge/release-v0.3.6-FF7055?style=flat-square)](https://github.com/Jrixalo/boreal/releases/tag/v0.3.6)
 [![Fedora 45+](https://img.shields.io/badge/Fedora-45%2B-51A2DA?style=flat-square&logo=fedora&logoColor=white)](https://fedoraproject.org/)
 [![GTK4 & Libadwaita](https://img.shields.io/badge/UI-GTK4%20%C2%B7%20Libadwaita-4A86CF?style=flat-square)](https://gtk.org/)
 [![Built in Rust](https://img.shields.io/badge/Rust-2024%20Edition-B7410E?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
@@ -145,8 +145,8 @@ Non-interactive options are also supported:
 
 ```bash
 ./install.sh --prefix /custom/prefix
-./install.sh --version v0.3.5
-./install.sh --bundle ./boreal-0.3.5-linux-x86_64.tar.gz
+./install.sh --version v0.3.6
+./install.sh --bundle ./boreal-0.3.6-linux-x86_64.tar.gz
 ```
 
 To keep your catalog refreshed automatically in the background (lightweight and battery-aware):
@@ -209,16 +209,17 @@ boreal tui                       # Full interactive terminal storefront
 
 ---
 
-## 🎉 What's New in v0.3.5
+## 🎉 What's New in v0.3.6
 
-See the full release notes in [CHANGELOG.md](CHANGELOG.md). Highlights of **v0.3.5**:
+See the full release notes in [CHANGELOG.md](CHANGELOG.md). Highlights of **v0.3.6**:
 
-- **Migrate Safety:** `boreal migrate` validates that the app is installed, `--from` matches its origin, `--to` is a configured Flatpak remote, and source/target differ; running-app checks use live `flatpak ps` instances instead of stale runtime directories.
-- **History & Undo IDs:** `boreal history` prints full IDs, and `boreal undo` accepts them — numeric DNF5 IDs still plan undo while Boreal journal IDs get a clear explanation.
-- **Honest Storage:** `boreal storage` counts only catalog database files as Catalog DB Cache and reports `~/.cache/boreal/downloads` separately as removable.
-- **Clean Pipes & Install Validation:** Piping CLI output to `head`/`less` exits cleanly (no broken-pipe panic), and `boreal install` rejects unknown IDs unless `--source` is given.
-- **Host-Aware GUI:** Non-Fedora hosts show neutral sources/tooltips/search/Featured labels, neutral `--help` text, and hide the Fedora Picks tab.
-- **Includes v0.3.4:** real Flatpak permission metadata, honest confinement/Wayland data, real binary paths only, Homebrew gating, engine-version catalog invalidation, safer install/remove/perms/snapshot/sideload flows, and filtered blueprint exports.
+- **Legal & Privacy Centre:** Settings → Legal & Privacy, the application menu, About Boreal and the first-launch welcome all open a native centre with Overview, Privacy Policy, Terms of Use, the GPL licence, an offline Third-Party Licence Explorer, Warranty & Disclaimers, Copyright & Trademarks, Security & Reporting, Data Management and Diagnostics & Export.
+- **Privacy by Default:** No telemetry, analytics, advertising or accounts; diagnostics are sanitised before preview, copy or save (usernames, home paths, hostnames, IP/MAC addresses, serials, IDs, tokens, cookies, credentials and sensitive query parameters are redacted) and never uploaded. See [PRIVACY.md](PRIVACY.md), [TERMS.md](TERMS.md), [DISCLAIMER.md](DISCLAIMER.md) and the source-level [data-flow audit](docs/DATA-FLOW-AUDIT.md).
+- **Transparency & Safety:** First-launch welcome shown once per profile (existing profiles are not interrupted), contextual notices for unverified apps, sideloaded packages, third-party repositories, privileged operations, firmware updates, migrations, removal and external websites.
+- **Data Management:** Live local storage usage (catalogue, icon/screenshot caches, downloads, transaction history, snapshots, config), open-folder actions, confirmed safe cache/history cleanup, preference reset and welcome replay.
+- **Offline CLI:** `boreal legal [privacy|terms|disclaimer|trademarks|license|security]`, `boreal license`, `boreal licenses [--search] [--license] [--kind] [--show] [--json]` and `boreal privacy status` work with zero GTK and no daemon.
+- **Licence Explorer:** Searchable, filterable, keyboard-navigable offline explorer of 383 bundled dependency and 7 system-library licences with deduplicated licence texts, attribution, SPDX expressions and verified upstream links.
+- **Includes v0.3.5:** migrate validation, history/undo IDs, honest storage accounting, clean pipes, install validation and host-aware GUI chrome.
 
 ---
 
@@ -227,6 +228,7 @@ See the full release notes in [CHANGELOG.md](CHANGELOG.md). Highlights of **v0.3
 * **[CHANGELOG.md](CHANGELOG.md)** — Release history and upgrade highlights.
 * **[User Guide](docs/USER-GUIDE.md)** — Keyboard shortcuts, search operators, Flatpak permissions/snapshots, blueprints, and Atomic (`Silverblue` / `Kinoite` / `bootc`) workflows.
 * **[Architecture Guide](docs/ARCHITECTURE.md)** — Multi-crate design, D-Bus services, SQLite catalog swap, and 4-stage hybrid search.
+* **[Privacy Policy](PRIVACY.md)** · **[Terms of Use](TERMS.md)** · **[Warranty & Disclaimers](DISCLAIMER.md)** · **[Data-Flow Audit](docs/DATA-FLOW-AUDIT.md)** — What Boreal processes locally, external connections, retention, legal notices and source-level data flows.
 * **[Fedora Change Proposal](docs/FEDORA-CHANGE-PROPOSAL.md)** — Technical proposal, benchmarks, RPM subpackages, SELinux policy, and Fedora trademark compliance.
 
 <details>
@@ -255,7 +257,7 @@ See the full release notes in [CHANGELOG.md](CHANGELOG.md). Highlights of **v0.3
 ## 📄 License, Copyright & Credits
 
 * Copyright © 2026 Jrixalo. Boreal is free software licensed under the **GNU General Public License v3.0 or later ([`GPL-3.0-or-later`](LICENSE))**; see [COPYRIGHT](COPYRIGHT).
-* Boreal™ and Jrixalo™ branding, logos, and unofficial-distribution rules are covered separately in [TRADEMARK.md](TRADEMARK.md).
+* Boreal™ and Jrixalo™ branding, logos, and unofficial-distribution rules are covered separately in [TRADEMARK.md](TRADEMARK.md). Privacy, terms and warranty notices are in [PRIVACY.md](PRIVACY.md), [TERMS.md](TERMS.md) and [DISCLAIMER.md](DISCLAIMER.md); in-app text is available under **Settings → Legal & Privacy** and `boreal legal`.
 * Contributions use GPL-3.0-or-later with DCO 1.1 sign-off — see [CONTRIBUTING.md](CONTRIBUTING.md). Security reports go through [SECURITY.md](SECURITY.md).
 * Third-party Rust crates and system libraries retain their own licenses and attribution in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md); SPDX and dependency compliance is checked by `./scripts/check-license-compliance.py --check` (run in `./scripts/verify-all.sh`).
 * Release provenance and integrity checks are documented in [docs/RELEASE-INTEGRITY.md](docs/RELEASE-INTEGRITY.md); the boundary for future independent proprietary runtimes is in [docs/RUNTIME-BOUNDARY.md](docs/RUNTIME-BOUNDARY.md).

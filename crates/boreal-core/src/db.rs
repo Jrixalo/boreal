@@ -2056,6 +2056,27 @@ impl StateDb {
         Ok(out)
     }
 
+    /// Delete finished (committed/cancelled/failed) Boreal journal entries, preserving active,
+    /// staged-reboot and interrupted-recoverable transactions and their recovery data.
+    pub fn purge_terminal_transactions(&self) -> Result<usize, DbError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT tx_id FROM tx_journal WHERE state IN ('committed','canceled','failed')",
+        )?;
+        let ids: Vec<String> = stmt
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(stmt);
+        let mut removed = 0usize;
+        for tx_id in ids {
+            self.conn
+                .execute("DELETE FROM tx_steps WHERE tx_id = ?1", params![tx_id])?;
+            removed += self
+                .conn
+                .execute("DELETE FROM tx_journal WHERE tx_id = ?1", params![tx_id])?;
+        }
+        Ok(removed)
+    }
+
     pub fn list_active_transactions(&self) -> Result<Vec<TxRecord>, DbError> {
         let mut stmt = self.conn.prepare(
             "SELECT tx_id, created_at, updated_at, priority, state, phase_cancellable,
@@ -2543,6 +2564,29 @@ impl StateDb {
             params![cache_key],
         )?;
         Ok(changed > 0)
+    }
+
+    /// Remove all media cache index rows after the cache directory has been cleared.
+    pub fn clear_media_cache_index(&self) -> Result<usize, DbError> {
+        Ok(self.conn.execute("DELETE FROM media_cache", [])?)
+    }
+
+    /// Sum indexed media bytes grouped by `media_kind` (`icon`, `screenshot`, `banner`).
+    pub fn media_bytes_by_kind(&self) -> Result<std::collections::BTreeMap<String, u64>, DbError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT media_kind, COALESCE(SUM(bytes_on_disk), 0) FROM media_cache GROUP BY media_kind",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            let kind: String = r.get(0)?;
+            let bytes: i64 = r.get(1)?;
+            Ok((kind, bytes.max(0) as u64))
+        })?;
+        let mut out = std::collections::BTreeMap::new();
+        for row in rows {
+            let (kind, bytes) = row?;
+            out.insert(kind, bytes);
+        }
+        Ok(out)
     }
 
     // ==================== Coexistence Backup (`coexistence_backup`) ====================

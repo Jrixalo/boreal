@@ -3,6 +3,9 @@
 
 # Boreal™ and Jrixalo™ Brand Usage
 
+**Document version:** 1.0
+**Last updated:** 2026-12-23
+
 This policy covers the Boreal™ name, the Boreal logo and icon assets, and the
 Jrixalo™ name and branding used in connection with Boreal. It is separate from
 the copyright and patent licenses granted by the GNU General Public License

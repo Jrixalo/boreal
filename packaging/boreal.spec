@@ -16,7 +16,7 @@
 %global selinux_module boreal_helper
 
 Name:           boreal
-Version:        0.3.5
+Version:        0.3.6
 Release:        %{?autorelease}%{!?autorelease:1%{?dist}}
 Summary:        Next-generation Fedora Linux app and program store (GTK4 / Libadwaita)
 
@@ -414,7 +414,9 @@ fi
 %endif
 
 %changelog
-%{?autochangelog}%{!?autochangelog:* Wed Dec 23 2026 Boreal Contributors <dev@boreal.dev> - 0.3.5-1
+%{?autochangelog}%{!?autochangelog:* Wed Dec 23 2026 Boreal Contributors <dev@boreal.dev> - 0.3.6-1
+- Privacy, trust and transparency release: Legal & Privacy centre, offline third-party licence explorer, first-launch welcome, sanitised diagnostics, contextual safety notices, data management controls, data-flow audit, legal documentation, offline CLI legal/licences/privacy commands, and GPL IP/license hygiene.
+* Wed Dec 23 2026 Boreal Contributors <dev@boreal.dev> - 0.3.5-1
 - Migrate validation and live running-app detection, history/undo ID handling, storage catalog/download accounting, SIGPIPE broken-pipe handling, unknown install-target validation, and host-aware GUI chrome/curated tabs on non-Fedora hosts.
 * Wed Dec 23 2026 Boreal Contributors <dev@boreal.dev> - 0.3.4-1
 - Trust/catalog truth and CLI safety fixes: Flatpak permission metadata for all apps, real binary paths only, Homebrew gating, host-installed overlay detection, catalog engine-version invalidation, install source/file validation, blueprint export filtering/permissions, perms/snapshot/remove guards, sideload RPM warnings, and Fix-It host gating.

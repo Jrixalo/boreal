@@ -969,3 +969,35 @@ window.jx dialog .background {
   outline-color: @warning_color;
   caret-color: @error_color;
 }
+
+/* ==================== Legal & Privacy Centre ==================== */
+
+.jx .jx-legal-body {
+  font-family: "Adwaita Sans", "Inter", "Noto Sans", sans-serif;
+  font-size: 14px;
+  color: @jx_ink;
+}
+
+.jx .jx-legal-quote {
+  padding-left: 10px;
+  border-left: 2px solid @jx_border;
+}
+
+.jx .jx-legal-code {
+  background-color: @jx_canvas;
+  color: @jx_ink;
+  border: 1px solid @jx_border;
+  border-radius: 9px;
+  padding: 12px;
+}
+
+.jx .jx-legal-list {
+  background-color: @jx_surface;
+  border: 1px solid @jx_border;
+  border-radius: 16px;
+}
+
+.jx .jx-legal-sidebar {
+  background-color: @jx_canvas;
+  border-right: 1px solid @jx_border;
+}

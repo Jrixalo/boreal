@@ -20,14 +20,16 @@ use crate::views::tx_dialog::{
     TxActionKind, TxDiffItem, TxDiffSection, TxPreviewSpec, open_tx_dialog,
 };
 use crate::views::widgets::{
-    apply_safe_ellipsize, build_app_icon_tile, build_pill, jx_alert, jx_empty_state,
-    jx_section_overline, jx_stat_card, plain_action_row, plain_alert_dialog, plain_expander_row,
-    plain_pref_group, plain_switch_row, plain_toast, present_jx_dialog, row_icon, switch_row_icon,
+    apply_safe_ellipsize, build_app_icon_tile, build_pill, confirm_open_external_url,
+    contextual_notice_alert, jx_alert, jx_empty_state, jx_section_overline, jx_stat_card,
+    plain_action_row, plain_alert_dialog, plain_expander_row, plain_pref_group, plain_switch_row,
+    plain_toast, present_jx_dialog, row_icon, switch_row_icon,
 };
 use boreal_backends::{
     AppImageBackend, DevToolsBackend, EffectivePermissions, FlatpakBackend, InstalledFlatpakRef,
     LocalAppImageBackend, PermissionOverrideDiff, SnapshotStorageMode,
 };
+use boreal_core::notices::ContextualNoticeKind;
 use boreal_core::{
     AntiFeatureInput, AppKind, AppRecord, AutoMaskRecord, BinaryRecord, BorealPaths, CatalogDb,
     CliOverlayEntry, ConfinementTier, InstallScope, PackageRecord, PermissionEntry,
@@ -824,6 +826,15 @@ fn populate_detail_content(
     // 1. Hero Header (.jx-panel)
     outer.append(&build_hero_header(ctx, &bundle));
 
+    // 1b. Concise contextual notice when publisher identity or package provenance
+    // could not be verified from the available source metadata.
+    if !bundle.app.is_verified && bundle.assessment.provenance >= TrustTier::Tier3CommunityPackaged
+    {
+        outer.append(&contextual_notice_alert(
+            ContextualNoticeKind::UnverifiedApplication,
+        ));
+    }
+
     // 2. Interactive 4-Pillar Trust & Fit Strip (responsive FlowBox)
     outer.append(&build_four_pillar_strip(ctx, &bundle));
 
@@ -1519,6 +1530,23 @@ fn open_source_comparison_dialog(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>
         .css_classes(["jx-editorial"])
         .build();
     body.append(&intro);
+
+    let has_installed_fp = bundle
+        .packages
+        .iter()
+        .any(|p| p.is_installed && p.source_kind == SourceKind::Flatpak);
+    let has_alternate_fp = bundle.packages.iter().any(|p| {
+        p.source_kind == SourceKind::Flatpak
+            && !p.is_installed
+            && bundle.packages.iter().any(|cur| {
+                cur.is_installed && cur.source_kind == SourceKind::Flatpak && cur.origin != p.origin
+            })
+    });
+    if has_installed_fp && has_alternate_fp {
+        body.append(&contextual_notice_alert(
+            ContextualNoticeKind::ApplicationMigration,
+        ));
+    }
 
     let group = plain_pref_group("Available Sources", None);
     body.append(&group);
@@ -3215,13 +3243,18 @@ fn open_zap_uninstall_dialog(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) {
         .unwrap_or_else(|| ctx.nav_view.clone().upcast::<gtk4::Widget>());
 
     if !is_flatpak {
+        let removal_notice = boreal_core::notices::contextual_notice(
+            ContextualNoticeKind::DestructiveUninstallation,
+        );
         let dlg = plain_alert_dialog(
             &format!("Remove {}?", bundle.app.display_name),
             &format!(
-                "This will uninstall {} ({} · {}). Personal host configuration files in ~/.config are kept untouched.",
+                "This will uninstall {} ({} · {}). Personal host configuration files in ~/.config are kept untouched.\n\n{}: {}",
                 pkg.pkg_name,
                 pkg.origin,
-                pkg.source_kind.as_str()
+                pkg.source_kind.as_str(),
+                removal_notice.title,
+                removal_notice.detail
             ),
         );
         dlg.add_response("cancel", "Cancel");
@@ -3348,6 +3381,9 @@ fn open_zap_uninstall_dialog(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) {
         .spacing(8)
         .margin_top(8)
         .build();
+    extra.append(&contextual_notice_alert(
+        ContextualNoticeKind::DestructiveUninstallation,
+    ));
 
     let cb_binary = gtk4::CheckButton::builder()
         .label("Remove application binary / package")
@@ -4348,20 +4384,7 @@ fn launch_safe_url(ctx: &Rc<AppContext>, url: &str) {
         ctx.toast("Blocked non-HTTP(S) link for safety");
         return;
     }
-    let launcher = gtk4::UriLauncher::new(url);
-    let ctx_weak = Rc::downgrade(ctx);
-    let url_owned = url.to_string();
-    launcher.launch(
-        ctx.window().as_ref(),
-        None::<&gio::Cancellable>,
-        move |res| {
-            if let Err(err) = res
-                && let Some(ctx) = ctx_weak.upgrade()
-            {
-                ctx.toast(&format!("Could not open {url_owned}: {err}"));
-            }
-        },
-    );
+    confirm_open_external_url(ctx, url);
 }
 
 fn looks_like_flatpak_app_id(id: &str) -> bool {

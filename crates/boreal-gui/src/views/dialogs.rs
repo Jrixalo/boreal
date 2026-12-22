@@ -13,13 +13,16 @@
 use crate::state::{AppContext, NavPage, UiColorScheme};
 use crate::views::explore::{host_is_fedora_family, visible_curated_tabs};
 use crate::views::fixit::{FixItCallbacks, FixItScenario, open_fixit_dialog};
+use crate::views::legal::{LegalSection, open_legal_centre_dialog};
 use crate::views::power::prompt_sideload_file;
 use crate::views::widgets::{
-    build_pill, jx_section_overline, plain_action_row, plain_expander_row, plain_pref_group,
-    plain_switch_row, present_jx_dialog,
+    build_pill, confirm_open_external_url, jx_section_overline, plain_action_row,
+    plain_expander_row, plain_pref_group, plain_switch_row, present_jx_dialog,
 };
 use boreal_backends::{Dnf5Backend, FlatpakBackend, HostProbe, RepoDescriptor};
 use boreal_core::InstallScope;
+use boreal_core::legal::COPYRIGHT_NOTICE;
+use boreal_core::privacy::sanitize_diagnostics;
 use boreal_media::GpuRenderDecision;
 use gtk4::glib;
 use gtk4::prelude::*;
@@ -668,6 +671,100 @@ pub fn open_preferences_dialog(ctx: &Rc<AppContext>, initial_page: Option<&str>)
     page_system.add(&grp_env);
     prefs.add(&page_system);
 
+    // ==================== Page 4: Legal & Privacy ====================
+    let page_legal = adw::PreferencesPage::builder()
+        .name("legal")
+        .title("Legal & Privacy")
+        .icon_name("boreal-doc-symbolic")
+        .build();
+
+    let grp_legal = plain_pref_group(
+        "Legal & Privacy Centre",
+        Some(
+            "Privacy Policy, Terms of Use, GPL-3.0-or-later licence, third-party licence explorer, warranty disclaimers, trademark notices, security reporting, data management and sanitised diagnostics",
+        ),
+    );
+    let open_centre_row = plain_action_row(
+        "Open Legal & Privacy Centre",
+        Some(
+            "Overview, policies, licences, data controls and diagnostic export in one native window",
+        ),
+    );
+    open_centre_row.add_prefix(&gtk4::Image::from_icon_name("boreal-doc-symbolic"));
+    open_centre_row.set_activatable(true);
+    open_centre_row.add_suffix(&gtk4::Image::from_icon_name(
+        "boreal-chevron-right-symbolic",
+    ));
+    {
+        let ctx_l = Rc::clone(ctx);
+        let prefs_w = prefs.downgrade();
+        open_centre_row.connect_activated(move |_| {
+            if let Some(p) = prefs_w.upgrade() {
+                p.close();
+            }
+            open_legal_centre_dialog(&ctx_l, None);
+        });
+    }
+    grp_legal.add(&open_centre_row);
+
+    for (title, subtitle, section) in [
+        (
+            "Privacy Policy",
+            "Local processing, external connections, retention, data deletion and your choices",
+            LegalSection::Privacy,
+        ),
+        (
+            "Third-Party Licence Explorer",
+            "Offline searchable dependency licences, SPDX expressions and attribution",
+            LegalSection::ThirdParty,
+        ),
+        (
+            "Data Management & Diagnostics",
+            "Local storage usage, safe cache cleanup, sanitised diagnostic preview and export",
+            LegalSection::Data,
+        ),
+    ] {
+        let row = plain_action_row(title, Some(subtitle));
+        row.add_prefix(&gtk4::Image::from_icon_name(section.icon()));
+        row.set_activatable(true);
+        row.add_suffix(&gtk4::Image::from_icon_name(
+            "boreal-chevron-right-symbolic",
+        ));
+        let ctx_l = Rc::clone(ctx);
+        let prefs_w = prefs.downgrade();
+        row.connect_activated(move |_| {
+            if let Some(p) = prefs_w.upgrade() {
+                p.close();
+            }
+            open_legal_centre_dialog(&ctx_l, Some(section.id()));
+        });
+        grp_legal.add(&row);
+    }
+    let legal_footer = plain_action_row(
+        "Software Licence & Copyright",
+        Some(
+            "GNU General Public License v3.0 or later · Copyright © 2026 Jrixalo · Boreal™ / Jrixalo™ trademarks",
+        ),
+    );
+    legal_footer.add_prefix(&gtk4::Image::from_icon_name("boreal-verified-symbolic"));
+    legal_footer.set_activatable(true);
+    legal_footer.add_suffix(&gtk4::Image::from_icon_name(
+        "boreal-chevron-right-symbolic",
+    ));
+    {
+        let ctx_l = Rc::clone(ctx);
+        let prefs_w = prefs.downgrade();
+        legal_footer.connect_activated(move |_| {
+            if let Some(p) = prefs_w.upgrade() {
+                p.close();
+            }
+            open_legal_centre_dialog(&ctx_l, Some(LegalSection::License.id()));
+        });
+    }
+    grp_legal.add(&legal_footer);
+    page_legal.add(&grp_legal);
+    prefs.add(&page_legal);
+
     if let Some(page_name) = initial_page {
         prefs.set_visible_page_name(page_name);
     }
@@ -1233,8 +1330,9 @@ pub fn open_about_dialog(ctx: &Rc<AppContext>) {
         })
         .unwrap_or_else(|| "catalog_generation: unsynced".to_string());
 
-    let debug_info = format!(
-        "boreal-gui {}\ngtk_version: {}.{}.{}\nadw_version: {}.{}.{}\ngpu_policy: {:?}\nview_mode: {:?}\ncolor_scheme: {:?}\nboreald_session_active: {}\nconfig_dir: {}\ncache_dir: {}\n{}",
+    let raw_debug_info = format!(
+        "boreal-gui {}\nrelease_channel: source\nboreal-cli {}\ngtk_version: {}.{}.{}\nadw_version: {}.{}.{}\ngpu_policy: {:?}\nview_mode: {:?}\ncolor_scheme: {:?}\nboreald_session_active: {}\nconfig_dir: {}\ncache_dir: {}\n{}",
+        env!("CARGO_PKG_VERSION"),
         env!("CARGO_PKG_VERSION"),
         gtk4::major_version(),
         gtk4::minor_version(),
@@ -1250,12 +1348,15 @@ pub fn open_about_dialog(ctx: &Rc<AppContext>) {
         ctx.paths.cache_dir.display(),
         stats_line,
     );
+    // Diagnostic text is always sanitised by default before preview, copy or save.
+    let debug_info = sanitize_diagnostics(&raw_debug_info);
 
     let about = adw::AboutDialog::builder()
         .application_name("Boreal")
         .application_icon("dev.boreal.Store")
         .developer_name("Jrixalo and Boreal Contributors")
         .version(env!("CARGO_PKG_VERSION"))
+        .copyright(COPYRIGHT_NOTICE)
         .comments(
             "Software center and package manager for Fedora Linux unifying DNF5, Flatpak, AppImages, CLI toolchains, and Atomic workstation blueprints.",
         )
@@ -1265,17 +1366,21 @@ pub fn open_about_dialog(ctx: &Rc<AppContext>) {
         .debug_info(&debug_info)
         .debug_info_filename("boreal-diagnostics.txt")
         .release_notes(
-            "<p>Boreal 0.3.5:</p>\
+            "<p>Boreal 0.3.6:</p>\
              <ul>\
-               <li>Migrate validates installed apps, remotes, and no-ops; running checks use live flatpak ps</li>\
-               <li>Undo accepts history IDs with clear journal guidance; history prints full IDs</li>\
-               <li>Storage reports catalog DB cache and removable downloads separately</li>\
-               <li>CLI exits cleanly when a pipe closes early; install rejects unknown targets without --source</li>\
-               <li>Non-Fedora GUI shows neutral sources, labels, and hides the Fedora Picks tab</li>\
+               <li>New native Legal &amp; Privacy centre with Privacy Policy, Terms, GPL licence, third-party licence explorer, disclaimers, trademarks, security reporting, data management and sanitised diagnostics</li>\
+               <li>First-launch welcome screen shown once per profile; existing profiles are not interrupted repeatedly</li>\
+               <li>Diagnostic reports are sanitised by default (paths, hostnames, IP/MAC addresses, IDs, tokens, cookies and sensitive query parameters redacted)</li>\
+               <li>Contextual safety notices for unverified apps, sideloaded packages, third-party repositories, privileged operations, firmware updates, migrations, removal and external websites</li>\
+               <li>New offline CLI commands: boreal legal, boreal license, boreal licenses (--search/--json) and boreal privacy status</li>\
+               <li>Source-level data-flow audit (docs/DATA-FLOW-AUDIT.md) and complete legal documentation</li>\
              </ul>",
         )
         .build();
     about.add_css_class("jx");
+    about.add_link("Legal &amp; Privacy", "boreal://legal");
+    about.add_link("Privacy Policy", "boreal://legal/privacy");
+    about.add_link("Third-Party Licences", "boreal://legal/third_party");
     about.add_credit_section(
         Some("Design System"),
         &["Jrixalo Design System v2.0.1 (JX)"],
@@ -1284,6 +1389,30 @@ pub fn open_about_dialog(ctx: &Rc<AppContext>) {
         Some("Architecture and Engineering"),
         &["Boreal Fedora Workstation & Atomic Contributors"],
     );
+    {
+        let ctx_c = Rc::clone(ctx);
+        let about_w = about.downgrade();
+        about.connect_activate_link(move |_, uri| {
+            if let Some(rest) = uri.strip_prefix("boreal://legal") {
+                if let Some(a) = about_w.upgrade() {
+                    a.close();
+                }
+                let section = rest.trim_start_matches('/');
+                let section = if section.is_empty() {
+                    None
+                } else {
+                    Some(section)
+                };
+                open_legal_centre_dialog(&ctx_c, section);
+                return true;
+            }
+            if uri.starts_with("https://") || uri.starts_with("http://") {
+                confirm_open_external_url(&ctx_c, uri);
+                return true;
+            }
+            false
+        });
+    }
 
     let parent = ctx.window_widget();
     about.present(parent.as_ref());
@@ -1312,6 +1441,7 @@ mod tests {
             default_explore_tab: "categories".to_string(),
             auto_sync_on_start: true,
             search_include_libraries: true,
+            welcome_acknowledged: true,
         };
         updated.save_for_paths(&paths).expect("save ui settings");
 
@@ -1320,6 +1450,37 @@ mod tests {
         assert_eq!(
             UiColorScheme::from_action_str(reloaded.color_scheme.as_action_str()),
             UiColorScheme::Light
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn legacy_profiles_are_treated_as_already_welcomed_but_new_profiles_are_not() {
+        let root = std::env::temp_dir().join(format!(
+            "boreal-ui-settings-legacy-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let paths = BorealPaths::from_root(&root);
+
+        // No config file at all: a fresh profile must see the welcome screen once.
+        let fresh = UiSettings::load_for_paths(&paths);
+        assert_eq!(fresh, UiSettings::default());
+        assert!(!fresh.welcome_acknowledged);
+
+        // Existing profile from an older release (JSON lacks welcome_acknowledged).
+        std::fs::create_dir_all(&paths.config_dir).unwrap();
+        std::fs::write(
+            paths.config_dir.join("ui-settings.json"),
+            r#"{"color_scheme":"dark","default_power_mode":false,"show_status_bar":true,"default_explore_tab":"","auto_sync_on_start":false,"search_include_libraries":false}"#,
+        )
+        .unwrap();
+        let legacy = UiSettings::load_for_paths(&paths);
+        assert_eq!(legacy.color_scheme, UiColorScheme::Dark);
+        assert!(
+            legacy.welcome_acknowledged,
+            "existing profiles must not be interrupted by the welcome screen after upgrade"
         );
 
         let _ = std::fs::remove_dir_all(&root);

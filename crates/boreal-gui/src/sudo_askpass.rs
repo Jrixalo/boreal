@@ -811,6 +811,9 @@ fn present_sudo_password_dialog(ctx: &Rc<AppContext>, req: SudoUiRequest) {
         .build();
 
     body.append(&jx_section_overline("PRIVILEGED ACTION · SUDO"));
+    body.append(&crate::views::widgets::contextual_notice_alert(
+        boreal_core::notices::ContextualNoticeKind::PrivilegedOperation,
+    ));
 
     let title_row = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)

@@ -23,15 +23,16 @@ use crate::views::tx_dialog::{
     TxActionKind, TxDiffItem, TxDiffSection, TxPreviewSpec, open_tx_dialog,
 };
 use crate::views::widgets::{
-    build_pill, expander_row_icon, jx_alert, jx_empty_state, jx_section_overline, plain_action_row,
-    plain_alert_dialog, plain_expander_row, plain_pref_group, plain_switch_row, plain_toast,
-    present_jx_dialog, row_icon, switch_row_icon,
+    build_pill, contextual_notice_alert, expander_row_icon, jx_alert, jx_empty_state,
+    jx_section_overline, plain_action_row, plain_alert_dialog, plain_expander_row,
+    plain_pref_group, plain_switch_row, plain_toast, present_jx_dialog, row_icon, switch_row_icon,
 };
 use boreal_backends::{
     AppImageBackend, AppImageInfo, AppImageIntegrateOptions, DevEnvironment, DevToolBackend,
     DevToolsBackend, Dnf5Backend, FlatpakBackend, HistoryEntry, HostProbe, LocalAppImageBackend,
     TransactionBackend, UndoFeasibility,
 };
+use boreal_core::notices::ContextualNoticeKind;
 use boreal_core::{
     AppKind, AutoMaskRecord, Blueprint, BlueprintApp, BlueprintAppImage, BlueprintCliTool,
     BlueprintDrift, BlueprintOrigin, BlueprintPermissions, BlueprintProfile, BorealPaths,
@@ -2063,12 +2064,14 @@ pub fn open_sideload_inspector(ctx: &Rc<AppContext>, path: PathBuf, kind: Sidelo
         .build();
 
     body.append(&jx_section_overline("LOCAL PACKAGE SIDELOAD"));
-    body.append(&jx_alert(
-        "warning",
-        "boreal-warning-symbolic",
-        "Inspect Before Installing",
-        Some("Verify cryptographic signatures, install scripts, and FUSE/sandbox requirements before approving local packages."),
+    body.append(&contextual_notice_alert(
+        ContextualNoticeKind::SideloadedPackage,
     ));
+    if kind == SideloadKind::FlatpakRepo {
+        body.append(&contextual_notice_alert(
+            ContextualNoticeKind::ThirdPartyRepository,
+        ));
+    }
 
     let hdr = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)

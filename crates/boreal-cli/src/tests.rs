@@ -566,6 +566,29 @@ fn parses_all_cli_subcommands_and_global_flags() {
         &["boreal", "coexistence", "enable", "--desktop", "gnome"],
         &["boreal", "coexistence", "restore", "--desktop", "kde"],
         &["boreal", "sync", "--force", "--local-only", "--skip-rpm"],
+        &["boreal", "legal"],
+        &["boreal", "legal", "privacy"],
+        &["boreal", "legal", "terms"],
+        &["boreal", "legal", "disclaimer"],
+        &["boreal", "legal", "trademarks"],
+        &["boreal", "legal", "license"],
+        &["boreal", "legal", "security"],
+        &["boreal", "legal", "--list"],
+        &["boreal", "license"],
+        &["boreal", "licenses"],
+        &["boreal", "licenses", "--search", "serde"],
+        &[
+            "boreal",
+            "licenses",
+            "--license",
+            "MPL-2.0",
+            "--kind",
+            "direct",
+        ],
+        &["boreal", "licenses", "--show", "serde", "--json"],
+        &["boreal", "privacy"],
+        &["boreal", "privacy", "status"],
+        &["boreal", "privacy", "status", "--json"],
         &["boreal", "tui", "--tab", "updates"],
     ];
 
@@ -2529,4 +2552,123 @@ async fn sideload_rpm_integrate_is_rejected_with_clear_error() {
 
     // Confirm no accidental AppImage integration occurred.
     assert!(!paths.appimages_dir().exists());
+}
+
+#[tokio::test]
+async fn legal_license_and_privacy_commands_run_offline_with_correct_exit_codes() {
+    let tmp = TestTempDir::new("legal-cli");
+    let root = tmp.path.to_str().unwrap();
+    let ok_cases: Vec<Vec<&str>> = vec![
+        vec!["boreal", "--root", root, "--no-color", "legal"],
+        vec!["boreal", "--root", root, "--no-color", "legal", "privacy"],
+        vec!["boreal", "--root", root, "--no-color", "legal", "terms"],
+        vec![
+            "boreal",
+            "--root",
+            root,
+            "--no-color",
+            "legal",
+            "disclaimer",
+        ],
+        vec![
+            "boreal",
+            "--root",
+            root,
+            "--no-color",
+            "legal",
+            "trademarks",
+        ],
+        vec!["boreal", "--root", root, "--no-color", "legal", "license"],
+        vec!["boreal", "--root", root, "--no-color", "legal", "security"],
+        vec!["boreal", "--root", root, "--no-color", "legal", "--list"],
+        vec!["boreal", "--root", root, "--json", "legal", "privacy"],
+        vec!["boreal", "--root", root, "--no-color", "license"],
+        vec!["boreal", "--root", root, "--json", "license"],
+        vec!["boreal", "--root", root, "--no-color", "licenses"],
+        vec![
+            "boreal",
+            "--root",
+            root,
+            "--no-color",
+            "licenses",
+            "--search",
+            "serde",
+        ],
+        vec![
+            "boreal",
+            "--root",
+            root,
+            "--no-color",
+            "licenses",
+            "--license",
+            "MPL-2.0",
+        ],
+        vec![
+            "boreal",
+            "--root",
+            root,
+            "--no-color",
+            "licenses",
+            "--kind",
+            "system",
+        ],
+        vec![
+            "boreal",
+            "--root",
+            root,
+            "--no-color",
+            "licenses",
+            "--show",
+            "serde",
+        ],
+        vec![
+            "boreal", "--root", root, "--json", "licenses", "--search", "nucleo",
+        ],
+        vec!["boreal", "--root", root, "--no-color", "privacy"],
+        vec!["boreal", "--root", root, "--no-color", "privacy", "status"],
+        vec!["boreal", "--root", root, "--json", "privacy", "status"],
+    ];
+    for argv in ok_cases {
+        let cli = Cli::parse_from(&argv);
+        assert_eq!(
+            dispatch(&cli).await.unwrap(),
+            BorealExitCode::Success,
+            "case {argv:?}"
+        );
+    }
+
+    // Unknown legal topic is a usage error (exit code 2), not a silent success.
+    let bad_topic = Cli::parse_from(["boreal", "--root", root, "legal", "nonsense"]);
+    assert_eq!(dispatch(&bad_topic).await.unwrap(), BorealExitCode::Usage);
+    // Unknown dependency kind is a usage error.
+    let bad_kind = Cli::parse_from(["boreal", "--root", root, "licenses", "--kind", "bogus"]);
+    assert_eq!(dispatch(&bad_kind).await.unwrap(), BorealExitCode::Usage);
+    // Unknown package for --show returns a runtime error.
+    let bad_show = Cli::parse_from([
+        "boreal",
+        "--root",
+        root,
+        "licenses",
+        "--show",
+        "no-such-pkg-xyz",
+    ]);
+    assert_eq!(dispatch(&bad_show).await.unwrap(), BorealExitCode::Error);
+
+    // Privacy status reports the isolated root and creates nothing on disk.
+    let cli = Cli::parse_from(["boreal", "--root", root, "privacy", "status"]);
+    assert_eq!(dispatch(&cli).await.unwrap(), BorealExitCode::Success);
+    assert!(!tmp.path.join("cache").exists());
+}
+
+#[test]
+fn bundled_legal_text_strips_spdx_headers_for_readers() {
+    let privacy = boreal_core::legal::DOC_PRIVACY;
+    let text = boreal_core::legal::document_text(&privacy);
+    assert!(text.starts_with("# Boreal Privacy Policy"));
+    assert!(!text.contains("SPDX-License-Identifier"));
+    let trademarks = boreal_core::legal::document_text(&boreal_core::legal::DOC_TRADEMARKS);
+    assert!(trademarks.contains("Copyright"));
+    assert!(trademarks.contains("Boreal™"));
+    let license = boreal_core::legal::document_text(&boreal_core::legal::DOC_LICENSE);
+    assert!(license.starts_with("                    GNU GENERAL PUBLIC LICENSE"));
 }

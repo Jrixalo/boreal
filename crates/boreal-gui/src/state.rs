@@ -109,6 +109,9 @@ pub struct UiSettings {
     /// Include library/runtime apps in headerbar search and category counts.
     #[serde(default)]
     pub search_include_libraries: bool,
+    /// Whether the first-launch welcome screen has been acknowledged for this profile.
+    #[serde(default)]
+    pub welcome_acknowledged: bool,
 }
 
 fn default_true() -> bool {
@@ -124,6 +127,7 @@ impl Default for UiSettings {
             default_explore_tab: String::new(),
             auto_sync_on_start: false,
             search_include_libraries: false,
+            welcome_acknowledged: false,
         }
     }
 }
@@ -131,10 +135,25 @@ impl Default for UiSettings {
 impl UiSettings {
     pub fn load_for_paths(paths: &BorealPaths) -> Self {
         let path = paths.config_dir.join("ui-settings.json");
-        std::fs::read_to_string(path)
-            .ok()
-            .and_then(|raw| serde_json::from_str::<Self>(&raw).ok())
-            .unwrap_or_default()
+        let Ok(raw) = std::fs::read_to_string(path) else {
+            return Self::default();
+        };
+        // Profiles created before the welcome screen existed are treated as acknowledged
+        // once, so upgrading never repeatedly interrupts existing users.
+        if let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if let Some(obj) = value.as_object_mut()
+                && !obj.contains_key("welcome_acknowledged")
+            {
+                obj.insert(
+                    "welcome_acknowledged".to_string(),
+                    serde_json::Value::Bool(true),
+                );
+            }
+            if let Ok(parsed) = serde_json::from_value::<Self>(value) {
+                return parsed;
+            }
+        }
+        Self::default()
     }
 
     pub fn save_for_paths(&self, paths: &BorealPaths) -> std::io::Result<()> {
@@ -1165,10 +1184,29 @@ impl AppContext {
         for hook in hooks {
             hook();
         }
-        if self.ui_settings.borrow().auto_sync_on_start {
+        // First-launch welcome is shown once per profile; network auto-sync waits until the
+        // user has dismissed it (and thus had a chance to read the privacy information).
+        let needs_welcome = !self.ui_settings.borrow().welcome_acknowledged;
+        if needs_welcome {
+            crate::views::legal::open_welcome_dialog(self);
+        } else if self.ui_settings.borrow().auto_sync_on_start {
             self.trigger_catalog_sync();
         }
         self.schedule_deferred_icon_decode();
+    }
+
+    /// Persist the welcome acknowledgement and start deferred auto-sync if configured.
+    pub fn acknowledge_welcome(self: &Rc<Self>) {
+        let auto_sync = {
+            let mut settings = self.ui_settings.borrow_mut();
+            let was_pending = !settings.welcome_acknowledged;
+            settings.welcome_acknowledged = true;
+            let _ = settings.save_for_paths(&self.paths);
+            was_pending && settings.auto_sync_on_start
+        };
+        if auto_sync {
+            self.trigger_catalog_sync();
+        }
     }
 
     /// Enqueue a card icon for off-thread decoding strictly after Frame-1 paint.

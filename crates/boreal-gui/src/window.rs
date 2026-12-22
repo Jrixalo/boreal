@@ -23,6 +23,7 @@ use crate::views::fixit::{
     FixItCallbacks, FixItScenario, open_fixit_dialog, open_fixit_hub_dialog,
 };
 use crate::views::installed::build_installed_page;
+use crate::views::legal::{open_legal_centre_dialog, open_welcome_dialog};
 use crate::views::power::{
     build_blueprints_page, build_cli_dev_page, build_history_recovery_page,
     open_sideload_inspector, prompt_sideload_file,
@@ -1113,6 +1114,7 @@ fn build_primary_menu_button(
 
     let sec_app = gio::Menu::new();
     sec_app.append(Some("Preferences"), Some("win.preferences"));
+    sec_app.append(Some("Legal & Privacy"), Some("win.legal"));
     sec_app.append(Some("Keyboard Shortcuts"), Some("win.shortcuts"));
     sec_app.append(Some("About Boreal"), Some("win.about"));
     sec_app.append(Some("Quit"), Some("app.quit"));
@@ -1319,6 +1321,14 @@ fn install_window_actions(
                 "<Control>slash",
             ],
         );
+    }
+
+    // win.legal
+    {
+        let act = gio::SimpleAction::new("legal", None);
+        let ctx_c = Rc::clone(ctx);
+        act.connect_activate(move |_, _| open_legal_centre_dialog(&ctx_c, None));
+        window.add_action(&act);
     }
 
     // win.about
@@ -1906,7 +1916,16 @@ fn schedule_smoke_audit_walkthrough(
         step.set(s + 1);
         match s {
             0 => {
-                maybe_capture_window_snapshot(&win, "00-default-launch.png");
+                if win.visible_dialog().is_some() {
+                    // Fresh isolated profile: capture the first-launch welcome screen, then
+                    // dismiss it (Get Started / close) before continuing the walkthrough.
+                    maybe_capture_window_snapshot(&win, "00-welcome-dark.png");
+                    while let Some(d) = win.visible_dialog() {
+                        d.force_close();
+                    }
+                } else {
+                    maybe_capture_window_snapshot(&win, "00-default-launch.png");
+                }
                 if let Some(scroll) = ctx_a
                     .nav_view
                     .visible_page()
@@ -2124,6 +2143,55 @@ fn schedule_smoke_audit_walkthrough(
             }
             26 => {
                 maybe_capture_window_snapshot(&win, "15-vendor-antigravity-dark.png");
+                while let Some(d) = win.visible_dialog() {
+                    d.force_close();
+                }
+                open_legal_centre_dialog(&ctx_a, Some("overview"));
+            }
+            27 => {
+                maybe_capture_window_snapshot(&win, "16-legal-overview-dark.png");
+                while let Some(d) = win.visible_dialog() {
+                    d.force_close();
+                }
+                open_legal_centre_dialog(&ctx_a, Some("privacy"));
+            }
+            28 => {
+                maybe_capture_window_snapshot(&win, "17-legal-privacy-dark.png");
+                while let Some(d) = win.visible_dialog() {
+                    d.force_close();
+                }
+                open_legal_centre_dialog(&ctx_a, Some("third_party"));
+            }
+            29 => {
+                maybe_capture_window_snapshot(&win, "18-legal-licences-dark.png");
+                while let Some(d) = win.visible_dialog() {
+                    d.force_close();
+                }
+                open_legal_centre_dialog(&ctx_a, Some("data"));
+            }
+            30 => {
+                maybe_capture_window_snapshot(&win, "19-legal-data-dark.png");
+                while let Some(d) = win.visible_dialog() {
+                    d.force_close();
+                }
+                open_legal_centre_dialog(&ctx_a, Some("diagnostics"));
+            }
+            31 => {
+                maybe_capture_window_snapshot(&win, "20-legal-diagnostics-dark.png");
+                while let Some(d) = win.visible_dialog() {
+                    d.force_close();
+                }
+                open_preferences_dialog(&ctx_a, Some("legal"));
+            }
+            32 => {
+                maybe_capture_window_snapshot(&win, "21-preferences-legal-dark.png");
+                while let Some(d) = win.visible_dialog() {
+                    d.force_close();
+                }
+                open_welcome_dialog(&ctx_a);
+            }
+            33 => {
+                maybe_capture_window_snapshot(&win, "22-welcome-dark.png");
                 while let Some(d) = win.visible_dialog() {
                     d.force_close();
                 }

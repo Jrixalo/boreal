@@ -13,11 +13,10 @@
 
 use crate::state::{AppContext, format_bytes, trust_tier_badge};
 use crate::views::widgets::{
-    build_home_card, build_pill, jx_alert, jx_section_overline, plain_action_row, plain_pref_group,
-    plain_toast, present_jx_dialog, row_icon,
+    build_home_card, build_pill, confirm_open_external_url, jx_alert, jx_section_overline,
+    plain_action_row, plain_pref_group, plain_toast, present_jx_dialog, row_icon,
 };
 use boreal_core::{AppKind, BorealPaths, HomeCardDto, TrustTier};
-use gtk4::gio;
 use gtk4::glib;
 use gtk4::prelude::*;
 use libadwaita as adw;
@@ -275,14 +274,12 @@ fn arch_matches(package_arch: &str) -> bool {
     }
 }
 
-fn open_uri(uri: &str, toast_overlay: &adw::ToastOverlay) {
+fn open_uri(ctx: &Rc<AppContext>, uri: &str) {
     if !uri.starts_with("https://") {
-        toast_overlay.add_toast(plain_toast("Refused a non-HTTPS link"));
+        ctx.toast("Refused a non-HTTPS link");
         return;
     }
-    if let Err(err) = gio::AppInfo::launch_default_for_uri(uri, None::<&gio::AppLaunchContext>) {
-        toast_overlay.add_toast(plain_toast(&format!("Could not open browser: {err}")));
-    }
+    confirm_open_external_url(ctx, uri);
 }
 
 /// Open the friendly vendor details dialog for a vendor app card.
@@ -473,11 +470,9 @@ pub fn open_vendor_dialog(ctx: &Rc<AppContext>, app: VendorApp) {
             ))]);
             {
                 let url_c = link.url.clone();
-                let toast_slot_c = Rc::clone(&toast_slot);
+                let ctx_c = Rc::clone(ctx);
                 btn.connect_clicked(move |_| {
-                    if let Some(overlay) = toast_slot_c.borrow().as_ref() {
-                        open_uri(&url_c, overlay);
-                    }
+                    open_uri(&ctx_c, &url_c);
                 });
             }
             row.add_suffix(&btn);
@@ -572,11 +567,9 @@ pub fn open_vendor_dialog(ctx: &Rc<AppContext>, app: VendorApp) {
     }
     {
         let url_c = app.download_page.clone();
-        let toast_slot_c = Rc::clone(&toast_slot);
+        let ctx_c = Rc::clone(ctx);
         official_btn.connect_clicked(move |_| {
-            if let Some(overlay) = toast_slot_c.borrow().as_ref() {
-                open_uri(&url_c, overlay);
-            }
+            open_uri(&ctx_c, &url_c);
         });
     }
     let close_btn = gtk4::Button::builder().label("Close").build();

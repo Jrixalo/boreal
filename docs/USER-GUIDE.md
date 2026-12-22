@@ -21,7 +21,7 @@ boreal sync
 boreal-gui
 ```
 
-This downloads the latest prebuilt release bundle, verifies its SHA-256 checksum, and installs Boreal into `~/.local`. It can also install a specific version (`--version v0.3.5`), a custom prefix (`--prefix DIR`), or a manually downloaded tarball (`--bundle PATH`). Remove it cleanly with:
+This downloads the latest prebuilt release bundle, verifies its SHA-256 checksum, and installs Boreal into `~/.local`. It can also install a specific version (`--version v0.3.6`), a custom prefix (`--prefix DIR`), or a manually downloaded tarball (`--bundle PATH`). Remove it cleanly with:
 
 ```bash
 curl -fsSL https://github.com/Jrixalo/boreal/releases/latest/download/install.sh | bash -s -- --uninstall
@@ -288,3 +288,47 @@ Launch the full 7-tab terminal storefront anywhere (`boreal tui --tab=updates` t
 | `11` | System reboot required (`needs-restarting` or staged offline update) |
 | `12` | Blueprint drift detected (`boreal blueprint diff`) |
 | `13` | Blocked by trust tier, GPG, SHA-256, or protected-package policy |
+
+---
+
+## 10. Legal, Privacy & Data Management
+
+Boreal 0.3.6 adds an offline **Legal & Privacy** centre, discoverable from **Settings → Legal & Privacy** (`Ctrl+,`), the main application menu, **About Boreal**, and the first-launch welcome screen. Everything is native GTK4/Libadwaita; no WebKit, remote website or browser is required.
+
+### Documents and licence explorer
+
+The centre provides: Overview, Privacy Policy (`PRIVACY.md`), Terms of Use (`TERMS.md`), Software Licence, Third-Party Licences, Warranty & Disclaimers (`DISCLAIMER.md`), Copyright & Trademarks (`COPYRIGHT`, `TRADEMARK.md`), Security & Reporting (`SECURITY.md`), Data Management and Diagnostics & Export. Each legal document shows its document version and last-updated date, supports search within the document, copy full text, source-document link and selectable text, and preserves the official unmodified English GPL-3.0-or-later text as controlling. External links confirm the exact destination before opening your browser.
+
+The **Third-Party Licence Explorer** is generated reproducibly from `Cargo.lock` via `cargo metadata` and bundled with `THIRD-PARTY-NOTICES.md` (`data/third-party-licenses.json`, verified by `scripts/check-license-compliance.py`). It lists name, exact version, SPDX/compound licence expression, bundled licence text, copyright notices, direct/transitive/system library type, bundled vs system status, source-availability notes (MPL) and verified HTTPS upstream/source links. Search, licence filters, dependency-type filters and alphabetical rows work instantly offline; select a row with the mouse or keyboard arrows to view attribution, copy the licence text or open the upstream page.
+
+### Data management and diagnostics
+
+**Data Management** shows live sizes for total Boreal storage, catalogue database, icon cache, screenshot cache, download cache, transaction history/state database, snapshots, config and data totals and diagnostic logs, plus storage locations with **Open Folder** buttons. Safe confirmed controls clear the icon/screenshot media cache, clear the download cache, clear finished transaction history (active, staged-reboot and interrupted-recovery entries are preserved), reset preferences, and replay the first-launch welcome. Cleanup stays inside Boreal-managed directories, does not follow symbolic links, refuses while an operation is active, and never deletes installed apps, `~/.var/app` app data, personal documents, snapshots, rollback information, credentials, active downloads or recovery journals.
+
+**Diagnostics & Export** (and About Boreal) builds a local report and sanitises it by default before preview, copy or save. Usernames and home paths, hostnames, IP/MAC addresses, serials and unique device IDs, tokens, API keys, cookies, credentials, sensitive environment values, private repository URLs and sensitive URL query parameters are redacted. Boreal never uploads diagnostics. See `docs/DATA-FLOW-AUDIT.md` for the source-level data-flow audit.
+
+### Command-line legal and privacy commands
+
+These commands are fully offline, use no GTK and start no daemon:
+
+```bash
+boreal legal                        # Legal & Privacy overview
+boreal legal privacy                # Privacy Policy
+boreal legal terms                  # Terms of Use
+boreal legal disclaimer             # Warranty & Disclaimers
+boreal legal trademarks             # Copyright & Trademarks
+boreal legal license                # GPL-3.0-or-later text
+boreal legal security               # Security & Reporting
+boreal legal --list                 # List available topics
+boreal license                      # Print the GPL-3.0-or-later text
+boreal licenses                     # List bundled third-party packages (A-Z)
+boreal licenses --search serde      # Search name, version, SPDX, copyright, notes
+boreal licenses --license MPL-2.0   # Filter by exact SPDX expression
+boreal licenses --kind system       # direct, transitive, system (or all)
+boreal licenses --show nucleo-matcher  # Full details and licence text
+boreal licenses --json              # Machine-readable dataset
+boreal privacy                      # Print the Privacy Policy
+boreal privacy status               # Live privacy status and local data usage
+```
+
+Unknown legal topics or `--kind` values exit with code `2`; `--json`/`--yaml` emit structured output; an unknown `--show` package exits with code `1`. Piping output to `head`/`less` exits cleanly (141).

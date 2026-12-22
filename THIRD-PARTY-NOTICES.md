@@ -3,9 +3,13 @@
 
 # Third-Party Notices
 
+**Document version:** 1.0
+**Last updated:** 2026-12-23
+
 Boreal is licensed under GPL-3.0-or-later (see LICENSE and COPYRIGHT). This
 file records third-party components used by Boreal. The Rust dependency table
-is generated from Cargo.lock via `cargo metadata --locked`; regenerate with
+and structured explorer data (`data/third-party-licenses.json`) are generated
+from Cargo.lock via `cargo metadata --locked`; regenerate with
 `./scripts/check-license-compliance.py --write` and verify with
 `./scripts/check-license-compliance.py --check` (also run by
 `scripts/verify-all.sh`).

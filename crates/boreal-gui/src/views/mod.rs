@@ -7,6 +7,7 @@ pub mod dialogs;
 pub mod explore;
 pub mod fixit;
 pub mod installed;
+pub mod legal;
 pub mod power;
 pub mod storage_doctor;
 pub mod tx_dialog;
