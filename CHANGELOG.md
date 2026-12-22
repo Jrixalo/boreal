@@ -2,6 +2,14 @@
 
 All notable user-facing changes to **Boreal** are documented in this file.
 
+## [0.3.2] — 2026-12-22
+
+### Added
+- **Custom Vendor Icons:** Added flat full-color vector icons for **ChatGPT** (green squircle + white knot) and **Google Antigravity** (blue squircle + white A + yellow dot). They appear on AI Tools cards, search results, and vendor download dialogs.
+- **Fresh Screenshots & Docs:** Refreshed the AI Tools hub and vendor dialog screenshots, README, User Guide, AppStream metadata, and release installer tag for v0.3.2.
+
+---
+
 ## [0.3.1] — 2026-12-22
 
 ### Fixed

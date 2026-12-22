@@ -24,6 +24,26 @@ pub const BOREAL_APP_ICON_SVG: &str =
 pub const BOREAL_APP_SYMBOLIC_SVG: &str =
     include_str!("../../../packaging/desktop/icons/dev.boreal.Store-symbolic.svg");
 
+/// Full-color flat icon for the official ChatGPT vendor card (green squircle + white knot).
+pub const VENDOR_CHATGPT_ICON_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="#10A37F"/>
+  <g fill="none" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="27.5" y="13" width="9" height="38" rx="4.5"/>
+    <rect x="27.5" y="13" width="9" height="38" rx="4.5" transform="rotate(60 32 32)"/>
+    <rect x="27.5" y="13" width="9" height="38" rx="4.5" transform="rotate(120 32 32)"/>
+  </g>
+  <circle cx="32" cy="32" r="4.2" fill="#10A37F"/>
+  <circle cx="32" cy="32" r="2.6" fill="#FFFFFF"/>
+</svg>"##;
+
+/// Full-color flat icon for the Google Antigravity vendor card (blue squircle + white A).
+pub const VENDOR_ANTIGRAVITY_ICON_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="#1A73E8"/>
+  <path d="M18.5 48 L32 16 L45.5 48" fill="none" stroke="#FFFFFF" stroke-width="5.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M24.5 37.5 H39.5" stroke="#FFFFFF" stroke-width="5" stroke-linecap="round"/>
+  <circle cx="46" cy="18" r="4" fill="#FBBC04"/>
+</svg>"##;
+
 /// Helper macro wrapping clean 24x24 geometric 2px rounded vector paths into a GTK 4.24
 /// symbolic SVG (`transparent-fill foreground-stroke` ensures GTK4 recolors strokes via CSS `color`,
 /// never filling closed loops as solid blobs).
@@ -906,7 +926,14 @@ pub const CUSTOM_COLOR_ARTWORKS: &[(&str, &str)] = &[
     ),
 ];
 
-const ICON_BUNDLE_SENTINEL: &str = "boreal-icons-v6.ready";
+/// Full-color icons for official vendor apps, registered under their canonical IDs so
+/// `build_app_icon_tile` picks them up directly from `GtkIconTheme`.
+pub const CUSTOM_VENDOR_APP_ICONS: &[(&str, &str)] = &[
+    ("com.openai.ChatGPT", VENDOR_CHATGPT_ICON_SVG),
+    ("com.google.Antigravity", VENDOR_ANTIGRAVITY_ICON_SVG),
+];
+
+const ICON_BUNDLE_SENTINEL: &str = "boreal-icons-v7.ready";
 
 /// Materialize Boreal's custom vector icon suite into `$XDG_RUNTIME_DIR/boreal-icons-v2/hicolor/`
 /// (once per session on tmpfs; `<0.05 ms` stat check thereafter) and register it with
@@ -954,6 +981,9 @@ fn ensure_icons_materialized(base_dir: &std::path::Path) -> std::io::Result<()> 
         apps_dir.join("dev.boreal.Store-symbolic.svg"),
         BOREAL_APP_SYMBOLIC_SVG,
     )?;
+    for (name, svg) in CUSTOM_VENDOR_APP_ICONS {
+        std::fs::write(apps_dir.join(format!("{name}.svg")), svg)?;
+    }
 
     for (name, svg) in CUSTOM_SYMBOLIC_ICONS {
         std::fs::write(actions_dir.join(format!("{name}.svg")), svg)?;
@@ -1132,6 +1162,15 @@ pub fn category_bucket_icon(bucket_id: &str) -> &'static str {
     }
 }
 
+/// Resolve a vendor app canonical ID to its registered full-color icon (or sparkles fallback).
+pub fn vendor_app_icon_name(canonical_id: &str) -> &'static str {
+    CUSTOM_VENDOR_APP_ICONS
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(canonical_id))
+        .map(|(name, _)| *name)
+        .unwrap_or("boreal-sparkles-symbolic")
+}
+
 /// Tile tone CSS class for a category bucket id.
 pub fn category_bucket_tone(bucket_id: &str) -> &'static str {
     match bucket_id {
@@ -1160,6 +1199,13 @@ mod tests {
         assert!(BOREAL_APP_ICON_SVG.contains("</svg>"));
         assert!(CUSTOM_SYMBOLIC_ICONS.len() >= 40);
         assert_eq!(CUSTOM_COLOR_ARTWORKS.len(), 22);
+        assert_eq!(CUSTOM_VENDOR_APP_ICONS.len(), 2);
+        for (name, svg) in CUSTOM_VENDOR_APP_ICONS {
+            assert!(
+                svg.starts_with("<svg") && svg.trim_end().ends_with("</svg>"),
+                "vendor icon '{name}' is not a valid SVG document"
+            );
+        }
 
         for (name, svg) in CUSTOM_SYMBOLIC_ICONS {
             assert!(
@@ -1196,6 +1242,14 @@ mod tests {
         );
         assert!(
             tmp.join("hicolor/scalable/actions/boreal-art-games-dark.svg")
+                .is_file()
+        );
+        assert!(
+            tmp.join("hicolor/scalable/apps/com.openai.ChatGPT.svg")
+                .is_file()
+        );
+        assert!(
+            tmp.join("hicolor/scalable/apps/com.google.Antigravity.svg")
                 .is_file()
         );
         let _ = std::fs::remove_dir_all(&tmp);

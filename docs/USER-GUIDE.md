@@ -19,7 +19,7 @@ boreal sync
 boreal-gui
 ```
 
-This downloads the latest prebuilt release bundle, verifies its SHA-256 checksum, and installs Boreal into `~/.local`. It can also install a specific version (`--version v0.3.1`), a custom prefix (`--prefix DIR`), or a manually downloaded tarball (`--bundle PATH`). Remove it cleanly with:
+This downloads the latest prebuilt release bundle, verifies its SHA-256 checksum, and installs Boreal into `~/.local`. It can also install a specific version (`--version v0.3.2`), a custom prefix (`--prefix DIR`), or a manually downloaded tarball (`--bundle PATH`). Remove it cleanly with:
 
 ```bash
 curl -fsSL https://github.com/Jrixalo/boreal/releases/latest/download/install.sh | bash -s -- --uninstall

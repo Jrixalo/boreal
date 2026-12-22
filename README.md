@@ -8,13 +8,13 @@
 
 Browse Flatpaks, native Fedora apps, fonts, add-ons, and terminal tools in one calm interface — with instant search, built-in sandbox permissions, safe updates, and zero background bloat when closed.
 
-[![Release](https://img.shields.io/badge/release-v0.3.1-FF7055?style=flat-square)](https://github.com/Jrixalo/boreal/releases/tag/v0.3.1)
+[![Release](https://img.shields.io/badge/release-v0.3.2-FF7055?style=flat-square)](https://github.com/Jrixalo/boreal/releases/tag/v0.3.2)
 [![Fedora 45+](https://img.shields.io/badge/Fedora-45%2B-51A2DA?style=flat-square&logo=fedora&logoColor=white)](https://fedoraproject.org/)
 [![GTK4 & Libadwaita](https://img.shields.io/badge/UI-GTK4%20%C2%B7%20Libadwaita-4A86CF?style=flat-square)](https://gtk.org/)
 [![Built in Rust](https://img.shields.io/badge/Rust-2024%20Edition-B7410E?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-3FB950?style=flat-square)](LICENSE)
 
-[Why Boreal](#-why-boreal) · [Screenshots](#-screenshots) · [Features](#-everything-in-one-place) · [Quick Install](#-install-on-fedora) · [What's New](#-whats-new-in-v031) · [Documentation](#-documentation)
+[Why Boreal](#-why-boreal) · [Screenshots](#-screenshots) · [Features](#-everything-in-one-place) · [Quick Install](#-install-on-fedora) · [What's New](#-whats-new-in-v032) · [Documentation](#-documentation)
 
 <br />
 
@@ -143,8 +143,8 @@ Non-interactive options are also supported:
 
 ```bash
 ./install.sh --prefix /custom/prefix
-./install.sh --version v0.3.1
-./install.sh --bundle ./boreal-0.3.1-linux-x86_64.tar.gz
+./install.sh --version v0.3.2
+./install.sh --bundle ./boreal-0.3.2-linux-x86_64.tar.gz
 ```
 
 To keep your catalog refreshed automatically in the background (lightweight and battery-aware):
@@ -193,14 +193,14 @@ boreal tui                       # Full interactive terminal storefront
 
 ---
 
-## 🎉 What's New in v0.3.1
+## 🎉 What's New in v0.3.2
 
-See the full release notes in [CHANGELOG.md](CHANGELOG.md). Highlights of **v0.3.1**:
+See the full release notes in [CHANGELOG.md](CHANGELOG.md). Highlights of **v0.3.2**:
 
-- **Flat JX Design System Theme:** Canvas, surfaces, borders, radii, and controls now match the flat **Jrixalo Design System JX** palette (`Coral & Cream` dark / `Warm Paper` light). The palette labels in Preferences and About were updated to match.
-- **Aligned Window Chrome:** The sidebar header and main content header now share one exact height and border line, all three panels sit on the same flat `@jx_canvas` surface, and the stray 1px sidebar divider is gone.
-- **No More Shiny Effects:** Removed the window glow gradients, header sheen, hero and category gradients, card hover shadows, and toast/elevation shadows.
-- **Refreshed Visuals:** All README and documentation screenshots were recaptured with the flat theme, and docs/CHANGELOG/release metadata were updated for the patch.
+- **Custom ChatGPT Icon:** Green flat squircle with a crisp white knot mark, shown on AI Tools cards, search results, and the ChatGPT vendor dialog.
+- **Custom Google Antigravity Icon:** Blue flat squircle with a white A and yellow accent dot, shown on AI Tools cards, search results, and the Google Antigravity vendor dialog.
+- **Fresh AI Screenshots:** Updated the AI Tools hub and vendor dialog screenshots.
+- **Includes v0.3.1 Polish:** Flat Jrixalo Design System JX styling, aligned header/sidebar chrome, and all glow/shine/shadow effects removed.
 
 ---
 

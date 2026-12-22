@@ -1260,12 +1260,11 @@ pub fn open_about_dialog(ctx: &Rc<AppContext>) {
         .debug_info(&debug_info)
         .debug_info_filename("boreal-diagnostics.txt")
         .release_notes(
-            "<p>Boreal 0.3.1:</p>\
+            "<p>Boreal 0.3.2:</p>\
              <ul>\
-               <li>Aligned header bar, sidebar, and main window panels on one flat JX surface color</li>\
-               <li>Removed the window glow, header sheen, card shadows, and gradient effects</li>\
-               <li>Matched borders, radii, controls, and colors to the Jrixalo Design System JX palette</li>\
-               <li>Updated documentation, screenshots, and release installer references</li>\
+               <li>Custom full-color flat icon for ChatGPT across AI Tools cards, search, and vendor dialog</li>\
+               <li>Custom full-color flat icon for Google Antigravity across AI Tools cards, search, and vendor dialog</li>\
+               <li>Refreshed AI Tools hub and vendor dialog screenshots and updated docs</li>\
              </ul>",
         )
         .build();

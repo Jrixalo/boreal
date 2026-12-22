@@ -309,7 +309,7 @@ pub fn open_vendor_dialog(ctx: &Rc<AppContext>, app: VendorApp) {
         .build();
     hero.append(
         &gtk4::Image::builder()
-            .icon_name("boreal-sparkles-symbolic")
+            .icon_name(crate::icons::vendor_app_icon_name(&app.id))
             .pixel_size(42)
             .valign(gtk4::Align::Center)
             .build(),
