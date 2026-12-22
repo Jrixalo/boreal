@@ -1197,7 +1197,11 @@ fn append_cards_section(
     flow
 }
 
-fn build_filtered_header(count: Option<usize>, on_reset: &Option<Rc<dyn Fn()>>) -> gtk4::Box {
+fn build_filtered_header(
+    count: Option<usize>,
+    on_reset: &Option<Rc<dyn Fn()>>,
+    title: Option<&str>,
+) -> gtk4::Box {
     let header_wrap = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(8)
@@ -1210,8 +1214,29 @@ fn build_filtered_header(count: Option<usize>, on_reset: &Option<Rc<dyn Fn()>>) 
         .spacing(12)
         .build();
 
+    // Back affordance: returns to the Categories grid (or curated view) by
+    // clearing filters — same action as Reset, but discoverable from the title row.
+    if let Some(reset_cb) = on_reset {
+        let back_inner = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Horizontal)
+            .spacing(4)
+            .build();
+        back_inner.append(&gtk4::Image::from_icon_name("boreal-back-symbolic"));
+        back_inner.append(&gtk4::Label::new(Some("Back")));
+        let back_btn = gtk4::Button::builder()
+            .child(&back_inner)
+            .valign(gtk4::Align::Center)
+            .css_classes(["jx-btn-secondary"])
+            .tooltip_text("Back to categories")
+            .build();
+        back_btn.update_property(&[gtk4::accessible::Property::Label("Back to categories")]);
+        let cb = Rc::clone(reset_cb);
+        back_btn.connect_clicked(move |_| cb());
+        hdr_row.append(&back_btn);
+    }
+
     let title_lbl = gtk4::Label::builder()
-        .label("Filtered Catalog")
+        .label(title.unwrap_or("Filtered Catalog"))
         .xalign(0.0)
         .hexpand(true)
         .wrap(true)
@@ -1256,8 +1281,18 @@ fn render_filtered_results(
     expected_epoch: u64,
     on_reset: Option<Rc<dyn Fn()>>,
 ) {
+    let header_title: Option<String> = selection
+        .search_filters
+        .category
+        .as_deref()
+        .and_then(boreal_core::bucket_for_category)
+        .map(|b| b.label.to_string());
     clear_box(container);
-    container.append(&build_filtered_header(None, &on_reset));
+    container.append(&build_filtered_header(
+        None,
+        &on_reset,
+        header_title.as_deref(),
+    ));
 
     let loading_row = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
@@ -1314,7 +1349,7 @@ fn render_filtered_results(
                 // reveals the rest ("Show more" appends the next chunk).
                 apply_source_mask_filters(&mut hits, flatpak_only, rpm_only, usize::MAX);
                 let total = hits.len();
-                container.append(&build_filtered_header(Some(total), &on_reset));
+                container.append(&build_filtered_header(Some(total), &on_reset, header_title.as_deref()));
 
                 if !hits.is_empty() {
                     const PAGE_SIZE: usize = 60;
@@ -1423,7 +1458,7 @@ fn render_filtered_results(
                 }
             }
             Err(err) => {
-                container.append(&build_filtered_header(None, &on_reset));
+                container.append(&build_filtered_header(None, &on_reset, header_title.as_deref()));
                 container.append(&jx_alert(
                     "danger",
                     "boreal-danger-symbolic",

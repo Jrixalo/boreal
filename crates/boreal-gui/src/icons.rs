@@ -34,6 +34,20 @@ macro_rules! jx_stroke_symbolic {
     };
 }
 
+/// Multi-part filled emblem: a soft translucent ground disc + a bold stroke glyph on top.
+/// The ground uses `foreground-fill` at low opacity so the category tone shows through.
+macro_rules! jx_emblem_symbolic {
+    ($inner:expr) => {
+        concat!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">"##,
+            r##"<circle cx="12" cy="12" r="10" fill-opacity="0.16" class="foreground-fill transparent-fill"/>"##,
+            r##"<g fill="none" stroke="#2e3436" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" class="transparent-fill foreground-stroke">"##,
+            $inner,
+            r##"</g></svg>"##
+        )
+    };
+}
+
 /// Complete catalog of custom `boreal-*-symbolic` vector icons registered into `GtkIconTheme`.
 pub const CUSTOM_SYMBOLIC_ICONS: &[(&str, &str)] = &[
     ("dev.boreal.Store-symbolic", BOREAL_APP_SYMBOLIC_SVG),
@@ -417,68 +431,68 @@ pub const CUSTOM_SYMBOLIC_ICONS: &[(&str, &str)] = &[
     // Category & Browse Emblems (taxonomy mirrors boreal_core::CATEGORY_BUCKETS)
     (
         "boreal-cat-games-symbolic",
-        jx_stroke_symbolic!(
-            r#"<path d="M6 12h4" class="transparent-fill foreground-stroke"/><path d="M8 10v4" class="transparent-fill foreground-stroke"/><path d="M15 13h.01" class="transparent-fill foreground-stroke"/><path d="M18 11h.01" class="transparent-fill foreground-stroke"/><path d="M17.32 5H6.68a4 4 0 0 0-3.98 3.59C2.62 9.42 2 14.46 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.62-6.584-.685-7.258A4 4 0 0 0 17.32 5z" class="transparent-fill foreground-stroke"/>"#
+        jx_emblem_symbolic!(
+            r##"<path d="M7.5 16.5 3 22" class="transparent-fill foreground-stroke"/><path d="m3 22 3.5-3.5" class="transparent-fill foreground-stroke"/><path d="M12 8v2" class="transparent-fill foreground-stroke"/><path d="M11 9h2" class="transparent-fill foreground-stroke"/><circle cx="15.5" cy="9.5" r="0.6" fill="#2e3436" class="foreground-fill"/><circle cx="17.5" cy="12" r="0.6" fill="#2e3436" class="foreground-fill"/><path d="M5.5 13.5c-1 .8-1.6 2-1.4 3.4.2 1.6 1.6 2.6 3.1 2.3l1.1-.2c.6-.1 1.2-.5 1.5-1.1l.7-1.3c.3-.6.9-1 1.6-1h1.8c.7 0 1.3.4 1.6 1l.7 1.3c.3.6.9 1 1.5 1.1l1.1.2c1.5.3 2.9-.7 3.1-2.3.2-1.4-.4-2.6-1.4-3.4l-.9-.7c-.9-.7-2-1.1-3.1-1H8.5c-1.1 0-2.2.4-3.1 1z" class="transparent-fill foreground-stroke"/>"##
         ),
     ),
     (
         "boreal-cat-development-symbolic",
-        jx_stroke_symbolic!(
-            r#"<path d="m16 18 6-6-6-6" class="transparent-fill foreground-stroke"/><path d="m8 6-6 6 6 6" class="transparent-fill foreground-stroke"/>"#
+        jx_emblem_symbolic!(
+            r##"<path d="m8 8-4 4 4 4" class="transparent-fill foreground-stroke"/><path d="m16 8 4 4-4 4" class="transparent-fill foreground-stroke"/><path d="m13.5 5-3 14" class="transparent-fill foreground-stroke"/>"##
         ),
     ),
     (
         "boreal-cat-graphics-symbolic",
-        jx_stroke_symbolic!(
-            r#"<rect width="18" height="18" x="3" y="3" rx="2" ry="2" class="transparent-fill foreground-stroke"/><circle cx="9" cy="9" r="2" class="transparent-fill foreground-stroke"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" class="transparent-fill foreground-stroke"/>"#
+        jx_emblem_symbolic!(
+            r##"<path d="M12 3.5 4 6.5v11l8 3 8-3v-11z" class="transparent-fill foreground-stroke"/><path d="M4 6.5 12 9.5l8-3" class="transparent-fill foreground-stroke"/><path d="M12 9.5v11" class="transparent-fill foreground-stroke"/><circle cx="12" cy="6.5" r="1" fill="#2e3436" class="foreground-fill"/><path d="m9 15 1.5-1.5 2 2 2-2.5 1.5 2" class="transparent-fill foreground-stroke"/>"##
         ),
     ),
     (
         "boreal-cat-audio-video-symbolic",
-        jx_stroke_symbolic!(
-            r#"<path d="M9 18V5l12-2v13" class="transparent-fill foreground-stroke"/><circle cx="6" cy="18" r="3" class="transparent-fill foreground-stroke"/><circle cx="18" cy="16" r="3" class="transparent-fill foreground-stroke"/>"#
+        jx_emblem_symbolic!(
+            r##"<path d="M9 18V6l10-2v11" class="transparent-fill foreground-stroke"/><circle cx="6.5" cy="18" r="2.8" class="transparent-fill foreground-stroke"/><circle cx="16.5" cy="15" r="2.8" class="transparent-fill foreground-stroke"/><circle cx="6.5" cy="18" r="0.9" fill="#2e3436" class="foreground-fill"/><circle cx="16.5" cy="15" r="0.9" fill="#2e3436" class="foreground-fill"/>"##
         ),
     ),
     (
         "boreal-cat-office-symbolic",
-        jx_stroke_symbolic!(
-            r#"<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" class="transparent-fill foreground-stroke"/><path d="M14 2v4a2 2 0 0 0 2 2h4" class="transparent-fill foreground-stroke"/><path d="M10 9H8" class="transparent-fill foreground-stroke"/><path d="M16 13H8" class="transparent-fill foreground-stroke"/><path d="M16 17H8" class="transparent-fill foreground-stroke"/>"#
+        jx_emblem_symbolic!(
+            r##"<path d="M15 3H7a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V8z" class="transparent-fill foreground-stroke"/><path d="M15 3v5h5" class="transparent-fill foreground-stroke"/><path d="M9.5 12h6" class="transparent-fill foreground-stroke"/><path d="M9.5 15.5h6" class="transparent-fill foreground-stroke"/><path d="M9.5 8.8h2" class="transparent-fill foreground-stroke"/>"##
         ),
     ),
     (
         "boreal-cat-network-symbolic",
-        jx_stroke_symbolic!(
-            r#"<circle cx="12" cy="12" r="10" class="transparent-fill foreground-stroke"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" class="transparent-fill foreground-stroke"/><path d="M2 12h20" class="transparent-fill foreground-stroke"/>"#
+        jx_emblem_symbolic!(
+            r##"<circle cx="12" cy="12" r="8.5" class="transparent-fill foreground-stroke"/><path d="M3.5 12h17" class="transparent-fill foreground-stroke"/><path d="M12 3.5c2.4 2.3 3.6 5.2 3.6 8.5s-1.2 6.2-3.6 8.5c-2.4-2.3-3.6-5.2-3.6-8.5s1.2-6.2 3.6-8.5z" class="transparent-fill foreground-stroke"/>"##
         ),
     ),
     (
         "boreal-cat-education-symbolic",
-        jx_stroke_symbolic!(
-            r#"<path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z" class="transparent-fill foreground-stroke"/><path d="M22 10v6" class="transparent-fill foreground-stroke"/><path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5" class="transparent-fill foreground-stroke"/>"#
+        jx_emblem_symbolic!(
+            r##"<path d="m12 4.5 9 4-9 4-9-4z" class="transparent-fill foreground-stroke"/><path d="M6 10.8V16c0 1.7 2.7 3 6 3s6-1.3 6-3v-5.2" class="transparent-fill foreground-stroke"/><path d="M20.5 9v5" class="transparent-fill foreground-stroke"/><circle cx="12" cy="8.5" r="0.9" fill="#2e3436" class="foreground-fill"/>"##
         ),
     ),
     (
         "boreal-cat-science-symbolic",
-        jx_stroke_symbolic!(
-            r#"<path d="M10 2v6L4.5 18a2 2 0 0 0 1.8 3h11.4a2 2 0 0 0 1.8-3L14 8V2" class="transparent-fill foreground-stroke"/><path d="M8.5 2h7" class="transparent-fill foreground-stroke"/><path d="M7 16h10" class="transparent-fill foreground-stroke"/>"#
+        jx_emblem_symbolic!(
+            r##"<path d="M9.5 3h5" class="transparent-fill foreground-stroke"/><path d="M10.2 3v5.2L4.8 18a1.8 1.8 0 0 0 1.6 2.7h11.2a1.8 1.8 0 0 0 1.6-2.7L13.8 8.2V3" class="transparent-fill foreground-stroke"/><path d="M7.5 14.5h9" class="transparent-fill foreground-stroke"/><circle cx="10.2" cy="17" r="0.8" fill="#2e3436" class="foreground-fill"/><circle cx="13.5" cy="16.2" r="0.6" fill="#2e3436" class="foreground-fill"/>"##
         ),
     ),
     (
         "boreal-cat-system-symbolic",
-        jx_stroke_symbolic!(
-            r#"<rect width="18" height="18" x="3" y="3" rx="3" class="transparent-fill foreground-stroke"/><path d="M9 3v18" class="transparent-fill foreground-stroke"/>"#
+        jx_emblem_symbolic!(
+            r##"<rect x="4" y="4" width="16" height="16" rx="3" class="transparent-fill foreground-stroke"/><path d="M4 9.5h16" class="transparent-fill foreground-stroke"/><path d="M10 9.5V20" class="transparent-fill foreground-stroke"/><circle cx="7" cy="6.8" r="0.7" fill="#2e3436" class="foreground-fill"/><circle cx="9.3" cy="6.8" r="0.7" fill="#2e3436" class="foreground-fill"/><path d="m13 12.8 4 2.2-4 2.2z" fill="#2e3436" class="foreground-fill"/>"##
         ),
     ),
     (
         "boreal-cat-fonts-symbolic",
-        jx_stroke_symbolic!(
-            r#"<polyline points="4 7 4 4 20 4 20 7" class="transparent-fill foreground-stroke"/><line x1="9" x2="15" y1="20" y2="20" class="transparent-fill foreground-stroke"/><line x1="12" x2="12" y1="4" y2="20" class="transparent-fill foreground-stroke"/>"#
+        jx_emblem_symbolic!(
+            r##"<path d="M5 20c1.5-3.5 3-9.5 4-14 1 4.5 2.5 10.5 4 14" class="transparent-fill foreground-stroke"/><path d="M6.6 14.5h4.8" class="transparent-fill foreground-stroke"/><path d="M15 5.5c.8 2 2 3.6 3.5 4.5" class="transparent-fill foreground-stroke"/><path d="M18.5 10h2.5M17 13.5h4" class="transparent-fill foreground-stroke"/>"##
         ),
     ),
     (
         "boreal-cat-addons-symbolic",
-        jx_stroke_symbolic!(
-            r#"<path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z" class="transparent-fill foreground-stroke"/><path d="M12 22V12" class="transparent-fill foreground-stroke"/><path d="m3.3 7 8.7 5 8.7-5" class="transparent-fill foreground-stroke"/><path d="m7.5 4.27 9 5.15" class="transparent-fill foreground-stroke"/>"#
+        jx_emblem_symbolic!(
+            r##"<path d="M12 4.8 5.2 8.4v7.2L12 19.2l6.8-3.6V8.4z" class="transparent-fill foreground-stroke"/><path d="M5.2 8.4 12 12l6.8-3.6" class="transparent-fill foreground-stroke"/><path d="M12 12v7.2" class="transparent-fill foreground-stroke"/><path d="M8.6 6.6 12 8.4l3.4-1.8" class="transparent-fill foreground-stroke"/><path d="M18.5 14.5h3M20 13v3" class="transparent-fill foreground-stroke"/>"##
         ),
     ),
     (
@@ -495,7 +509,7 @@ pub const CUSTOM_SYMBOLIC_ICONS: &[(&str, &str)] = &[
     ),
 ];
 
-const ICON_BUNDLE_SENTINEL: &str = "boreal-icons-v4.ready";
+const ICON_BUNDLE_SENTINEL: &str = "boreal-icons-v5.ready";
 
 /// Materialize Boreal's custom vector icon suite into `$XDG_RUNTIME_DIR/boreal-icons-v2/hicolor/`
 /// (once per session on tmpfs; `<0.05 ms` stat check thereafter) and register it with
