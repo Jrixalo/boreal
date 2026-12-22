@@ -282,7 +282,9 @@ pub fn build_explore_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
                     zero_anti_features: active(4),
                     cli_only: active(5),
                     category,
-                    limit: if flatpak_only || rpm_only { 200 } else { 60 },
+                    // Category/filtered browsing pages through the full result set
+                    // (see "Show more" below); 2000 covers every realistic bucket.
+                    limit: 2000,
                     ..SearchFilters::default()
                 },
                 flatpak_only,
@@ -1308,10 +1310,14 @@ fn render_filtered_results(
 
         match result {
             Ok(mut hits) => {
-                apply_source_mask_filters(&mut hits, flatpak_only, rpm_only, 60);
-                container.append(&build_filtered_header(Some(hits.len()), &on_reset));
+                // No silent truncation: the header shows the true total and paging
+                // reveals the rest ("Show more" appends the next chunk).
+                apply_source_mask_filters(&mut hits, flatpak_only, rpm_only, usize::MAX);
+                let total = hits.len();
+                container.append(&build_filtered_header(Some(total), &on_reset));
 
                 if !hits.is_empty() {
+                    const PAGE_SIZE: usize = 60;
                     let flow = gtk4::FlowBox::builder()
                         .selection_mode(gtk4::SelectionMode::None)
                         .column_spacing(10)
@@ -1321,14 +1327,72 @@ fn render_filtered_results(
                         .min_children_per_line(1)
                         .build();
 
-                    for hit in &hits {
-                        let ctx_c = Rc::clone(&ctx);
-                        let card = build_search_hit_card(&ctx, hit, move |id| {
-                            open_app_detail(&ctx_c, &id);
-                        });
-                        flow.insert(&card, -1);
-                    }
+                    let shown = Rc::new(Cell::new(0usize));
+                    #[allow(clippy::type_complexity)]
+                    let append_page: Rc<dyn Fn(&gtk4::FlowBox, usize) -> usize> = Rc::new({
+                        let flow_w = flow.downgrade();
+                        let ctx_w = Rc::clone(&ctx);
+                        let hits_c: Rc<Vec<SearchHit>> = Rc::new(hits.clone());
+                        let shown_c = Rc::clone(&shown);
+                        move |flow: &gtk4::FlowBox, from: usize| -> usize {
+                            let mut added = 0usize;
+                            for hit in hits_c.iter().skip(from).take(PAGE_SIZE) {
+                                let ctx_c = Rc::clone(&ctx_w);
+                                let card = build_search_hit_card(&ctx_w, hit, move |id| {
+                                    open_app_detail(&ctx_c, &id);
+                                });
+                                flow.insert(&card, -1);
+                                added += 1;
+                            }
+                            shown_c.set(from + added);
+                            let _ = flow_w;
+                            added
+                        }
+                    });
+                    append_page(&flow, 0);
                     container.append(&flow);
+
+                    if total > PAGE_SIZE {
+                        let remaining_lbl = gtk4::Label::new(Some(&format!(
+                            "Showing {} of {total}",
+                            shown.get()
+                        )));
+                        remaining_lbl.add_css_class("dim-label");
+                        remaining_lbl.add_css_class("caption");
+                        remaining_lbl.set_halign(gtk4::Align::Center);
+
+                        let more_btn = gtk4::Button::builder()
+                            .label(format!("Show more ({})", total - shown.get()))
+                            .halign(gtk4::Align::Center)
+                            .css_classes(["jx-btn-secondary"])
+                            .build();
+                        let flow_w = flow.downgrade();
+                        let shown_c = Rc::clone(&shown);
+                        let append_c = Rc::clone(&append_page);
+                        let lbl_w = remaining_lbl.downgrade();
+                        let hits_len = total;
+                        more_btn.connect_clicked(move |btn| {
+                            let Some(f) = flow_w.upgrade() else { return };
+                            let from = shown_c.get();
+                            let added = append_c(&f, from);
+                            if let Some(lbl) = lbl_w.upgrade() {
+                                lbl.set_label(&format!(
+                                    "Showing {} of {hits_len}",
+                                    from + added
+                                ));
+                            }
+                            btn.set_label(&format!(
+                                "Show more ({})",
+                                hits_len.saturating_sub(from + added)
+                            ));
+                            if from + added >= hits_len {
+                                btn.set_sensitive(false);
+                                btn.set_label("All shown");
+                            }
+                        });
+                        container.append(&remaining_lbl);
+                        container.append(&more_btn);
+                    }
                 } else if ctx.catalog.borrow().is_none() {
                     let ctx_sync = Rc::clone(&ctx);
                     let empty = jx_empty_state(

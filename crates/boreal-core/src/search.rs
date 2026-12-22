@@ -213,7 +213,15 @@ impl SearchEngine {
                 .unwrap_or(std::cmp::Ordering::Equal)
                 .then_with(|| a.0.cmp(&b.0))
         });
-        ranked_ids.truncate(STAGE4_CANDIDATE_CAP);
+        // Search queries rerank at most 200 prelim candidates (speed), but browse /
+        // category queries must hydrate the full requested page set or large buckets
+        // (988 games) silently lose most of their apps before ranking.
+        let stage4_cap = if parsed.free_norm.is_empty() {
+            limit.max(STAGE4_CANDIDATE_CAP)
+        } else {
+            STAGE4_CANDIDATE_CAP
+        };
+        ranked_ids.truncate(stage4_cap);
 
         // Stage 4: Batch hydrate metadata, apply SearchFilters, and re-rank via nucleo + strsim.
         let hydrated = self.hydrate_candidates(db, &ranked_ids, filters)?;
@@ -449,7 +457,17 @@ impl SearchEngine {
                 params_vec.push(Value::Text(format!("%|{}|%", cat.to_ascii_lowercase())));
             }
         }
-        sql.push_str(" ORDER BY popularity_score DESC, app_id ASC LIMIT 200");
+        // Browse recall must cover the whole requested page set; a hard 200 cap here
+        // silently hid most of a category (e.g. 970 games) behind the tile count.
+        let recall_limit = if filters.limit == 0 {
+            DEFAULT_RESULT_LIMIT
+        } else {
+            filters.limit
+        };
+        sql.push_str(&format!(
+            " ORDER BY popularity_score DESC, app_id ASC LIMIT {}",
+            recall_limit.max(1)
+        ));
 
         let mut stmt = db.connection().prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(params_vec), |r| {
@@ -1218,6 +1236,15 @@ pub fn bucket_ids_for_app(
     include_libraries: bool,
 ) -> Vec<&'static str> {
     if matches!(app_kind, AppKind::Library | AppKind::Runtime) && !include_libraries {
+        return Vec::new();
+    }
+    // Raw RPM CLI rows (16k+ `cli_tool` entries categorised |CLI|System|) are browsed
+    // in the CLI & Dev view, not storefront categories — counting them here produced
+    // "17,000 apps" tiles whose contents never matched the results.
+    if matches!(
+        app_kind,
+        AppKind::CliTool | AppKind::CliCurated | AppKind::Console
+    ) {
         return Vec::new();
     }
     let mut ids: Vec<&'static str> = Vec::new();
