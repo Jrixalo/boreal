@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1.0/policyconfig.dtd">
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Polkit action definitions for Boreal Privileged System Helper (dev.boreal.Helper1) -->
+<policyconfig>
+  <vendor>Boreal</vendor>
+  <vendor_url>https://github.com/boreal-linux/boreal</vendor_url>
+  <icon_name>dev.boreal.Store</icon_name>
+
+  <!-- 1. Read-only DNF5 history undo inspection -->
+  <action id="dev.boreal.helper.dnf.inspect">
+    <description>Inspect DNF5 transaction history undo plan</description>
+    <message>Authentication is required to inspect DNF5 transaction undo plans.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
+
+  <!-- 2. Execute guarded DNF5 history undo -->
+  <action id="dev.boreal.helper.dnf.history-undo">
+    <description>Undo a DNF5 transaction</description>
+    <message>Authentication is required to undo a system package transaction.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+
+  <!-- 3. Execute guarded DNF5 history rollback -->
+  <action id="dev.boreal.helper.dnf.history-rollback">
+    <description>Roll back DNF5 transactions</description>
+    <message>Authentication is required to roll back system package transactions.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+
+  <!-- 4. Stage validated local RPM via passed file descriptor -->
+  <action id="dev.boreal.helper.dnf.stage-rpm">
+    <description>Stage a local RPM package for installation</description>
+    <message>Authentication is required to stage a local RPM package for installation.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+
+  <!-- 5. Add or remove DNF5 repository definitions (uncached auth_admin!) -->
+  <action id="dev.boreal.helper.repo.manage">
+    <description>Add or remove a DNF5 software repository</description>
+    <message>Administrator authentication is required to add or remove a system software repository.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
+
+  <!-- 6. Enable or disable a Fedora COPR repository (uncached auth_admin!) -->
+  <action id="dev.boreal.helper.repo.copr">
+    <description>Enable or disable a Fedora COPR repository</description>
+    <message>Administrator authentication is required to enable or disable an unreviewed third-party COPR repository.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
+
+  <!-- 7. Read-only bootc deployment status inspection -->
+  <action id="dev.boreal.helper.bootc.inspect">
+    <description>Inspect bootc OS image deployment status</description>
+    <message>Authentication is required to inspect bootc OS image deployments.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
+
+  <!-- 8. Stage or perform bootc OS image upgrade -->
+  <action id="dev.boreal.helper.bootc.upgrade">
+    <description>Upgrade bootc OS image</description>
+    <message>Authentication is required to stage or upgrade the bootable OS image.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+
+  <!-- 9. Switch bootc OS container image reference (uncached auth_admin!) -->
+  <action id="dev.boreal.helper.bootc.switch">
+    <description>Switch bootc OS container image</description>
+    <message>Administrator authentication is required to switch the system to a different OS container image.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
+
+  <!-- 10. Roll back bootc OS deployment -->
+  <action id="dev.boreal.helper.bootc.rollback">
+    <description>Roll back bootc OS deployment</description>
+    <message>Authentication is required to roll back the bootable OS deployment.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+
+  <!-- 11. Merge, unmerge, or refresh systemd-sysext extensions -->
+  <action id="dev.boreal.helper.sysext.manage">
+    <description>Manage systemd-sysext system extensions</description>
+    <message>Authentication is required to merge, unmerge, or refresh system extensions.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

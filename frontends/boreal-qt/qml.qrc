@@ -1,0 +1,9 @@
+<RCC>
+    <qresource prefix="/">
+        <file>qml/Main.qml</file>
+        <file>qml/ExplorePage.qml</file>
+        <file>qml/DetailSheet.qml</file>
+        <file>qml/UpdatesPage.qml</file>
+        <file>qml/QueueDrawer.qml</file>
+    </qresource>
+</RCC>

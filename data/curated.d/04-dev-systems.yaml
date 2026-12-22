@@ -1,0 +1,106 @@
+# Boreal Curated Storefront — Dev & Systems Engineering (Fedora SIG Starter Stacks)
+schema_version: 1
+id: dev-systems
+title: "Dev & Systems"
+subtitle: "Compilers, editors, containers, profilers, and essential terminal workflows"
+icon: "applications-engineering-symbolic"
+order: 40
+audience: power
+
+hero:
+  app_id: "org.gnome.Builder"
+  headline: "Built by Developers, for Fedora Developers"
+  tagline: "Seamless native RPM, Flatpak SDK, Podman, and CLI toolchains in one storefront"
+  accent_color: "#2ec27e"
+
+sections:
+  - id: rust-systems-starter-stack
+    title: "Rust & Systems Dev Starter Stack"
+    subtitle: "Fast linkers, compilers, debuggers, and Fedora packaging tools"
+    layout: starter_stack
+    badge: "Systems SIG"
+    apps:
+      - org.gnome.Builder
+      - org.gnome.meld
+      - org.zealdocs.Zeal
+      - re.sonny.Workbench
+    cli_tools:
+      - rustup
+      - cargo
+      - gcc
+      - clang
+      - mold
+      - cmake
+      - meson
+      - ninja-build
+      - gdb
+      - lldb
+      - perf
+      - strace
+      - valgrind
+      - hyperfine
+      - just
+      - rust2rpm
+
+  - id: modern-cli-essentials
+    title: "Modern Terminal & CLI Power Pack"
+    subtitle: "Drop-in fast search, fuzzy finders, editors, and multiplexers"
+    layout: cli_grid
+    badge: "CLI Curated"
+    cli_tools:
+      - ripgrep
+      - fd-find
+      - bat
+      - fzf
+      - neovim
+      - helix
+      - tmux
+      - zellij
+      - btop
+      - jq
+      - yq
+      - git
+      - git-delta
+      - lazygit
+      - gh
+      - starship
+      - zoxide
+      - eza
+      - yazi
+      - uv
+
+  - id: containers-cloud-infra
+    title: "Containers, Cloud & Infrastructure"
+    subtitle: "Rootless Podman, OCI builds, Kubernetes, and automation"
+    layout: starter_stack
+    badge: "Cloud Native"
+    apps:
+      - io.podman_desktop.PodmanDesktop
+      - org.wireshark.Wireshark
+      - io.dbeaver.DBeaverCommunity
+      - org.sqlitebrowser.sqlitebrowser
+    cli_tools:
+      - podman
+      - podman-compose
+      - buildah
+      - skopeo
+      - distrobox
+      - kubernetes-client
+      - helm
+      - k9s
+      - ansible
+      - opentofu
+
+  - id: terminals-and-shells
+    title: "Terminals & Interactive Shells"
+    subtitle: "GPU-accelerated Wayland terminals and ergonomic shells"
+    layout: cli_grid
+    cli_tools:
+      - alacritty
+      - kitty
+      - foot
+      - fish
+      - zsh
+      - nushell
+      - direnv
+      - fastfetch

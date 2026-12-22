@@ -1,0 +1,17 @@
+{
+  "name": "Boreal Software Store",
+  "description": "Search Fedora apps, Flatpaks, RPMs, and CLI tools via Boreal (Syntax: store <query>)",
+  "query": {
+    "regex": "^(store|boreal|pkg)\\s+.+",
+    "help": "store ",
+    "priority": "High",
+    "isolate_with": "^(store|boreal|pkg)\\s+"
+  },
+  "bin": {
+    "path": "boreal-pop-launcher"
+  },
+  "icon": {
+    "Name": "dev.boreal.Store"
+  },
+  "history": false
+}

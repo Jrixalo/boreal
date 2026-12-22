@@ -1,0 +1,70 @@
+# Boreal Curated Storefront — Privacy & Security Essentials (100% FOSS & Fedora Legal Compliant)
+schema_version: 1
+id: privacy
+title: "Privacy & Security"
+subtitle: "Auditable open-source cryptography, encrypted backups, and strict-sandbox apps"
+icon: "security-high-symbolic"
+order: 50
+audience: all
+
+hero:
+  app_id: "org.keepassxc.KeePassXC"
+  headline: "Privacy Without Compromise"
+  tagline: "Open-source password managers, end-to-end encrypted messaging, and zero-telemetry backups"
+  accent_color: "#26a269"
+
+sections:
+  - id: privacy-essentials-stack
+    title: "Privacy Essentials Starter Stack"
+    subtitle: "Offline-first credential vaults, 2FA authenticators, and encrypted file sharing"
+    layout: starter_stack
+    badge: "Zero Telemetry"
+    apps:
+      - org.keepassxc.KeePassXC
+      - com.belmoussaoui.Authenticator
+      - app.drey.KeyRack
+      - org.onionshare.OnionShare
+      - io.gitlab.adhami3310.Obfuscate
+      - fr.romainvigier.MetadataCleaner
+
+  - id: private-browsing-comms
+    title: "Open Browsing & Encrypted Communication"
+    subtitle: "Standards-based web, email, Matrix, and XMPP clients"
+    layout: grid
+    apps:
+      - org.mozilla.firefox
+      - org.mozilla.thunderbird
+      - im.nheko.Nheko
+      - im.dino.Dino
+      - org.gajim.Gajim
+      - org.torproject.torbrowser-launcher
+
+  - id: encrypted-backups-sync
+    title: "Encrypted Backups & Local-First Sync"
+    subtitle: "Client-side encrypted deduplicated backups and peer-to-peer sync"
+    layout: row
+    apps:
+      - org.gnome.World.PikaBackup
+      - com.borgbase.Vorta
+      - org.gnome.DejaDup
+      - me.kozec.syncthingtk
+
+  - id: crypto-network-cli
+    title: "Security, Encryption & Networking CLI"
+    subtitle: "Modern encryption, secrets management, VPN, and packet inspection"
+    layout: cli_grid
+    badge: "Audited CLI"
+    cli_tools:
+      - age
+      - sops
+      - gnupg2
+      - openssh-clients
+      - wireguard-tools
+      - restic
+      - borgbackup
+      - rclone
+      - nmap
+      - wireshark-cli
+      - tcpdump
+      - pass
+      - cryptsetup

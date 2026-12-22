@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=dev.boreal.Store1
+Exec=/usr/libexec/boreald --idle-timeout-sec=45
+SystemdService=boreald.service

@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Ultra-minimal privileged System D-Bus helper for Boreal (30s idle exit).
+# Activated exclusively on-demand via System D-Bus (dev.boreal.Helper1).
+
+[Unit]
+Description=Boreal Privileged System Helper
+Documentation=https://github.com/boreal-linux/boreal
+After=dbus-broker.service polkit.service
+
+[Service]
+Type=dbus
+BusName=dev.boreal.Helper1
+User=root
+ExecStart=/usr/libexec/boreal-helper --idle-timeout-sec=30
+TimeoutStopSec=30s
+
+# Safe hardening compatible with dnf5/bootc/systemd-sysext execution
+ProtectHome=yes
+ProtectClock=yes
+ProtectKernelLogs=yes
+ProtectHostname=yes
+CacheDirectory=boreal-helper
+CacheDirectoryMode=0750
+
+# Confinement architecture note (verified on live Fedora 45 Enforcing):
+# ProtectSystem=strict, PrivateNetwork=yes, NoNewPrivileges=yes,
+# RestrictSUIDSGID=yes, MemoryDenyWriteExecute=yes, RestrictNamespaces=yes,
+# ProtectKernelTunables=yes, ProtectControlGroups=yes, and MemoryMax=64M
+# are intentionally OMITTED because they break SELinux domain transitions
+# (rpm_t, install_t), RPM SUID/filecap installation and %post scriptlets,
+# bootc OCI pulls, and systemd-sysext overlayfs mounts.
+# Confinement is enforced by Polkit authorization, SELinux targeted policy
+# (boreal_helper_t), FD-only local inputs (zero $HOME paths), and strict
+# input allowlists with zero shell execution.
+Environment=RUST_LOG=info

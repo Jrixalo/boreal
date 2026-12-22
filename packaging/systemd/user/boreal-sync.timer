@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Periodic timer triggering boreal-sync.service.
+
+[Unit]
+Description=Periodic Boreal Catalog Synchronization
+Documentation=https://github.com/boreal-linux/boreal
+
+[Timer]
+OnStartupSec=5min
+OnUnitActiveSec=6h
+RandomizedDelaySec=20min
+Persistent=true
+Unit=boreal-sync.service
+
+[Install]
+WantedBy=timers.target

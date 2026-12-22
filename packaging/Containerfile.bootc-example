@@ -1,0 +1,220 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ==============================================================================
+# Boreal — Multi-Stage Atomic / bootc Containerfile Example
+# ==============================================================================
+# Demonstrates how Fedora Silverblue, Kinoite, COSMIC Atomic, or Universal Blue
+# derived bootc images build and bake Boreal directly into /usr with ZERO
+# client-side rpm-ostree layering, zero dnf5daemon-server bloat, SELinux policy
+# pre-installed, and full `bootc container lint` readiness.
+#
+# Example builds (from the Boreal repository root):
+#   # Fedora Silverblue 45 (GTK4 / Libadwaita)
+#   podman build -f packaging/Containerfile.bootc-example \
+#       --build-arg BASE_IMAGE=quay.io/fedora/fedora-silverblue:45 \
+#       -t ghcr.io/<you>/fedora-silverblue-boreal:45 .
+#
+#   # Fedora Kinoite 45 (with optional thin Qt6 / Kirigami boreal-qt frontend)
+#   podman build -f packaging/Containerfile.bootc-example \
+#       --build-arg BASE_IMAGE=quay.io/fedora/fedora-kinoite:45 \
+#       --build-arg BUILD_QT=1 \
+#       -t ghcr.io/<you>/fedora-kinoite-boreal:45 .
+#
+#   # Universal Blue Bluefin
+#   podman build -f packaging/Containerfile.bootc-example \
+#       --build-arg BASE_IMAGE=ghcr.io/ublue-os/bluefin:stable \
+#       -t ghcr.io/<you>/bluefin-boreal:stable .
+#
+# Deploy on a bootc host:
+#   sudo bootc switch --transport registry ghcr.io/<you>/fedora-silverblue-boreal:45
+# ==============================================================================
+
+ARG BASE_IMAGE=quay.io/fedora/fedora-silverblue:45
+ARG BUILDER_IMAGE=registry.fedoraproject.org/fedora:45
+ARG BUILD_QT=0
+
+# ------------------------------------------------------------------------------
+# Stage 1: Clean Fedora 45 unvendored Rust + SELinux (+ optional Qt6) builder
+# ------------------------------------------------------------------------------
+FROM ${BUILDER_IMAGE} AS builder
+
+ARG BUILD_QT
+
+RUN set -eux; \
+    dnf5 install -y --setopt=install_weak_deps=False \
+        bzip2 \
+        cargo \
+        flatpak-devel \
+        gcc \
+        glycin-gtk4-devel \
+        gtk4-devel \
+        libadwaita-devel \
+        libwebp-devel \
+        make \
+        pkgconf-pkg-config \
+        rust \
+        selinux-policy-devel \
+        sqlite-devel; \
+    if [ "${BUILD_QT}" = "1" ]; then \
+        dnf5 install -y --setopt=install_weak_deps=False \
+            cmake \
+            gcc-c++ \
+            qt6-qtbase-devel \
+            qt6-qtdeclarative-devel; \
+    fi; \
+    dnf5 clean all
+
+WORKDIR /src
+COPY . .
+
+# 1. Build release Rust binaries linked against Fedora system SQLite / GTK4 / Flatpak
+RUN set -eux; \
+    cargo build --release --locked --workspace \
+        --no-default-features --features system-sqlite
+
+# 2. Compile SELinux targeted policy module for boreal-helper
+RUN set -eux; \
+    make -C packaging/selinux \
+        -f /usr/share/selinux/devel/Makefile \
+        boreal_helper.pp; \
+    bzip2 -9 -f packaging/selinux/boreal_helper.pp
+
+# 3. Optional thin Qt6 / Kirigami frontend (frontends/boreal-qt -> /usr/bin/boreal-qt)
+RUN set -eux; \
+    if [ "${BUILD_QT}" = "1" ] && [ -f frontends/boreal-qt/CMakeLists.txt ]; then \
+        cmake -S frontends/boreal-qt -B build-qt \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/usr; \
+        cmake --build build-qt -j"$(nproc)"; \
+    fi
+
+# 4. Stage an immutable /usr-only tree into /out (zero mutable /var artifacts!)
+RUN set -eux; \
+    install -Dpm 0755 target/release/boreal-gui /out/usr/bin/boreal-gui; \
+    install -Dpm 0755 target/release/boreal /out/usr/bin/boreal; \
+    install -Dpm 0755 target/release/boreald /out/usr/libexec/boreald; \
+    install -Dpm 0755 target/release/boreal-sync /out/usr/libexec/boreal-sync; \
+    install -Dpm 0755 target/release/boreal-helper /out/usr/libexec/boreal-helper; \
+    \
+    # Systemd user & system units
+    install -Dpm 0644 packaging/systemd/user/boreald.service \
+        /out/usr/lib/systemd/user/boreald.service; \
+    install -Dpm 0644 packaging/systemd/user/boreal-sync.service \
+        /out/usr/lib/systemd/user/boreal-sync.service; \
+    install -Dpm 0644 packaging/systemd/user/boreal-sync.timer \
+        /out/usr/lib/systemd/user/boreal-sync.timer; \
+    install -Dpm 0644 packaging/systemd/system/boreal-helper.service \
+        /out/usr/lib/systemd/system/boreal-helper.service; \
+    \
+    # Enable periodic sync timer via user preset (boreald stays D-Bus-activated: 0 MiB idle)
+    install -d -m 0755 /out/usr/lib/systemd/user-preset; \
+    printf 'enable boreal-sync.timer\n' > /out/usr/lib/systemd/user-preset/85-boreal.preset; \
+    \
+    # Create /var/cache/boreal-helper at boot via tmpfiles.d (bootc container lint clean!)
+    install -d -m 0755 /out/usr/lib/tmpfiles.d; \
+    printf '%s\n' \
+        'd /var/cache/boreal-helper 0750 root root -' \
+        'd /var/cache/boreal-helper/rpms 0750 root root -' \
+        > /out/usr/lib/tmpfiles.d/boreal-helper.conf; \
+    \
+    # D-Bus activation & least-privilege system bus policy
+    install -Dpm 0644 packaging/dbus/dev.boreal.Store1.service \
+        /out/usr/share/dbus-1/services/dev.boreal.Store1.service; \
+    install -Dpm 0644 packaging/dbus/dev.boreal.Helper1.service \
+        /out/usr/share/dbus-1/system-services/dev.boreal.Helper1.service; \
+    install -Dpm 0644 packaging/dbus/dev.boreal.Helper1.conf \
+        /out/usr/share/dbus-1/system.d/dev.boreal.Helper1.conf; \
+    \
+    # Polkit action policy
+    install -Dpm 0644 packaging/polkit/dev.boreal.Helper1.policy \
+        /out/usr/share/polkit-1/actions/dev.boreal.Helper1.policy; \
+    \
+    # Desktop integration, AppStream MetaInfo, icons & DE search providers
+    install -Dpm 0644 packaging/desktop/dev.boreal.Store.desktop \
+        /out/usr/share/applications/dev.boreal.Store.desktop; \
+    install -Dpm 0644 packaging/desktop/dev.boreal.Store.metainfo.xml \
+        /out/usr/share/metainfo/dev.boreal.Store.metainfo.xml; \
+    install -Dpm 0644 packaging/desktop/icons/dev.boreal.Store.svg \
+        /out/usr/share/icons/hicolor/scalable/apps/dev.boreal.Store.svg; \
+    install -Dpm 0644 packaging/desktop/icons/dev.boreal.Store-symbolic.svg \
+        /out/usr/share/icons/hicolor/symbolic/apps/dev.boreal.Store-symbolic.svg; \
+    install -Dpm 0644 packaging/desktop/dev.boreal.Store-search-provider.ini \
+        /out/usr/share/gnome-shell/search-providers/dev.boreal.Store-search-provider.ini; \
+    install -Dpm 0644 packaging/desktop/boreal-krunner.desktop \
+        /out/usr/share/krunner/dbusplugins/boreal-krunner.desktop; \
+    \
+    # COSMIC pop-launcher plugin
+    install -Dpm 0644 packaging/pop-launcher/plugin.ron \
+        /out/usr/libexec/pop-launcher/plugins/boreal/plugin.ron; \
+    install -Dpm 0644 packaging/pop-launcher/plugin.json \
+        /out/usr/libexec/pop-launcher/plugins/boreal/plugin.json; \
+    install -Dpm 0755 packaging/pop-launcher/boreal-pop-launcher \
+        /out/usr/libexec/pop-launcher/plugins/boreal/boreal-pop-launcher; \
+    \
+    # Shared policy profiles, curated YAML drop-ins, overlays & Fluent locales
+    install -Dpm 0644 packaging/vendor.d/fedora-workstation.toml \
+        /out/usr/share/boreal/vendor.d/fedora-workstation.toml; \
+    install -Dpm 0644 packaging/vendor.d/fedora-atomic.toml \
+        /out/usr/share/boreal/vendor.d/fedora-atomic.toml; \
+    install -Dpm 0644 data/cli-overlay.json \
+        /out/usr/share/boreal/cli-overlay.json; \
+    install -Dpm 0644 data/id-equivalences.json \
+        /out/usr/share/boreal/id-equivalences.json; \
+    install -d -m 0755 /out/usr/share/boreal/curated.d /out/usr/share/boreal/remediation.d; \
+    find data/curated.d -maxdepth 1 -type f -name '*.yaml' \
+        -exec install -Dpm 0644 {} /out/usr/share/boreal/curated.d/ \;; \
+    if [ -d data/locales ]; then \
+        for loc in en-US es ar; do \
+            if [ -f "data/locales/${loc}/boreal.ftl" ]; then \
+                install -Dpm 0644 "data/locales/${loc}/boreal.ftl" \
+                    "/out/usr/share/boreal/locales/${loc}/boreal.ftl"; \
+            fi; \
+        done; \
+    fi; \
+    \
+    # SELinux targeted module package
+    install -Dpm 0644 packaging/selinux/boreal_helper.pp.bz2 \
+        /out/usr/share/selinux/packages/boreal_helper.pp.bz2; \
+    \
+    # Optional Qt6 / Kirigami binary + desktop entry
+    if [ "${BUILD_QT}" = "1" ] && [ -d build-qt ]; then \
+        DESTDIR=/out cmake --install build-qt; \
+        if [ ! -f /out/usr/share/applications/dev.boreal.StoreQt.desktop ]; then \
+            install -Dpm 0644 packaging/desktop/dev.boreal.StoreQt.desktop \
+                /out/usr/share/applications/dev.boreal.StoreQt.desktop; \
+        fi; \
+    fi
+
+# ------------------------------------------------------------------------------
+# Stage 2: Final bootc Atomic Desktop Image (zero client-side RPM layering)
+# ------------------------------------------------------------------------------
+FROM ${BASE_IMAGE}
+
+LABEL org.opencontainers.image.title="Fedora Atomic Desktop with Boreal" \
+      org.opencontainers.image.description="Bootable OCI desktop image with Boreal pre-baked into /usr (zero idle RAM, zero dnf5daemon bloat)" \
+      org.opencontainers.image.licenses="GPL-3.0-or-later"
+
+# Copy Boreal cleanly into immutable /usr (preserves Atomic /etc & /var boundaries)
+COPY --from=builder /out/usr/ /usr/
+
+# Ensure runtime-only glycin-loaders is present without pulling dnf5daemon-server,
+# install the SELinux module into the image policy store, refresh desktop caches,
+# and run `bootc container lint` to verify full bootable-container compliance.
+RUN set -eux; \
+    if ! rpm -q glycin-loaders >/dev/null 2>&1; then \
+        dnf5 install -y --setopt=install_weak_deps=False glycin-loaders; \
+        dnf5 clean all; \
+        rm -rf /var/cache/libdnf5/* /var/cache/dnf/*; \
+    fi; \
+    if command -v semodule >/dev/null 2>&1 && [ -d /etc/selinux/targeted/policy ]; then \
+        semodule -n -s targeted -i /usr/share/selinux/packages/boreal_helper.pp.bz2; \
+    fi; \
+    if command -v update-desktop-database >/dev/null 2>&1; then \
+        update-desktop-database -q /usr/share/applications || true; \
+    fi; \
+    if command -v gtk4-update-icon-cache >/dev/null 2>&1; then \
+        gtk4-update-icon-cache -q -t -f /usr/share/icons/hicolor || true; \
+    fi; \
+    rm -rf /tmp/* /var/tmp/*; \
+    if command -v bootc >/dev/null 2>&1; then \
+        bootc container lint; \
+    fi

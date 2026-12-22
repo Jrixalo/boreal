@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# rust2rpm 28.x configuration for Fedora 45+ unvendored builds of Boreal.
+#
+# The canonical multi-subpackage spec (boreal, boreal-daemon, boreal-cli,
+# boreal-data, boreal-helper, boreal-selinux, and optional --with qt boreal-qt)
+# is maintained in packaging/boreal.spec. This file captures the canonical
+# rust2rpm build constraints, system C library BuildRequires, and unvendored
+# feature flags.
+
+[package]
+summary = "Next-generation Fedora Linux app and program store"
+description = """
+Boreal is a fast, host-native Fedora Linux app and program store supporting
+Mutable Fedora (Workstation, KDE Plasma, COSMIC, Spins) and Atomic Fedora
+(Silverblue, Kinoite, COSMIC Atomic, bootc) with zero idle background RAM.
+"""
+extra-files = [
+    "%doc README.md",
+]
+cargo-toml-patch-comments = [
+    "Build unvendored against Fedora 45 system SQLite (sqlite-devel >= 3.45.3)",
+]
+
+[features]
+# Disable bundled SQLite on Fedora; link system pkgconfig(sqlite3) instead.
+enable-all = false
+enable = ["system-sqlite"]
+hide = ["bundled-sqlite"]
+
+[requires]
+build = [
+    "cargo-rpm-macros >= 28",
+    "pkgconfig(glycin-gtk4-2) >= 2.0",
+    "pkgconfig(sqlite3) >= 3.45.3",
+    "pkgconfig(flatpak) >= 1.16",
+    "pkgconfig(libwebp) >= 1.3",
+    "pkgconfig(gtk4) >= 4.18",
+    "pkgconfig(libadwaita-1) >= 1.7",
+    "appstream",
+    "bzip2",
+    "desktop-file-utils",
+    "selinux-policy-devel",
+    "systemd-rpm-macros",
+]
+bin = [
+    "glycin-loaders >= 2.0",
+    "hicolor-icon-theme",
+]
+
+[scripts.check]
+pre = [
+    "desktop-file-validate %{buildroot}%{_datadir}/applications/dev.boreal.Store.desktop",
+    "appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/dev.boreal.Store.metainfo.xml",
+]

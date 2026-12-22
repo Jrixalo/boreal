@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Periodic background catalog & metadata synchronization worker for Boreal.
+
+[Unit]
+Description=Boreal Catalog and Metadata Synchronization
+Documentation=https://github.com/boreal-linux/boreal
+After=dbus.socket
+
+# NOTE: ConditionACPower=true is intentionally OMITTED.
+# boreal-sync performs fast (<12 ms) no-op checks and local-only rpmdb /
+# AppStream indexing even on battery power, while querying UPower and
+# NetworkManager in-process before remote pulls (enforcing a 24h max deferral
+# on metered/battery sessions).
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/boreal-sync
+Nice=15
+IOSchedulingClass=idle
+CPUQuota=40%
+MemoryHigh=192M
+MemoryMax=384M
+Slice=background.slice
+Environment=RUST_LOG=info

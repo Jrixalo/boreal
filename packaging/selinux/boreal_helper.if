@@ -1,0 +1,21 @@
+## <summary>Boreal Privileged System Helper (dev.boreal.Helper1).</summary>
+
+########################################
+## <summary>
+##	Send and receive messages from boreal_helper over dbus.
+## </summary>
+## <param name="domain">
+##	<summary>
+##	Domain allowed access.
+##	</summary>
+## </param>
+#
+interface(`boreal_helper_dbus_chat',`
+	gen_require(`
+		type boreal_helper_t;
+		class dbus send_msg;
+	')
+
+	allow $1 boreal_helper_t:dbus send_msg;
+	allow boreal_helper_t $1:dbus send_msg;
+')

@@ -1,0 +1,1121 @@
+//! Unit and headless integration tests for `boreal-cli` & Ratatui TUI.
+
+use crate::cli::*;
+use crate::commands::{
+    StoreStatusReport, UnifiedHistoryRow, dispatch, evaluate_blueprint_yaml, format_waybar_payload,
+    hydrate_app_bundle, resolve_app_bundle, update_check_exit_code,
+};
+use crate::format::*;
+use crate::tui::{ActiveOverlay, AppState, TuiFilter, TuiTab, handle_key_event, render_frame};
+use boreal_backends::{DuplicateRuntimeCost, OrphanedAppData, TwoLanePlan, UpdateItem};
+use boreal_core::blueprint::{BlueprintOrigin, LiveAppState, LiveSystemState, to_yaml};
+use boreal_core::{
+    AntiFeature, AppKind, AppRecord, BinaryRecord, Blueprint, BlueprintApp, BlueprintCliTool,
+    BlueprintPermissions, BlueprintProfile, BorealPaths, CatalogBuilder, CatalogDb, HostMode,
+    InstallScope, PackageRecord, PermissionEntry, SearchEngine, SourceKind, StateDb, TrustTier,
+    UpdateLane, normalize_search_key, source_bits,
+};
+use clap::Parser;
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static TEST_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+struct TestTempDir {
+    path: PathBuf,
+}
+
+impl TestTempDir {
+    fn new(label: &str) -> Self {
+        let id = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "boreal-cli-test-{label}-{}-{id}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).expect("create test temp dir");
+        Self { path }
+    }
+}
+
+impl Drop for TestTempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+fn press(code: KeyCode) -> KeyEvent {
+    KeyEvent {
+        code,
+        modifiers: KeyModifiers::NONE,
+        kind: KeyEventKind::Press,
+        state: KeyEventState::NONE,
+    }
+}
+
+fn buffer_to_string(terminal: &Terminal<TestBackend>) -> String {
+    let buf = terminal.backend().buffer();
+    let mut out = String::new();
+    for y in 0..buf.area.height {
+        for x in 0..buf.area.width {
+            out.push_str(buf[(x, y)].symbol());
+        }
+        out.push('\n');
+    }
+    out
+}
+
+fn seed_test_catalog(paths: &BorealPaths) -> CatalogDb {
+    let mut builder = CatalogBuilder::begin(paths).expect("begin catalog");
+
+    // 1. Firefox (multi-source: Flathub + Fedora OCI, verified FOSS, Wayland + portals)
+    let ff_id = builder
+        .insert_app(&AppRecord {
+            app_id: 0,
+            canonical_id: "org.mozilla.firefox".to_string(),
+            app_kind: AppKind::Desktop,
+            display_name: "Firefox".to_string(),
+            name_norm: normalize_search_key("Firefox"),
+            name_en: "Firefox".to_string(),
+            summary: "Fast, Private & Safe Web Browser".to_string(),
+            summary_en: "Fast, Private & Safe Web Browser".to_string(),
+            description_md: Some("Mozilla Firefox open-source web browser.".to_string()),
+            developer_name: Some("Mozilla".to_string()),
+            homepage_url: Some("https://www.mozilla.org/firefox".to_string()),
+            vcs_url: Some("https://hg.mozilla.org/mozilla-central".to_string()),
+            bugtracker_url: None,
+            license_spdx: Some("MPL-2.0".to_string()),
+            is_foss: true,
+            trust_tier: TrustTier::Tier1OfficialOrVerifiedFoss,
+            is_verified: true,
+            verify_method: Some("website".to_string()),
+            verify_detail: Some("mozilla.org".to_string()),
+            source_mask: source_bits::FLATPAK_FLATHUB | source_bits::FLATPAK_FEDORA_OCI,
+            installed_mask: source_bits::FLATPAK_FEDORA_OCI,
+            has_update: true,
+            has_security_update: false,
+            icon_local_path: Some("/usr/share/icons/firefox.png".to_string()),
+            icon_remote_url: None,
+            accent_color_hex: Some("#ff7139".to_string()),
+            screenshots: Vec::new(),
+            categories: vec!["Network".into(), "WebBrowser".into()],
+            keywords: vec!["browser".into(), "web".into()],
+            oars_rating_json: None,
+            popularity_score: 100.0,
+            desktop_id: Some("org.mozilla.firefox.desktop".to_string()),
+            aliases: vec!["org.mozilla.Firefox".into()],
+            updated_at: 1_760_000_000,
+        })
+        .expect("insert firefox");
+
+    let ff_flathub_pkg = builder
+        .insert_package(&PackageRecord {
+            package_id: 0,
+            app_id: ff_id,
+            source_kind: SourceKind::Flatpak,
+            origin: "flathub".to_string(),
+            pkg_name: "org.mozilla.firefox".to_string(),
+            pkg_name_norm: "org.mozilla.firefox".to_string(),
+            arch: "x86_64".to_string(),
+            scope: InstallScope::System,
+            branch: "stable".to_string(),
+            ref_string: "app/org.mozilla.firefox/x86_64/stable".to_string(),
+            is_installed: false,
+            installed_evr: None,
+            available_evr: Some("135.0".to_string()),
+            has_update: false,
+            install_reason: "available".to_string(),
+            download_bytes: 95_000_000,
+            install_bytes: 260_000_000,
+            license_spdx: Some("MPL-2.0".to_string()),
+            summary: "Firefox from Flathub".to_string(),
+            homepage_url: None,
+            source_rpm: None,
+            comps_group: None,
+            flatpak_runtime: Some("org.freedesktop.Platform/x86_64/24.08".to_string()),
+            flatpak_eol: None,
+            build_time: 0,
+            install_time: 0,
+            provenance_json: None,
+        })
+        .expect("insert flathub pkg");
+
+    builder
+        .insert_package(&PackageRecord {
+            package_id: 0,
+            app_id: ff_id,
+            source_kind: SourceKind::Flatpak,
+            origin: "fedora".to_string(),
+            pkg_name: "org.mozilla.Firefox".to_string(),
+            pkg_name_norm: "org.mozilla.firefox".to_string(),
+            arch: "x86_64".to_string(),
+            scope: InstallScope::System,
+            branch: "stable".to_string(),
+            ref_string: "app/org.mozilla.Firefox/x86_64/stable".to_string(),
+            is_installed: true,
+            installed_evr: Some("134.0".to_string()),
+            available_evr: Some("135.0".to_string()),
+            has_update: true,
+            install_reason: "user".to_string(),
+            download_bytes: 90_000_000,
+            install_bytes: 240_000_000,
+            license_spdx: Some("MPL-2.0".to_string()),
+            summary: "Firefox from Fedora OCI".to_string(),
+            homepage_url: None,
+            source_rpm: None,
+            comps_group: None,
+            flatpak_runtime: Some("org.fedoraproject.Platform/x86_64/f45".to_string()),
+            flatpak_eol: None,
+            build_time: 0,
+            install_time: 0,
+            provenance_json: None,
+        })
+        .expect("insert fedora oci pkg");
+
+    builder
+        .insert_permission(
+            ff_id,
+            Some(ff_flathub_pkg),
+            &PermissionEntry {
+                perm_category: "socket".to_string(),
+                perm_target: "wayland".to_string(),
+                access_mode: "allow".to_string(),
+                risk_tier: "safe".to_string(),
+                is_overridden: false,
+                source: "static_manifest".to_string(),
+            },
+        )
+        .expect("insert wayland perm");
+
+    builder
+        .insert_permission(
+            ff_id,
+            Some(ff_flathub_pkg),
+            &PermissionEntry {
+                perm_category: "portal".to_string(),
+                perm_target: "org.freedesktop.portal.FileChooser".to_string(),
+                access_mode: "allow".to_string(),
+                risk_tier: "safe".to_string(),
+                is_overridden: false,
+                source: "portal_runtime".to_string(),
+            },
+        )
+        .expect("insert portal perm");
+
+    // 2. Ripgrep (curated CLI tool with `rg` binary, Fedora RPM)
+    let rg_id = builder
+        .insert_app(&AppRecord {
+            app_id: 0,
+            canonical_id: "cli:ripgrep".to_string(),
+            app_kind: AppKind::CliCurated,
+            display_name: "ripgrep".to_string(),
+            name_norm: "ripgrep".to_string(),
+            name_en: "ripgrep".to_string(),
+            summary: "Line-oriented search tool that recursively searches directories".to_string(),
+            summary_en: "Line-oriented search tool".to_string(),
+            description_md: Some("Ultra-fast regex search CLI (`rg`).".to_string()),
+            developer_name: Some("Andrew Gallant".to_string()),
+            homepage_url: Some("https://github.com/BurntSushi/ripgrep".to_string()),
+            vcs_url: None,
+            bugtracker_url: None,
+            license_spdx: Some("MIT".to_string()),
+            is_foss: true,
+            trust_tier: TrustTier::Tier1OfficialOrVerifiedFoss,
+            is_verified: true,
+            verify_method: Some("fedora-official".to_string()),
+            verify_detail: Some("Fedora Koji".to_string()),
+            source_mask: source_bits::RPM_FEDORA | source_bits::HOMEBREW,
+            installed_mask: source_bits::RPM_FEDORA,
+            has_update: false,
+            has_security_update: false,
+            icon_local_path: None,
+            icon_remote_url: None,
+            accent_color_hex: None,
+            screenshots: Vec::new(),
+            categories: vec!["Development".into(), "Utility".into()],
+            keywords: vec!["grep".into(), "search".into(), "rg".into()],
+            oars_rating_json: None,
+            popularity_score: 90.0,
+            desktop_id: None,
+            aliases: vec!["ripgrep".into()],
+            updated_at: 1_760_000_000,
+        })
+        .expect("insert ripgrep");
+
+    let rg_pkg = builder
+        .insert_package(&PackageRecord {
+            package_id: 0,
+            app_id: rg_id,
+            source_kind: SourceKind::Rpm,
+            origin: "fedora".to_string(),
+            pkg_name: "ripgrep".to_string(),
+            pkg_name_norm: "ripgrep".to_string(),
+            arch: "x86_64".to_string(),
+            scope: InstallScope::System,
+            branch: String::new(),
+            ref_string: "ripgrep-14.1.1-1.fc45.x86_64".to_string(),
+            is_installed: true,
+            installed_evr: Some("14.1.1-1.fc45".to_string()),
+            available_evr: Some("14.1.1-1.fc45".to_string()),
+            has_update: false,
+            install_reason: "user".to_string(),
+            download_bytes: 1_800_000,
+            install_bytes: 5_200_000,
+            license_spdx: Some("MIT".to_string()),
+            summary: "Fast search tool".to_string(),
+            homepage_url: None,
+            source_rpm: Some("rust-ripgrep-14.1.1-1.fc45.src.rpm".to_string()),
+            comps_group: None,
+            flatpak_runtime: None,
+            flatpak_eol: None,
+            build_time: 0,
+            install_time: 0,
+            provenance_json: None,
+        })
+        .expect("insert ripgrep pkg");
+
+    builder
+        .insert_binary(&BinaryRecord {
+            bin_name: "rg".to_string(),
+            full_path: "/usr/bin/rg".to_string(),
+            package_id: rg_pkg,
+            app_id: rg_id,
+            is_primary: true,
+        })
+        .expect("insert rg binary");
+
+    // 3. Obsidian (Tier 2 proprietary verified upstream with anti-feature)
+    let obs_id = builder
+        .insert_app(&AppRecord {
+            app_id: 0,
+            canonical_id: "md.obsidian.Obsidian".to_string(),
+            app_kind: AppKind::Desktop,
+            display_name: "Obsidian".to_string(),
+            name_norm: "obsidian".to_string(),
+            name_en: "Obsidian".to_string(),
+            summary: "Markdown knowledge base".to_string(),
+            summary_en: "Markdown knowledge base".to_string(),
+            description_md: Some("Personal knowledge management app.".to_string()),
+            developer_name: Some("Obsidian".to_string()),
+            homepage_url: Some("https://obsidian.md".to_string()),
+            vcs_url: None,
+            bugtracker_url: None,
+            license_spdx: Some("LicenseRef-proprietary".to_string()),
+            is_foss: false,
+            trust_tier: TrustTier::Tier2VerifiedUpstreamBinary,
+            is_verified: true,
+            verify_method: Some("website".to_string()),
+            verify_detail: Some("obsidian.md".to_string()),
+            source_mask: source_bits::FLATPAK_FLATHUB,
+            installed_mask: 0,
+            has_update: false,
+            has_security_update: false,
+            icon_local_path: None,
+            icon_remote_url: None,
+            accent_color_hex: None,
+            screenshots: Vec::new(),
+            categories: vec!["Office".into()],
+            keywords: vec!["notes".into(), "markdown".into()],
+            oars_rating_json: None,
+            popularity_score: 75.0,
+            desktop_id: Some("md.obsidian.Obsidian.desktop".to_string()),
+            aliases: Vec::new(),
+            updated_at: 1_760_000_000,
+        })
+        .expect("insert obsidian");
+
+    builder
+        .insert_package(&PackageRecord {
+            package_id: 0,
+            app_id: obs_id,
+            source_kind: SourceKind::Flatpak,
+            origin: "flathub".to_string(),
+            pkg_name: "md.obsidian.Obsidian".to_string(),
+            pkg_name_norm: "md.obsidian.obsidian".to_string(),
+            arch: "x86_64".to_string(),
+            scope: InstallScope::System,
+            branch: "stable".to_string(),
+            ref_string: "app/md.obsidian.Obsidian/x86_64/stable".to_string(),
+            is_installed: false,
+            installed_evr: None,
+            available_evr: Some("1.8.0".to_string()),
+            has_update: false,
+            install_reason: "available".to_string(),
+            download_bytes: 110_000_000,
+            install_bytes: 280_000_000,
+            license_spdx: Some("LicenseRef-proprietary".to_string()),
+            summary: "Obsidian from Flathub".to_string(),
+            homepage_url: None,
+            source_rpm: None,
+            comps_group: None,
+            flatpak_runtime: Some("org.freedesktop.Platform/x86_64/24.08".to_string()),
+            flatpak_eol: None,
+            build_time: 0,
+            install_time: 0,
+            provenance_json: None,
+        })
+        .expect("insert obsidian flathub pkg");
+
+    builder
+        .insert_anti_feature(
+            obs_id,
+            None,
+            &AntiFeature {
+                code: "PROPRIETARY_LICENSE".to_string(),
+                severity: "warn".to_string(),
+                evidence_url: Some("https://obsidian.md/license".to_string()),
+                detail: "Proprietary license".to_string(),
+            },
+            1_760_000_000,
+        )
+        .expect("insert obsidian af");
+
+    builder.finish().expect("finish catalog");
+    CatalogDb::open_current(paths).expect("open catalog")
+}
+
+// ============================================================================
+// 1. Complete CLI Argument Parsing Tests (All 26 Subcommands)
+// ============================================================================
+
+#[test]
+fn parses_all_cli_subcommands_and_global_flags() {
+    use clap::CommandFactory;
+    Cli::command().debug_assert();
+
+    let cases: &[&[&str]] = &[
+        &[
+            "boreal",
+            "--json",
+            "--no-color",
+            "search",
+            "ripgrep",
+            "--verified",
+            "--strict-sandbox",
+            "--wayland",
+            "--foss",
+            "--zero-af",
+            "--installed",
+            "--cli-only",
+            "--include-libraries",
+            "--source",
+            "flathub",
+            "--category",
+            "Utility",
+            "--limit",
+            "15",
+            "--format=rofi",
+        ],
+        &["boreal", "search", "bin:rg", "--format=fuzzel"],
+        &["boreal", "search", "firefox", "--format=wofi"],
+        &["boreal", "info", "rg"],
+        &["boreal", "sources", "org.mozilla.firefox"],
+        &["boreal", "trust", "org.mozilla.firefox"],
+        &[
+            "boreal",
+            "--dry-run",
+            "install",
+            "ripgrep",
+            "--source",
+            "fedora",
+            "--diff",
+            "--allow-replace",
+            "--no-recommends",
+            "--atomic-layer",
+            "--min-trust",
+            "2",
+        ],
+        &[
+            "boreal",
+            "remove",
+            "org.mozilla.firefox",
+            "--zap",
+            "--snapshot-first",
+        ],
+        &[
+            "boreal",
+            "--dry-run",
+            "migrate",
+            "org.mozilla.Firefox",
+            "--to",
+            "flathub",
+            "--from",
+            "fedora",
+            "--scope",
+            "system",
+        ],
+        &[
+            "boreal",
+            "sideload",
+            "/tmp/demo.AppImage",
+            "--sha256",
+            "deadbeef",
+        ],
+        &[
+            "boreal",
+            "update",
+            "--lane=instant",
+            "--check",
+            "--cve-only",
+            "--diff",
+        ],
+        &["boreal", "update", "--lane=system"],
+        &["boreal", "update", "--lane=all"],
+        &["boreal", "pin", "org.mozilla.firefox", "135.0"],
+        &["boreal", "pin", "ripgrep"],
+        &["boreal", "unpin", "org.mozilla.firefox"],
+        &["boreal", "skip", "org.mozilla.firefox", "136.0"],
+        &["boreal", "soak", "org.mozilla.firefox", "5"],
+        &["boreal", "perms", "list", "org.mozilla.firefox"],
+        &[
+            "boreal",
+            "perms",
+            "set",
+            "org.mozilla.firefox",
+            "--filesystem",
+            "xdg-download",
+            "--no-socket",
+            "x11",
+            "--env",
+            "MOZ_ENABLE_WAYLAND=1",
+        ],
+        &["boreal", "perms", "reset", "org.mozilla.firefox"],
+        &[
+            "boreal",
+            "snapshot",
+            "create",
+            "org.mozilla.firefox",
+            "--note",
+            "before-upgrade",
+        ],
+        &["boreal", "snapshot", "list", "org.mozilla.firefox"],
+        &[
+            "boreal",
+            "snapshot",
+            "restore",
+            "org.mozilla.firefox",
+            "12345-abcd",
+        ],
+        &[
+            "boreal",
+            "rollback",
+            "org.mozilla.firefox",
+            "--commit=abcdef123456",
+        ],
+        &["boreal", "rollback", "--os"],
+        &["boreal", "storage"],
+        &[
+            "boreal",
+            "--dry-run",
+            "clean",
+            "--unused-runtimes",
+            "--orphans",
+            "--cache",
+        ],
+        &["boreal", "history", "--limit=15"],
+        &["boreal", "undo", "42"],
+        &["boreal", "blueprint", "export", "/tmp/bp.yaml"],
+        &["boreal", "blueprint", "diff", "/tmp/bp.yaml"],
+        &["boreal", "--dry-run", "blueprint", "apply", "/tmp/bp.yaml"],
+        &["boreal", "--yaml", "doctor"],
+        &["boreal", "status", "--waybar-json"],
+        &["boreal", "coexistence", "status"],
+        &["boreal", "coexistence", "enable", "--desktop", "gnome"],
+        &["boreal", "coexistence", "restore", "--desktop", "kde"],
+        &["boreal", "sync", "--force", "--local-only", "--skip-rpm"],
+        &["boreal", "tui", "--tab", "updates"],
+    ];
+
+    for argv in cases {
+        let parsed = Cli::try_parse_from(*argv);
+        assert!(
+            parsed.is_ok(),
+            "failed to parse {:?}: {:?}",
+            argv,
+            parsed.err()
+        );
+    }
+
+    // Verify conflict between --json and --yaml fails with usage error
+    assert!(Cli::try_parse_from(["boreal", "--json", "--yaml", "doctor"]).is_err());
+}
+
+// ============================================================================
+// 2. Exit Codes (`10`, `11`, `12`, `13`) Tests
+// ============================================================================
+
+#[test]
+fn update_check_emits_scriptable_exit_codes() {
+    assert_eq!(BorealExitCode::Success.code(), 0);
+    assert_eq!(BorealExitCode::Error.code(), 1);
+    assert_eq!(BorealExitCode::Usage.code(), 2);
+    assert_eq!(BorealExitCode::UpdatesAvailable.code(), 10);
+    assert_eq!(BorealExitCode::RebootRequired.code(), 11);
+    assert_eq!(BorealExitCode::BlueprintDrift.code(), 12);
+    assert_eq!(BorealExitCode::TrustPolicyBlocked.code(), 13);
+
+    // --check with updates -> 10
+    assert_eq!(
+        update_check_exit_code(true, 3, false),
+        BorealExitCode::UpdatesAvailable
+    );
+    // --check with updates + reboot -> 10 (updates take priority for check)
+    assert_eq!(
+        update_check_exit_code(true, 2, true),
+        BorealExitCode::UpdatesAvailable
+    );
+    // --check with 0 updates but reboot required -> 11
+    assert_eq!(
+        update_check_exit_code(true, 0, true),
+        BorealExitCode::RebootRequired
+    );
+    // --check with 0 updates and clean -> 0
+    assert_eq!(
+        update_check_exit_code(true, 0, false),
+        BorealExitCode::Success
+    );
+}
+
+#[test]
+fn blueprint_export_diff_and_exit_code_12() {
+    let bp = Blueprint {
+        schema_version: 1,
+        name: "Test Workstation".to_string(),
+        profile: BlueprintProfile {
+            os_mode: "mutable".to_string(),
+            soak_days_non_security: 3,
+            apply_security_cves_immediately: true,
+            prefer_wayland_native: true,
+        },
+        repositories: BTreeMap::from([("flathub".to_string(), true)]),
+        apps: vec![BlueprintApp {
+            id: "org.mozilla.firefox".to_string(),
+            source: "flathub".to_string(),
+            scope: Some("system".to_string()),
+            verify_tier_min: Some(1),
+            pin_commit: None,
+            permissions: BlueprintPermissions::default(),
+            addons: Vec::new(),
+        }],
+        cli_tools: vec![BlueprintCliTool {
+            name: "ripgrep".to_string(),
+            atomic_backend: Some("homebrew".to_string()),
+        }],
+        appimages: Vec::new(),
+    };
+
+    let yaml = to_yaml(&bp).expect("serialize canonical YAML");
+    assert!(yaml.contains("org.mozilla.firefox"));
+    assert!(yaml.contains("ripgrep"));
+
+    // Drifted live system (empty) -> not converged -> exit 12
+    let empty_live = LiveSystemState::default();
+    let (_, drift, _) =
+        evaluate_blueprint_yaml(&yaml, &empty_live, BlueprintOrigin::LocalFile).expect("diff");
+    assert!(!drift.is_converged());
+    assert_eq!(drift.missing_apps.len(), 1);
+    assert_eq!(drift.missing_cli_tools.len(), 1);
+
+    // Converged live system -> converged -> exit 0
+    let mut converged_live = LiveSystemState::default();
+    converged_live.enabled_repos.insert("flathub".into(), true);
+    converged_live.installed_cli_tools.insert("ripgrep".into());
+    converged_live.installed_apps.insert(
+        "org.mozilla.firefox".into(),
+        LiveAppState {
+            canonical_id: "org.mozilla.firefox".into(),
+            source: "flathub".into(),
+            scope: Some("system".into()),
+            trust_tier: Some(TrustTier::Tier1OfficialOrVerifiedFoss),
+            installed_commit: None,
+            permissions: BlueprintPermissions::default(),
+            addons: Vec::new(),
+        },
+    );
+    let (_, clean_drift, _) =
+        evaluate_blueprint_yaml(&yaml, &converged_live, BlueprintOrigin::LocalFile)
+            .expect("clean diff");
+    assert!(clean_drift.is_converged());
+}
+
+#[tokio::test]
+async fn end_to_end_cli_blueprint_diff_pins_and_sideload_exit_codes() {
+    let tmp = TestTempDir::new("e2e-cli");
+    let paths = BorealPaths::from_root(&tmp.path);
+    let _db = seed_test_catalog(&paths);
+
+    // 1. `pin`, `skip`, `soak`, `unpin` persist directly in StateDb::user_pins!
+    let pin_cli = Cli::parse_from([
+        "boreal",
+        "--root",
+        tmp.path.to_str().unwrap(),
+        "--no-color",
+        "pin",
+        "org.mozilla.firefox",
+        "135.0",
+    ]);
+    assert_eq!(dispatch(&pin_cli).await.unwrap(), BorealExitCode::Success);
+
+    let skip_cli = Cli::parse_from([
+        "boreal",
+        "--root",
+        tmp.path.to_str().unwrap(),
+        "skip",
+        "org.mozilla.firefox",
+        "136.0",
+    ]);
+    assert_eq!(dispatch(&skip_cli).await.unwrap(), BorealExitCode::Success);
+
+    let soak_cli = Cli::parse_from([
+        "boreal",
+        "--root",
+        tmp.path.to_str().unwrap(),
+        "soak",
+        "org.mozilla.firefox",
+        "5",
+    ]);
+    assert_eq!(dispatch(&soak_cli).await.unwrap(), BorealExitCode::Success);
+
+    let state = StateDb::open(&paths).unwrap();
+    assert_eq!(
+        state
+            .get_user_pin("app", "org.mozilla.firefox", "pin_version")
+            .unwrap()
+            .unwrap()
+            .pref_value,
+        "135.0"
+    );
+    assert_eq!(
+        state
+            .get_user_pin("app", "org.mozilla.firefox", "skip_update")
+            .unwrap()
+            .unwrap()
+            .pref_value,
+        "136.0"
+    );
+    assert_eq!(
+        state
+            .get_user_pin("app", "org.mozilla.firefox", "soak_days")
+            .unwrap()
+            .unwrap()
+            .pref_value,
+        "5"
+    );
+
+    let unpin_cli = Cli::parse_from([
+        "boreal",
+        "--root",
+        tmp.path.to_str().unwrap(),
+        "unpin",
+        "org.mozilla.firefox",
+    ]);
+    assert_eq!(dispatch(&unpin_cli).await.unwrap(), BorealExitCode::Success);
+    assert!(state.list_user_pins(None).unwrap().is_empty());
+
+    // 2. `blueprint diff` returns exit code 12 when an undeclared/missing app causes drift!
+    let bp_path = tmp.path.join("workstation.yaml");
+    std::fs::write(
+        &bp_path,
+        "schema_version: 1\nname: Drift Test\napps:\n  - id: dev.example.NonExistentApp\n    source: flathub\n",
+    )
+    .unwrap();
+    let diff_cli = Cli::parse_from([
+        "boreal",
+        "--root",
+        tmp.path.to_str().unwrap(),
+        "--json",
+        "blueprint",
+        "diff",
+        bp_path.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        dispatch(&diff_cli).await.unwrap(),
+        BorealExitCode::BlueprintDrift
+    );
+
+    // 3. `sideload` with wrong --sha256 returns exit code 13 (TrustPolicyBlocked)!
+    let dummy_rpm = tmp.path.join("sample.rpm");
+    std::fs::write(&dummy_rpm, b"\xED\xAB\xEE\xDBdummy-rpm-payload").unwrap();
+    let side_cli = Cli::parse_from([
+        "boreal",
+        "--root",
+        tmp.path.to_str().unwrap(),
+        "--no-color",
+        "sideload",
+        dummy_rpm.to_str().unwrap(),
+        "--sha256",
+        "0000000000000000000000000000000000000000000000000000000000000000",
+    ]);
+    assert_eq!(
+        dispatch(&side_cli).await.unwrap(),
+        BorealExitCode::TrustPolicyBlocked
+    );
+
+    // 4. `install --min-trust 1` blocks Tier 2 proprietary Obsidian with exit code 13!
+    let trust_block_cli = Cli::parse_from([
+        "boreal",
+        "--root",
+        tmp.path.to_str().unwrap(),
+        "--dry-run",
+        "install",
+        "md.obsidian.Obsidian",
+        "--min-trust",
+        "1",
+    ]);
+    assert_eq!(
+        dispatch(&trust_block_cli).await.unwrap(),
+        BorealExitCode::TrustPolicyBlocked
+    );
+
+    // 5. `search`, `info`, `sources`, `trust` resolve binary `rg` and canonical IDs cleanly!
+    for argv in [
+        vec![
+            "boreal",
+            "--root",
+            tmp.path.to_str().unwrap(),
+            "--no-color",
+            "search",
+            "rg",
+        ],
+        vec![
+            "boreal",
+            "--root",
+            tmp.path.to_str().unwrap(),
+            "--no-color",
+            "info",
+            "rg",
+        ],
+        vec![
+            "boreal",
+            "--root",
+            tmp.path.to_str().unwrap(),
+            "--no-color",
+            "sources",
+            "org.mozilla.firefox",
+        ],
+        vec![
+            "boreal",
+            "--root",
+            tmp.path.to_str().unwrap(),
+            "--no-color",
+            "trust",
+            "org.mozilla.firefox",
+        ],
+    ] {
+        let c = Cli::parse_from(argv);
+        assert_eq!(dispatch(&c).await.unwrap(), BorealExitCode::Success);
+    }
+}
+
+// ============================================================================
+// 3. Launcher Formatters (`rofi`, `fuzzel`, `wofi`), Tables & `--waybar-json`
+// ============================================================================
+
+#[test]
+fn formats_rofi_fuzzel_wofi_and_tables_cleanly() {
+    let tmp = TestTempDir::new("formatters");
+    let paths = BorealPaths::from_root(&tmp.path);
+    let db = seed_test_catalog(&paths);
+    let engine = SearchEngine::new();
+    let hits = engine
+        .search(
+            &db,
+            "",
+            &boreal_core::SearchFilters {
+                limit: 10,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(hits.len() >= 3);
+
+    let rofi = format_search_rofi(&hits);
+    assert!(rofi.contains("Firefox [installed]"));
+    assert!(rofi.contains("\0icon\x1f/usr/share/icons/firefox.png"));
+
+    let fuzzel = format_search_fuzzel(&hits);
+    assert!(fuzzel.contains("org.mozilla.firefox"));
+    assert!(fuzzel.contains("\0icon\x1f/usr/share/icons/firefox.png"));
+
+    let wofi = format_search_wofi(&hits);
+    assert!(wofi.contains("img:/usr/share/icons/firefox.png:text:Firefox"));
+
+    let plain = Palette::plain();
+    let table = format_search_table(&hits, &plain);
+    assert!(
+        !table.contains("\x1b["),
+        "plain palette must emit zero ANSI escapes"
+    );
+    assert!(table.contains("Firefox"));
+    assert!(table.contains("ripgrep"));
+
+    assert_eq!(format_bytes(512), "512 B");
+    assert_eq!(format_bytes(2048), "2.0 KiB");
+    assert_eq!(format_bytes(1024 * 1024 * 5), "5.0 MiB");
+    assert_eq!(format_signed_bytes(-1024), "-1.0 KiB");
+    assert_eq!(format_signed_bytes(1024), "+1.0 KiB");
+}
+
+#[test]
+fn formats_waybar_json_across_all_status_classes() {
+    let base = StoreStatusReport {
+        host_mode: HostMode::MutableFedora,
+        os_name: "Fedora Linux".to_string(),
+        version_id: "45".to_string(),
+        catalog_synced: true,
+        apps_count: 1420,
+        installed_apps_count: 42,
+        updatable_apps_count: 0,
+        security_updates_count: 0,
+        reboot_required: false,
+        staged_offline: false,
+        active_transactions: 0,
+    };
+
+    let clean = format_waybar_payload(&base);
+    assert_eq!(clean.class, "up-to-date");
+    let parsed: serde_json::Value =
+        serde_json::from_str(&serde_json::to_string(&clean).unwrap()).unwrap();
+    assert!(parsed.get("text").is_some());
+    assert!(parsed.get("tooltip").is_some());
+    assert_eq!(parsed["class"], "up-to-date");
+
+    let mut upd = base.clone();
+    upd.updatable_apps_count = 7;
+    assert_eq!(format_waybar_payload(&upd).class, "updates-available");
+
+    let mut reboot = base.clone();
+    reboot.reboot_required = true;
+    assert_eq!(format_waybar_payload(&reboot).class, "reboot-required");
+
+    let mut sec = base;
+    sec.updatable_apps_count = 4;
+    sec.security_updates_count = 2;
+    assert_eq!(format_waybar_payload(&sec).class, "security-update");
+}
+
+// ============================================================================
+// 4. Headless `ratatui::backend::TestBackend` Tests (All 7 Tabs + 3 Overlays)
+// ============================================================================
+
+#[test]
+fn tui_renders_all_seven_tabs_and_overlays_with_test_backend() {
+    let tmp = TestTempDir::new("tui");
+    let paths = BorealPaths::from_root(&tmp.path);
+    let db = seed_test_catalog(&paths);
+    let engine = SearchEngine::new();
+
+    let mut state = AppState {
+        host_label: "Fedora Linux 45 · Mutable".to_string(),
+        catalog_stats: db.catalog_stats().unwrap(),
+        updates_plan: TwoLanePlan {
+            lane1_live: vec![UpdateItem {
+                canonical_id: "org.mozilla.firefox".into(),
+                pkg_name: "org.mozilla.firefox".into(),
+                arch: "x86_64".into(),
+                source_kind: SourceKind::Flatpak,
+                origin: "flathub".into(),
+                scope: InstallScope::System,
+                installed_evr: Some("134.0".into()),
+                available_evr: "135.0".into(),
+                download_bytes: 95_000_000,
+                install_bytes: 260_000_000,
+                is_security: true,
+                advisory_ids: vec!["FEDORA-2026-0001".into()],
+                requires_reboot_hint: false,
+                provides_shared_libs: false,
+                summary: "Security update for Firefox".into(),
+            }],
+            lane2_offline_reboot: vec![UpdateItem {
+                canonical_id: "rpm:kernel-core".into(),
+                pkg_name: "kernel-core".into(),
+                arch: "x86_64".into(),
+                source_kind: SourceKind::Rpm,
+                origin: "updates".into(),
+                scope: InstallScope::System,
+                installed_evr: Some("6.14.1".into()),
+                available_evr: "6.14.2".into(),
+                download_bytes: 64_000_000,
+                install_bytes: 120_000_000,
+                is_security: true,
+                advisory_ids: vec!["FEDORA-2026-0002".into()],
+                requires_reboot_hint: true,
+                provides_shared_libs: false,
+                summary: "Linux kernel core".into(),
+            }],
+            rpm_lane: Some(UpdateLane::Lane2OfflineReboot),
+            rpm_reboot_reasons: vec!["kernel-core: core OS/driver component".into()],
+            staged_offline_pending: false,
+            invalidation_warning: None,
+            has_uefi_capsule: true,
+            tpm2_luks_advisory: true,
+        },
+        history: vec![UnifiedHistoryRow {
+            source: "dnf5".into(),
+            id: "108".into(),
+            timestamp: 1_760_000_000,
+            status: "ok".into(),
+            description: "dnf5 install ripgrep".into(),
+            items_count: 1,
+        }],
+        blueprint_yaml:
+            "schema_version: 1\nname: Fedora 45 Workstation\napps:\n  - id: org.mozilla.firefox\n"
+                .into(),
+        blueprint_app_count: 1,
+        blueprint_cli_count: 1,
+        blueprint_repo_count: 2,
+        ..AppState::default()
+    };
+    state.storage.orphaned_var_app_count = 1;
+    state.storage.orphaned_var_app_bytes = 12_582_912;
+    state.storage.orphans.push(OrphanedAppData {
+        app_id: "org.example.OldApp".into(),
+        path: PathBuf::from("/home/user/.var/app/org.example.OldApp"),
+        bytes: 12_582_912,
+        file_count: 42,
+        modified_at: 1_760_000_000,
+    });
+    state.storage.duplicate_runtimes_count = 1;
+    state.storage.duplicate_runtimes_wasted_bytes = 900_000_000;
+    state.storage.duplicate_runtimes.push(DuplicateRuntimeCost {
+        runtime_id: "org.freedesktop.Platform".into(),
+        arch: "x86_64".into(),
+        branch: "24.08".into(),
+        system_bytes: 900_000_000,
+        user_bytes: 900_000_000,
+        wasted_bytes: 900_000_000,
+    });
+    state.storage.total_reclaimable_bytes = 912_582_912;
+
+    state.refresh_search(Some(&db), &engine);
+    assert!(!state.results.is_empty());
+
+    let backend = TestBackend::new(120, 36);
+    let mut terminal = Terminal::new(backend).expect("create test terminal");
+
+    // Verify all 7 tabs render cleanly with expected domain content
+    let tab_assertions: &[(char, TuiTab, &str)] = &[
+        ('1', TuiTab::Explore, "Firefox"),
+        ('2', TuiTab::Installed, "Installed Apps"),
+        ('3', TuiTab::Updates, "Two-Lane Updates"),
+        ('4', TuiTab::CliDev, "ripgrep"),
+        ('5', TuiTab::Storage, "org.example.OldApp"),
+        ('6', TuiTab::History, "dnf5 install ripgrep"),
+        ('7', TuiTab::Blueprints, "Live Canonical YAML Preview"),
+    ];
+
+    for &(key_ch, expected_tab, expected_text) in tab_assertions {
+        assert!(!handle_key_event(
+            &mut state,
+            press(KeyCode::Char(key_ch)),
+            Some(&db),
+            &engine
+        ));
+        assert_eq!(state.active_tab, expected_tab);
+        terminal
+            .draw(|f| render_frame(f, &state))
+            .expect("render tab");
+        let rendered = buffer_to_string(&terminal);
+        assert!(
+            rendered.contains("Fedora Linux 45 · Mutable"),
+            "header missing host mode on tab {:?}",
+            expected_tab
+        );
+        assert!(
+            rendered.contains(expected_text),
+            "tab {:?} missing expected text '{}':\n{}",
+            expected_tab,
+            expected_text,
+            rendered
+        );
+    }
+
+    // Jump back to Explore, test `/` live search for `rg` -> finds ripgrep + Host Access card in `p` overlay!
+    handle_key_event(&mut state, press(KeyCode::Char('1')), Some(&db), &engine);
+    handle_key_event(&mut state, press(KeyCode::Char('/')), Some(&db), &engine);
+    assert!(state.search_focused);
+    handle_key_event(&mut state, press(KeyCode::Char('r')), Some(&db), &engine);
+    handle_key_event(&mut state, press(KeyCode::Char('g')), Some(&db), &engine);
+    handle_key_event(&mut state, press(KeyCode::Enter), Some(&db), &engine);
+    assert!(!state.search_focused);
+    assert_eq!(state.results[0].canonical_id, "cli:ripgrep");
+
+    // Open Permissions overlay on RPM app -> Host Access Card!
+    handle_key_event(&mut state, press(KeyCode::Char('p')), Some(&db), &engine);
+    assert_eq!(state.overlay, ActiveOverlay::Permissions);
+    terminal
+        .draw(|f| render_frame(f, &state))
+        .expect("render host access overlay");
+    let perm_rpm_buf = buffer_to_string(&terminal);
+    assert!(perm_rpm_buf.contains("HOST ACCESS CARD"));
+    handle_key_event(&mut state, press(KeyCode::Esc), Some(&db), &engine);
+    assert_eq!(state.overlay, ActiveOverlay::None);
+
+    // Search for `firefox`, open Permissions overlay (Flatpak Portals vs Static) and Sources overlay (Migration Hint!)
+    handle_key_event(&mut state, press(KeyCode::Esc), Some(&db), &engine); // clear query
+    handle_key_event(&mut state, press(KeyCode::Char('/')), Some(&db), &engine);
+    for ch in "firefox".chars() {
+        handle_key_event(&mut state, press(KeyCode::Char(ch)), Some(&db), &engine);
+    }
+    handle_key_event(&mut state, press(KeyCode::Enter), Some(&db), &engine);
+    assert_eq!(state.results[0].canonical_id, "org.mozilla.firefox");
+
+    // `p` -> Flatpak Permissions Matrix overlay
+    handle_key_event(&mut state, press(KeyCode::Char('p')), Some(&db), &engine);
+    terminal
+        .draw(|f| render_frame(f, &state))
+        .expect("render flatpak perms overlay");
+    let perm_fp_buf = buffer_to_string(&terminal);
+    assert!(perm_fp_buf.contains("Dynamic XDG Portals"));
+    assert!(perm_fp_buf.contains("org.freedesktop.portal.FileChooser"));
+    handle_key_event(&mut state, press(KeyCode::Char('p')), Some(&db), &engine);
+    assert_eq!(state.overlay, ActiveOverlay::None);
+
+    // `s` -> Source Comparison overlay with Migration hint
+    handle_key_event(&mut state, press(KeyCode::Char('s')), Some(&db), &engine);
+    assert_eq!(state.overlay, ActiveOverlay::Sources);
+    terminal
+        .draw(|f| render_frame(f, &state))
+        .expect("render sources overlay");
+    let src_buf = buffer_to_string(&terminal);
+    assert!(src_buf.contains("Source Comparison"));
+    assert!(src_buf.contains("flathub"));
+    assert!(src_buf.contains("boreal migrate org.mozilla.firefox --to flathub"));
+    handle_key_event(&mut state, press(KeyCode::Esc), Some(&db), &engine);
+
+    // `?` -> Keyboard Help overlay
+    handle_key_event(&mut state, press(KeyCode::Char('?')), Some(&db), &engine);
+    assert_eq!(state.overlay, ActiveOverlay::Help);
+    terminal
+        .draw(|f| render_frame(f, &state))
+        .expect("render help overlay");
+    let help_buf = buffer_to_string(&terminal);
+    assert!(help_buf.contains("Boreal TUI Keyboard Shortcuts"));
+    handle_key_event(&mut state, press(KeyCode::Esc), Some(&db), &engine);
+
+    // `f` filter toggle cycling
+    assert_eq!(state.filter_mode, TuiFilter::All);
+    handle_key_event(&mut state, press(KeyCode::Char('f')), Some(&db), &engine);
+    assert_eq!(state.filter_mode, TuiFilter::Verified);
+    handle_key_event(&mut state, press(KeyCode::Char('f')), Some(&db), &engine);
+    assert_eq!(state.filter_mode, TuiFilter::Foss);
+
+    // `q` exits cleanly
+    assert!(handle_key_event(
+        &mut state,
+        press(KeyCode::Char('q')),
+        Some(&db),
+        &engine
+    ));
+
+    // Also verify `resolve_app_bundle` & `hydrate_app_bundle` resolve binary name `rg` cleanly
+    let resolved = resolve_app_bundle(&db, "rg").unwrap();
+    assert_eq!(resolved.app.canonical_id, "cli:ripgrep");
+    let rehydrated = hydrate_app_bundle(&db, resolved.app).unwrap();
+    assert_eq!(rehydrated.binaries.len(), 1);
+    assert_eq!(rehydrated.binaries[0].bin_name, "rg");
+}

@@ -1,0 +1,24 @@
+[Desktop Entry]
+Version=1.5
+Type=Application
+Name=Boreal (Qt)
+GenericName=App & Program Store
+Comment=Install, manage, and update apps, CLI tools, and system software on Fedora Linux (Qt6 / Kirigami)
+Icon=dev.boreal.Store
+Exec=/usr/bin/boreal-qt %U
+Terminal=false
+Categories=Settings;PackageManager;Qt;KDE;
+Keywords=Software;Store;Apps;Packages;Flatpak;RPM;DNF;CLI;Updates;Firmware;Permissions;Rollback;Blueprint;KDE;Qt;
+StartupNotify=true
+StartupWMClass=boreal-qt
+MimeType=x-scheme-handler/boreal;x-scheme-handler/appstream;x-scheme-handler/flatpak+https;
+OnlyShowIn=KDE;LXQt;
+Actions=Updates;Installed;
+
+[Desktop Action Updates]
+Name=Check for Updates
+Exec=/usr/bin/boreal-qt boreal://updates
+
+[Desktop Action Installed]
+Name=Installed Applications
+Exec=/usr/bin/boreal-qt boreal://installed

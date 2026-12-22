@@ -1,0 +1,241 @@
+{
+  "schema_version": 1,
+  "equivalences": [
+    {
+      "canonical_id": "org.mozilla.firefox",
+      "aliases": [
+        "org.mozilla.Firefox",
+        "firefox.desktop"
+      ],
+      "reason": "fedora_oci_case_mismatch"
+    },
+    {
+      "canonical_id": "org.mozilla.thunderbird",
+      "aliases": [
+        "org.mozilla.Thunderbird",
+        "net.thunderbird.Thunderbird",
+        "thunderbird.desktop"
+      ],
+      "reason": "fedora_oci_case_and_rdns_mismatch"
+    },
+    {
+      "canonical_id": "org.videolan.VLC",
+      "aliases": [
+        "org.videolan.vlc",
+        "vlc.desktop"
+      ],
+      "reason": "fedora_oci_case_mismatch"
+    },
+    {
+      "canonical_id": "org.gnome.meld",
+      "aliases": [
+        "org.gnome.Meld",
+        "meld.desktop"
+      ],
+      "reason": "fedora_oci_case_mismatch"
+    },
+    {
+      "canonical_id": "org.zealdocs.Zeal",
+      "aliases": [
+        "org.zealdocs.zeal"
+      ],
+      "reason": "fedora_oci_case_mismatch"
+    },
+    {
+      "canonical_id": "org.kicad.KiCad",
+      "aliases": [
+        "org.kicad.kicad"
+      ],
+      "reason": "fedora_oci_case_mismatch"
+    },
+    {
+      "canonical_id": "net.sourceforge.ExtremeTuxRacer",
+      "aliases": [
+        "net.sourceforge.extremetuxracer"
+      ],
+      "reason": "fedora_oci_case_mismatch"
+    },
+    {
+      "canonical_id": "com.prusa3d.PrusaSlicer",
+      "aliases": [
+        "org.prusa.PrusaSlicer"
+      ],
+      "reason": "fedora_oci_rdns_mismatch"
+    },
+    {
+      "canonical_id": "im.nheko.Nheko",
+      "aliases": [
+        "io.github.NhekoReborn.Nheko"
+      ],
+      "reason": "fedora_oci_rdns_mismatch"
+    },
+    {
+      "canonical_id": "io.github.phase1geo.minder",
+      "aliases": [
+        "com.github.phase1geo.minder"
+      ],
+      "reason": "fedora_oci_rdns_mismatch"
+    },
+    {
+      "canonical_id": "net.wz2100.wz2100",
+      "aliases": [
+        "net.wz2100.warzone2100"
+      ],
+      "reason": "fedora_oci_rdns_mismatch"
+    },
+    {
+      "canonical_id": "org.kde.kwalletmanager",
+      "aliases": [
+        "org.kde.kwalletmanager5"
+      ],
+      "reason": "fedora_oci_qt5_suffix_mismatch"
+    },
+    {
+      "canonical_id": "org.kde.ghostwriter",
+      "aliases": [
+        "io.github.wereturtle.ghostwriter"
+      ],
+      "reason": "upstream_move_to_kde"
+    },
+    {
+      "canonical_id": "io.github.quotient_im.Quaternion",
+      "aliases": [
+        "com.github.quaternion"
+      ],
+      "reason": "fedora_oci_rdns_mismatch"
+    },
+    {
+      "canonical_id": "fr.free.Homebank",
+      "aliases": [
+        "fr.free.mdoyen.HomeBank"
+      ],
+      "reason": "fedora_oci_rdns_mismatch"
+    },
+    {
+      "canonical_id": "net.ffkkinos.Wildcard",
+      "aliases": [
+        "com.felipekinoshita.Wildcard"
+      ],
+      "reason": "upstream_domain_rename"
+    },
+    {
+      "canonical_id": "net.sourceforge.Chessx",
+      "aliases": [
+        "io.sourceforge.ChessX"
+      ],
+      "reason": "fedora_oci_rdns_mismatch"
+    },
+    {
+      "canonical_id": "io.gitlab.LibreGames.jumpnbump",
+      "aliases": [
+        "com.jumpnbump.JumpnBump"
+      ],
+      "reason": "fedora_oci_rdns_mismatch"
+    },
+    {
+      "canonical_id": "io.github.ec_.Quake3e.OpenArena",
+      "aliases": [
+        "ws.openarena.OpenArena"
+      ],
+      "reason": "fedora_oci_rdns_mismatch"
+    },
+    {
+      "canonical_id": "br.app.pw3270.terminal",
+      "aliases": [
+        "br.app.pw3270"
+      ],
+      "reason": "fedora_oci_rdns_mismatch"
+    },
+    {
+      "canonical_id": "org.freedesktop.Platform.ClInfo",
+      "aliases": [
+        "org.fedoraproject.Platform.ClInfo"
+      ],
+      "reason": "fedora_oci_platform_prefix"
+    },
+    {
+      "canonical_id": "org.freedesktop.Platform.GlxInfo",
+      "aliases": [
+        "org.fedoraproject.Platform.GlxInfo"
+      ],
+      "reason": "fedora_oci_platform_prefix"
+    },
+    {
+      "canonical_id": "org.freedesktop.Platform.VaInfo",
+      "aliases": [
+        "org.fedoraproject.Platform.VaInfo"
+      ],
+      "reason": "fedora_oci_platform_prefix"
+    },
+    {
+      "canonical_id": "org.freedesktop.Platform.VdpauInfo",
+      "aliases": [
+        "org.fedoraproject.Platform.VdpauInfo"
+      ],
+      "reason": "fedora_oci_platform_prefix"
+    },
+    {
+      "canonical_id": "org.freedesktop.Platform.VulkanInfo",
+      "aliases": [
+        "org.fedoraproject.Platform.VulkanInfo"
+      ],
+      "reason": "fedora_oci_platform_prefix"
+    },
+    {
+      "canonical_id": "org.gimp.GIMP",
+      "aliases": [
+        "gimp.desktop"
+      ],
+      "reason": "legacy_rpm_desktop_id"
+    },
+    {
+      "canonical_id": "org.blender.Blender",
+      "aliases": [
+        "blender.desktop"
+      ],
+      "reason": "legacy_rpm_desktop_id"
+    },
+    {
+      "canonical_id": "org.inkscape.Inkscape",
+      "aliases": [
+        "inkscape.desktop"
+      ],
+      "reason": "legacy_rpm_desktop_id"
+    },
+    {
+      "canonical_id": "org.kde.krita",
+      "aliases": [
+        "krita.desktop"
+      ],
+      "reason": "legacy_rpm_desktop_id"
+    },
+    {
+      "canonical_id": "org.darktable.Darktable",
+      "aliases": [
+        "darktable.desktop"
+      ],
+      "reason": "legacy_rpm_desktop_id"
+    },
+    {
+      "canonical_id": "org.kde.kdenlive",
+      "aliases": [
+        "kdenlive.desktop"
+      ],
+      "reason": "legacy_rpm_desktop_id"
+    },
+    {
+      "canonical_id": "org.libreoffice.LibreOffice",
+      "aliases": [
+        "libreoffice-startcenter.desktop"
+      ],
+      "reason": "legacy_rpm_desktop_id"
+    },
+    {
+      "canonical_id": "com.obsproject.Studio",
+      "aliases": [
+        "com.obsproject.Studio.desktop"
+      ],
+      "reason": "desktop_suffix_alias"
+    }
+  ]
+}

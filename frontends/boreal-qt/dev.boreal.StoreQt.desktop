@@ -1,0 +1,14 @@
+[Desktop Entry]
+Version=1.5
+Type=Application
+Name=Boreal (Qt)
+GenericName=App & Program Store
+Comment=Install, manage, and update apps, CLI tools, and system software on KDE Plasma Wayland via dev.boreal.Store1
+Icon=dev.boreal.Store
+Exec=boreal-qt %U
+Terminal=false
+Categories=Settings;PackageManager;Qt;KDE;
+Keywords=Software;Store;Apps;Packages;Flatpak;RPM;DNF;CLI;Updates;Firmware;Permissions;Qt;KDE;
+StartupNotify=true
+StartupWMClass=dev.boreal.StoreQt
+SingleMainWindow=true

@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Boreal Vendor Policy Profile: Atomic Fedora (Silverblue, Kinoite, COSMIC Atomic, bootc)
+#
+# 100% Fedora Legal & FESCo compliant:
+# - Hard-disables dnf5daemon on /run/ostree-booted systems.
+# - Prioritizes Flatpak for GUI applications and guides CLI/developer tools toward
+#   Homebrew, Distrobox/Toolbx, mise, and systemd-sysext rather than slow RPM layering.
+# - Zero non-free or third-party repositories enabled by default.
+
+schema_version = 1
+profile_id = "fedora-atomic"
+display_name = "Fedora Atomic Desktop / bootc"
+
+[match]
+os_id = "fedora"
+ostree_booted = true
+variants = ["silverblue", "kinoite", "cosmic-atomic", "sericea", "onyx", "bootc", "iot", ""]
+
+[backends]
+dnf5daemon = false
+flatpak = true
+fwupd = true
+rpm_ostree = true
+bootc = true
+homebrew = "recommended"
+distrobox = "recommended"
+mise = "optional"
+sysext = "optional"
+appimage = "optional"
+
+[source_priority]
+# GUI apps come from Flatpak; CLI tools steer away from host RPM layering by default.
+gui_apps = ["flatpak:flathub", "flatpak:fedora"]
+cli_tools = ["homebrew:core", "distrobox", "mise", "sysext"]
+default_flatpak_scope = "system"
+discourage_rpm_layering = true
+rpm_layering_guidance = "Installing CLI tools via Homebrew or Distrobox gives instant updates without rebooting or slowing Fedora OS image updates."
+
+[repositories]
+# Official Fedora repositories only; never auto-enable non-free third-party repos.
+enable_third_party_by_default = false
+allow_fedora_third_party_opt_in = true
+allow_cisco_openh264_opt_in = true
+official_flatpak_origins = ["fedora", "fedora-testing"]
+fedora_gpg_key_dirs = ["/usr/share/pki/rpm-gpg", "/etc/pki/rpm-gpg"]
+
+[updates]
+os_update_backend_order = ["bootc", "rpm_ostree"]
+auto_offer_deployment_pin_before_switch = true
+default_soak_days_non_security = 0
+apply_security_cves_immediately = true
+require_tpm2_luks_warning_for_uefi_capsules = true
+
+[trust]
+default_min_tier_featured = 2
+require_explicit_consent_for_tier4_copr = true
+require_explicit_consent_for_tier5_local = true
+forbid_insecure_repo_flags = true
+require_registry_transport_for_bootc_switch = true

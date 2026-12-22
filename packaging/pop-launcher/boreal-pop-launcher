@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Lightweight pop-launcher plugin for Boreal (COSMIC Launcher integration).
+
+Implements the pop-launcher JSON-lines stdin/stdout IPC protocol and delegates
+search queries to `/usr/bin/boreal search --json` (which reads catalog.current
+directly without waking background daemons) and launches `/usr/bin/boreal-gui`
+with a `boreal://app/<canonical_id>` deep link on activation.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+import sys
+from typing import Any
+from urllib.parse import quote
+
+PREFIX_RE = re.compile(r"^(?:store|boreal|pkg)\s+", re.IGNORECASE)
+MAX_RESULTS = 8
+
+
+def emit(payload: Any) -> None:
+    sys.stdout.write(json.dumps(payload, separators=(",", ":")) + "\n")
+    sys.stdout.flush()
+
+
+def query_boreal(query: str) -> list[dict[str, Any]]:
+    boreal_bin = shutil.which("boreal") or "/usr/bin/boreal"
+    try:
+        proc = subprocess.run(
+            [boreal_bin, "search", "--json", "--limit", str(MAX_RESULTS), "--", query],
+            capture_output=True,
+            text=True,
+            timeout=2.5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return []
+
+    try:
+        data = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return []
+
+    if isinstance(data, list):
+        return [item for item in data if isinstance(item, dict)]
+    if isinstance(data, dict):
+        hits = data.get("hits") or data.get("results") or []
+        if isinstance(hits, list):
+            return [item for item in hits if isinstance(item, dict)]
+    return []
+
+
+def launch_app(canonical_id: str) -> None:
+    gui_bin = shutil.which("boreal-gui") or "/usr/bin/boreal-gui"
+    uri = f"boreal://app/{quote(canonical_id, safe='.:_-')}"
+    try:
+        subprocess.Popen(
+            [gui_bin, uri],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError:
+        pass
+
+
+def format_description(hit: dict[str, Any]) -> str:
+    summary = str(hit.get("summary") or "").strip()
+    matched_bin = hit.get("matched_binary")
+    parts: list[str] = []
+    if matched_bin:
+        parts.append(f"CLI: {matched_bin}")
+    if summary:
+        parts.append(summary)
+    if hit.get("is_verified"):
+        parts.append("Verified")
+    return " · ".join(parts) if parts else str(hit.get("canonical_id") or "")
+
+
+def main() -> int:
+    last_hits: list[dict[str, Any]] = []
+
+    for raw_line in sys.stdin:
+        line = raw_line.strip()
+        if not line:
+            continue
+
+        try:
+            req = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+
+        if req == "Exit":
+            return 0
+        if req == "Interrupt":
+            last_hits.clear()
+            continue
+
+        if isinstance(req, dict):
+            if "Search" in req:
+                raw_query = str(req["Search"] or "").strip()
+                cleaned = PREFIX_RE.sub("", raw_query, count=1).strip()
+                last_hits = []
+                if len(cleaned) >= 2:
+                    last_hits = query_boreal(cleaned)[:MAX_RESULTS]
+                    for idx, hit in enumerate(last_hits):
+                        name = str(hit.get("display_name") or hit.get("canonical_id") or "")
+                        if not name:
+                            continue
+                        icon_local = hit.get("icon_local_path")
+                        icon: dict[str, str] = (
+                            {"Source": str(icon_local)}
+                            if icon_local
+                            else {"Name": "dev.boreal.Store"}
+                        )
+                        emit(
+                            {
+                                "Append": {
+                                    "id": idx,
+                                    "name": name,
+                                    "description": format_description(hit),
+                                    "icon": icon,
+                                }
+                            }
+                        )
+                emit("Finished")
+            elif "Activate" in req:
+                try:
+                    idx = int(req["Activate"])
+                except (TypeError, ValueError):
+                    idx = -1
+                if 0 <= idx < len(last_hits):
+                    canonical_id = str(last_hits[idx].get("canonical_id") or "")
+                    if canonical_id:
+                        launch_app(canonical_id)
+                emit("Close")
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

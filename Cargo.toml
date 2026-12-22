@@ -1,0 +1,73 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/boreal-core",
+    "crates/boreal-appstream",
+    "crates/boreal-backends",
+    "crates/boreal-media",
+    "crates/boreald",
+    "crates/boreal-helper",
+    "crates/boreal-cli",
+    "crates/boreal-gui",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.93"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/boreal-linux/boreal"
+authors = ["Boreal Contributors"]
+
+[workspace.dependencies]
+boreal-core = { path = "crates/boreal-core" }
+boreal-appstream = { path = "crates/boreal-appstream" }
+boreal-backends = { path = "crates/boreal-backends" }
+boreal-media = { path = "crates/boreal-media" }
+
+anyhow = "1.0"
+async-trait = "0.1"
+bitflags = { version = "2.9", features = ["serde"] }
+blake3 = "1.8"
+bytes = "1.10"
+clap = { version = "4.5", features = ["derive", "env", "wrap_help"] }
+crossterm = "0.29"
+directories = "6.0"
+flate2 = "1.1"
+futures-util = "0.3"
+gtk4 = { version = "0.9", features = ["v4_16"] }
+hex = "0.4"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+jiff = "0.2"
+libadwaita = { version = "0.7", features = ["v1_6"] }
+lru = "0.16"
+notify = "8.0"
+nucleo-matcher = "0.3"
+quick-xml = "0.38"
+ratatui = "0.29"
+regex = "1.11"
+reqwest = { version = "0.12", default-features = false, features = ["http2", "rustls-tls", "stream"] }
+rusqlite = { version = "0.35", features = ["array", "modern_sqlite", "functions"] }
+rust-ini = "0.21"
+rustix = { version = "1.0", features = ["fs", "pipe", "process", "stdio"] }
+serde = { version = "1.0", features = ["derive"] }
+serde-saphyr = "0.0.12"
+serde_json = "1.0"
+sha2 = "0.10"
+spdx = "0.10"
+strsim = "0.11"
+tar = "0.4"
+tempfile = "3.20"
+thiserror = "2.0"
+tokio = { version = "1.45", features = ["full"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+url = "2.5"
+uuid = { version = "1.17", features = ["v7", "serde"] }
+zbus = { version = "5.7", default-features = false, features = ["tokio", "p2p"] }
+zstd = "0.13"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "allow"

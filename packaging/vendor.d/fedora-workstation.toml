@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Boreal Vendor Policy Profile: Mutable Fedora (Workstation, KDE Plasma, COSMIC, Spins)
+#
+# 100% Fedora Legal & FESCo compliant:
+# - Zero non-free or third-party repositories enabled by default.
+# - Zero hardcoded patent-encumbered codec swap tables or third-party CTAs.
+# - Integrates exclusively with Fedora official repositories, fedora-cisco-openh264,
+#   and FESCo-vetted fedora-third-party opt-in flows.
+
+schema_version = 1
+profile_id = "fedora-workstation"
+display_name = "Fedora Linux (Mutable)"
+
+[match]
+os_id = "fedora"
+ostree_booted = false
+variants = ["workstation", "kde", "cosmic", "sway", "xfce", "lxqt", "mate", "cinnamon", "budgie", "server", ""]
+
+[backends]
+dnf5daemon = true
+flatpak = true
+fwupd = true
+rpm_ostree = false
+bootc = false
+homebrew = "optional"
+distrobox = "optional"
+mise = "optional"
+sysext = "optional"
+appimage = "optional"
+
+[source_priority]
+# Transparent, user-overridable default preference order for deduplicated apps.
+# Installed-source affinity always takes precedence for already-installed apps.
+gui_apps = ["flatpak:flathub", "flatpak:fedora", "rpm:fedora", "rpm:updates"]
+cli_tools = ["rpm:fedora", "rpm:updates", "homebrew:core", "distrobox"]
+default_flatpak_scope = "system"
+
+[repositories]
+# Official Fedora repositories only; never auto-enable non-free third-party repos.
+enable_third_party_by_default = false
+allow_fedora_third_party_opt_in = true
+allow_cisco_openh264_opt_in = true
+official_rpm_origins = ["fedora", "updates", "updates-testing", "fedora-cisco-openh264"]
+official_flatpak_origins = ["fedora", "fedora-testing"]
+fedora_gpg_key_dirs = ["/usr/share/pki/rpm-gpg", "/etc/pki/rpm-gpg"]
+
+[updates]
+# Two-Lane update engine policy (prevents partial-upgrade skew and offline invalidation)
+allow_whole_batch_live_rpm = true
+never_split_rpm_lanes = true
+default_soak_days_non_security = 0
+apply_security_cves_immediately = true
+require_tpm2_luks_warning_for_uefi_capsules = true
+
+[trust]
+# Neither Fedora Official nor Verified FOSS Flathub is artificially downgraded.
+default_min_tier_featured = 2
+require_explicit_consent_for_tier4_copr = true
+require_explicit_consent_for_tier5_local = true
+forbid_insecure_repo_flags = true

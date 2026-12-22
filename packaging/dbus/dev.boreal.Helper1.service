@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=dev.boreal.Helper1
+Exec=/usr/libexec/boreal-helper --idle-timeout-sec=30
+User=root
+SystemdService=boreal-helper.service

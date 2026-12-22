@@ -1,0 +1,25 @@
+[Desktop Entry]
+Version=1.5
+Type=Application
+Name=Boreal
+GenericName=App & Program Store
+Comment=Install, manage, and update apps, CLI tools, and system software on Fedora Linux
+Icon=dev.boreal.Store
+Exec=/usr/bin/boreal-gui %U
+Terminal=false
+Categories=Settings;PackageManager;GTK;
+Keywords=Software;Store;Apps;Packages;Flatpak;RPM;DNF;CLI;Updates;Firmware;Permissions;Rollback;Blueprint;
+StartupNotify=true
+StartupWMClass=dev.boreal.Store
+MimeType=x-scheme-handler/boreal;x-scheme-handler/appstream;x-scheme-handler/flatpak+https;application/x-rpm;application/vnd.flatpak.ref;application/vnd.flatpak;application/vnd.flatpak.repo;application/vnd.appimage;
+X-GNOME-UsesNotifications=true
+X-Purism-FormFactor=Workstation;Mobile;
+Actions=Updates;Installed;
+
+[Desktop Action Updates]
+Name=Check for Updates
+Exec=/usr/bin/boreal-gui boreal://updates
+
+[Desktop Action Installed]
+Name=Installed Applications
+Exec=/usr/bin/boreal-gui boreal://installed

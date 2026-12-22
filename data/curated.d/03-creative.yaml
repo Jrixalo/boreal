@@ -1,0 +1,67 @@
+# Boreal Curated Storefront — Creative Studio & Fedora Design Suite Starter Stack
+schema_version: 1
+id: creative
+title: "Creative Studio"
+subtitle: "Illustration, photography, 3D, video, and audio production — 100% open source"
+icon: "applications-graphics-symbolic"
+order: 30
+audience: all
+
+hero:
+  app_id: "org.blender.Blender"
+  headline: "Fedora Creative Studio"
+  tagline: "Industry-grade 3D, illustration, RAW photo, nonlinear video, and DAW suites"
+  accent_color: "#e87d0d"
+
+sections:
+  - id: design-suite-stack
+    title: "Fedora Design Suite Starter Stack"
+    subtitle: "Vector design, digital painting, raster editing, and desktop publishing"
+    layout: starter_stack
+    badge: "Design SIG"
+    apps:
+      - org.gimp.GIMP
+      - org.inkscape.Inkscape
+      - org.kde.krita
+      - org.darktable.Darktable
+      - com.rawtherapee.RawTherapee
+      - net.scribus.Scribus
+      - org.fontforge.FontForge
+
+  - id: video-3d-broadcast
+    title: "3D, Video Editing & Streaming"
+    subtitle: "GPU-accelerated creation with Wayland & PipeWire screen capture"
+    layout: grid
+    apps:
+      - org.blender.Blender
+      - org.kde.kdenlive
+      - com.obsproject.Studio
+      - org.pitivi.Pitivi
+      - org.shotcut.Shotcut
+      - fr.handbrake.ghb
+
+  - id: audio-music-production
+    title: "Audio & Music Production"
+    subtitle: "Low-latency PipeWire & JACK recording, synthesis, and mastering"
+    layout: row
+    apps:
+      - org.ardour.Ardour
+      - org.audacityteam.Audacity
+      - org.tenacityaudio.Tenacity
+      - io.lmms.LMMS
+      - org.musescore.MuseScore
+      - com.github.wwmm.easyeffects
+
+  - id: creative-cli-pipeline
+    title: "Command-Line Media & Publishing Tools"
+    subtitle: "Batch image processing, typesetting, and transcoding utilities"
+    layout: cli_grid
+    cli_tools:
+      - ffmpeg-free
+      - ImageMagick
+      - pandoc-cli
+      - typst
+      - yt-dlp
+      - mpv
+      - perl-Image-ExifTool
+      - graphviz

@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# On-demand user session daemon for Boreal (zero idle RAM after 45s timeout).
+# Activated exclusively via Session D-Bus (dev.boreal.Store1); intentionally
+# has no [Install] WantedBy= entry so it is never resident when unused.
+
+[Unit]
+Description=Boreal Software Store Session Daemon
+Documentation=https://github.com/boreal-linux/boreal
+PartOf=graphical-session.target
+After=graphical-session.target dbus.socket
+
+StartLimitIntervalSec=3m
+StartLimitBurst=5
+
+[Service]
+Type=dbus
+BusName=dev.boreal.Store1
+ExecStart=/usr/libexec/boreald --idle-timeout-sec=45
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=15s
+Slice=app.slice
+
+# Memory envelope while active; process exits cleanly after 45s idle (0 MiB).
+MemoryHigh=192M
+MemoryMax=384M
+OOMPolicy=kill
+
+# Security note:
+# RestrictNamespaces=yes, NoNewPrivileges=yes, and MemoryDenyWriteExecute=yes
+# are intentionally OMITTED here so user-session child tools launched or
+# orchestrated by Boreal (Podman/Distrobox user namespaces, bwrap/AppImage,
+# Homebrew Ruby/JIT, and pkexec for fedora-third-party) continue to work
+# without breaking or triggering EPERM.
+Environment=RUST_LOG=info

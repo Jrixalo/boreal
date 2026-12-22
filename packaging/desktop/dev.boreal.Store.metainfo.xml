@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+<component type="desktop-application">
+  <id>dev.boreal.Store</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+
+  <name>Boreal</name>
+  <summary>Fast, native app and program store for Fedora Linux</summary>
+
+  <developer id="dev.boreal">
+    <name>Boreal Contributors</name>
+  </developer>
+
+  <description>
+    <p>
+      Boreal is a host-native app and program store built for Mutable Fedora
+      (Workstation, KDE Plasma, COSMIC, Spins) and Atomic Fedora (Silverblue,
+      Kinoite, COSMIC Atomic, and bootc).
+    </p>
+    <p>
+      Designed for instant response and zero idle background memory tax, Boreal
+      unifies graphical software discovery, 76,000+ command-line and developer
+      packages, Flatpak sandbox permissions and storage snapshots, version
+      rollbacks, firmware updates, and declarative workstation blueprints in one
+      cohesive GTK4 and Libadwaita interface.
+    </p>
+    <ul>
+      <li>Sub-10 ms hybrid search across desktop apps, RPM packages, Flatpaks, and CLI binaries</li>
+      <li>Zero idle RAM when closed via on-demand D-Bus activation and exit-on-idle daemons</li>
+      <li>Built-in Flatpak permission controls, CoW data snapshots, commit rollback, and source migration</li>
+      <li>Two-lane update engine with atomic offline RPM staging, fwupd coordination, and bootc support</li>
+      <li>Honest four-pillar provenance, capability confinement, anti-feature, and hardware-fit cards</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">dev.boreal.Store.desktop</launchable>
+
+  <url type="homepage">https://github.com/boreal-linux/boreal</url>
+  <url type="bugtracker">https://github.com/boreal-linux/boreal/issues</url>
+  <url type="vcs-browser">https://github.com/boreal-linux/boreal</url>
+
+  <branding>
+    <color type="primary" scheme_preference="light">#3584e4</color>
+    <color type="primary" scheme_preference="dark">#1c4e8a</color>
+  </branding>
+
+  <categories>
+    <category>System</category>
+    <category>PackageManager</category>
+  </categories>
+
+  <keywords>
+    <keyword>software</keyword>
+    <keyword>store</keyword>
+    <keyword>packages</keyword>
+    <keyword>flatpak</keyword>
+    <keyword>dnf5</keyword>
+    <keyword>bootc</keyword>
+    <keyword>firmware</keyword>
+    <keyword>cli</keyword>
+  </keywords>
+
+  <recommends>
+    <control>pointing</control>
+    <control>keyboard</control>
+    <control>touch</control>
+  </recommends>
+
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+
+  <provides>
+    <binary>boreal-gui</binary>
+    <dbus type="user">dev.boreal.Store1</dbus>
+  </provides>
+
+  <content_rating type="oars-1.1" />
+
+  <releases>
+    <release version="0.1.0" date="2026-12-22">
+      <description>
+        <p>Initial Fedora 45 release of Boreal featuring the unvendored Rust workspace, SQLite FTS5 hybrid search, DNF5/Flatpak/fwupd/bootc backends, four-pillar trust cards, and GTK4/Libadwaita storefront.</p>
+      </description>
+    </release>
+  </releases>
+</component>

@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SELinux file contexts for Boreal Privileged System Helper (Fedora 45 targeted policy)
+
+/usr/libexec/boreal-helper                     -- gen_context(system_u:object_r:boreal_helper_exec_t,s0)
+/usr/lib/systemd/system/boreal-helper\.service -- gen_context(system_u:object_r:boreal_helper_unit_file_t,s0)
+/var/cache/boreal-helper(/.*)?                    gen_context(system_u:object_r:boreal_helper_var_cache_t,s0)
+/var/cache/boreal-helper/rpms(/.*)?               gen_context(system_u:object_r:rpm_var_cache_t,s0)

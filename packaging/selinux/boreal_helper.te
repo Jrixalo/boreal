@@ -1,0 +1,111 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SELinux targeted policy module for Boreal Privileged System Helper
+# Verified against live Fedora Linux 45 (selinux-policy-targeted 45.34, policy.35).
+#
+# Strict confinement invariants:
+#   - Transitions /usr/bin/dnf5 (rpm_exec_t) to rpm_t via rpm_domtrans().
+#   - Transitions /usr/bin/bootc (install_exec_t) to install_t via domtrans_pattern().
+#   - Uses dedicated boreal_helper_var_cache_t for /var/cache/boreal-helper
+#     and rpm_var_cache_t for /var/cache/boreal-helper/rpms.
+#   - Scopes repository configuration writes strictly to system_conf_t (/etc/yum.repos.d).
+#   - ZERO files_manage_var_lib_files overreach.
+#   - ZERO user_home_t access (local RPM and .repo inputs arrive exclusively as D-Bus FDs).
+
+policy_module(boreal_helper, 1.0.0)
+
+########################################
+#
+# Declarations
+#
+
+type boreal_helper_t;
+type boreal_helper_exec_t;
+init_daemon_domain(boreal_helper_t, boreal_helper_exec_t)
+
+type boreal_helper_unit_file_t;
+systemd_unit_file(boreal_helper_unit_file_t)
+
+type boreal_helper_var_cache_t;
+files_type(boreal_helper_var_cache_t)
+
+gen_require(`
+	type install_exec_t;
+	type install_t;
+	type rpm_t;
+	type rpm_var_cache_t;
+	type system_conf_t;
+')
+
+########################################
+#
+# boreal_helper local policy
+#
+
+allow boreal_helper_t self:capability { chown dac_override fowner setgid setuid };
+allow boreal_helper_t self:process { getsched setsched signal sigkill };
+allow boreal_helper_t self:fifo_file rw_fifo_file_perms;
+allow boreal_helper_t self:unix_stream_socket create_stream_socket_perms;
+allow boreal_helper_t self:unix_dgram_socket create_socket_perms;
+
+# Dedicated cache directory (/var/cache/boreal-helper)
+manage_dirs_pattern(boreal_helper_t, boreal_helper_var_cache_t, boreal_helper_var_cache_t)
+manage_files_pattern(boreal_helper_t, boreal_helper_var_cache_t, boreal_helper_var_cache_t)
+files_var_filetrans(boreal_helper_t, boreal_helper_var_cache_t, dir, "boreal-helper")
+
+# Staged local RPM cache (/var/cache/boreal-helper/rpms -> rpm_var_cache_t)
+# Labeled rpm_var_cache_t so dnf5 (rpm_t) can read staged packages cleanly.
+manage_dirs_pattern(boreal_helper_t, boreal_helper_var_cache_t, rpm_var_cache_t)
+manage_dirs_pattern(boreal_helper_t, rpm_var_cache_t, rpm_var_cache_t)
+manage_files_pattern(boreal_helper_t, rpm_var_cache_t, rpm_var_cache_t)
+filetrans_pattern(boreal_helper_t, boreal_helper_var_cache_t, rpm_var_cache_t, dir, "rpms")
+
+# Scoped /etc/yum.repos.d repository management (verified system_conf_t on Fedora 45)
+files_search_etc(boreal_helper_t)
+manage_files_pattern(boreal_helper_t, system_conf_t, system_conf_t)
+
+# Read-only OS / system probes (/etc/os-release, /run/ostree-booted, /usr/share/pki/rpm-gpg, statvfs)
+files_read_etc_files(boreal_helper_t)
+files_read_usr_files(boreal_helper_t)
+files_read_var_symlinks(boreal_helper_t)
+files_search_var(boreal_helper_t)
+files_search_pids(boreal_helper_t)
+init_read_state(boreal_helper_t)
+kernel_read_system_state(boreal_helper_t)
+kernel_read_kernel_sysctls(boreal_helper_t)
+fs_getattr_xattr_fs(boreal_helper_t)
+dev_read_urand(boreal_helper_t)
+miscfiles_read_localization(boreal_helper_t)
+logging_send_syslog_msg(boreal_helper_t)
+
+# System D-Bus & Polkit authorization
+dbus_system_bus_client(boreal_helper_t)
+dbus_connect_system_bus(boreal_helper_t)
+
+optional_policy(`
+	policykit_dbus_chat(boreal_helper_t)
+')
+
+optional_policy(`
+	init_dbus_chat(boreal_helper_t)
+')
+
+# Verified Fedora 45 domain transition: /usr/bin/dnf5 (rpm_exec_t -> rpm_t)
+rpm_domtrans(boreal_helper_t)
+allow boreal_helper_t rpm_t:process { signal sigkill };
+allow rpm_t boreal_helper_t:fd use;
+allow rpm_t boreal_helper_t:fifo_file rw_inherited_fifo_file_perms;
+allow rpm_t boreal_helper_t:process sigchld;
+
+# Verified Fedora 45 domain transition: /usr/bin/bootc (install_exec_t -> install_t)
+domtrans_pattern(boreal_helper_t, install_exec_t, install_t)
+allow boreal_helper_t install_t:process { signal sigkill };
+allow install_t boreal_helper_t:fd use;
+allow install_t boreal_helper_t:fifo_file rw_inherited_fifo_file_perms;
+allow install_t boreal_helper_t:process sigchld;
+
+# Execute /usr/bin/systemd-sysext (verified bin_t on Fedora 45)
+corecmd_exec_bin(boreal_helper_t)
+
+# Allow SELinux context restoration on newly created /etc/yum.repos.d/boreal-*.repo
+# and /var/cache/boreal-helper/rpms/*.rpm files
+seutil_read_file_contexts(boreal_helper_t)

@@ -1,0 +1,56 @@
+# Boreal Curated Storefront — Featured Tab (100% Fedora Legal Compliant)
+schema_version: 1
+id: featured
+title: "Featured"
+subtitle: "Verified, Wayland-ready open-source essentials for Fedora Linux"
+icon: "starred-symbolic"
+order: 10
+audience: all
+
+hero:
+  app_id: "org.mozilla.firefox"
+  headline: "Fast, Private & Open Browsing on Fedora"
+  tagline: "Verified open-source builds with Wayland native acceleration and hardware video decode"
+  accent_color: "#e66000"
+
+sections:
+  - id: editors-picks
+    title: "Editor's Picks"
+    subtitle: "Polished, actively maintained desktop applications"
+    layout: grid
+    badge: "Verified FOSS"
+    apps:
+      - org.mozilla.firefox
+      - org.libreoffice.LibreOffice
+      - org.gimp.GIMP
+      - org.blender.Blender
+      - com.obsproject.Studio
+      - org.kde.kdenlive
+      - org.inkscape.Inkscape
+      - org.keepassxc.KeePassXC
+
+  - id: everyday-essentials
+    title: "Everyday Essentials"
+    subtitle: "Communication, media, reading, and office tools"
+    layout: row
+    apps:
+      - org.mozilla.thunderbird
+      - org.videolan.VLC
+      - org.gnome.Loupe
+      - org.gnome.Papers
+      - org.gnome.Snapshot
+      - io.github.celluloid_player.Celluloid
+      - com.github.johnfactotum.Foliate
+      - org.gnome.World.PikaBackup
+
+  - id: system-utilities
+    title: "System & Desktop Utilities"
+    subtitle: "Diagnostics, file transfer, and system inspection"
+    layout: grid
+    apps:
+      - io.missioncenter.MissionCenter
+      - app.drey.Warp
+      - app.drey.Dialect
+      - org.gnome.baobab
+      - org.gnome.DejaDup
+      - net.nokyan.Resources

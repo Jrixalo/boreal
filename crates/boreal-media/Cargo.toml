@@ -1,0 +1,28 @@
+[package]
+name = "boreal-media"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+boreal-core.workspace = true
+blake3.workspace = true
+bytes.workspace = true
+directories.workspace = true
+futures-util.workspace = true
+image.workspace = true
+lru.workspace = true
+reqwest.workspace = true
+rusqlite.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+url.workspace = true
+
+[lints]
+workspace = true
