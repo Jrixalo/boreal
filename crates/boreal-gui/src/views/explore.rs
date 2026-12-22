@@ -1515,22 +1515,29 @@ fn render_categories_grid(ctx: &Rc<AppContext>, container: &gtk4::Box) {
         let tile_root = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Vertical)
             .spacing(8)
+            .halign(gtk4::Align::Center)
+            .valign(gtk4::Align::Center)
             .css_classes(["boreal-card"])
-            .width_request(160)
+            .height_request(132)
             .build();
 
+        // Fixed square emblem. The previous tile set only width/height *requests*
+        // while its children expanded, so the FlowBox stretched it into a tall
+        // pill (~52x170) — seen as a vertical capsule in the screenshot.
         let tile = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Vertical)
             .halign(gtk4::Align::Center)
-            .width_request(52)
-            .height_request(52)
+            .valign(gtk4::Align::Center)
+            .width_request(56)
+            .height_request(56)
+            .can_focus(false)
             .css_classes(["jx-app-icon-tile", tone, "tile-md"])
             .build();
         let img = gtk4::Image::builder()
             .icon_name(icon_name)
             .pixel_size(28)
-            .hexpand(true)
-            .vexpand(true)
+            .halign(gtk4::Align::Center)
+            .valign(gtk4::Align::Center)
             .build();
         tile.append(&img);
         tile_root.append(&tile);
@@ -1556,7 +1563,6 @@ fn render_categories_grid(ctx: &Rc<AppContext>, container: &gtk4::Box) {
             .child(&tile_root)
             .css_classes(["flat"])
             .hexpand(true)
-            .vexpand(true)
             .tooltip_text(format!("Browse {label}"))
             .build();
         btn.update_property(&[gtk4::accessible::Property::Label(&format!(
