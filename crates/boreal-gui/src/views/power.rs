@@ -122,7 +122,7 @@ pub fn build_cli_dev_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
         .is_some_and(|h| h.mode != HostMode::MutableFedora);
     outer.append(&jx_alert(
         "info",
-        "utilities-terminal-symbolic",
+        "boreal-terminal-symbolic",
         if is_atomic {
             "Fedora Atomic Host Detected"
         } else {
@@ -294,7 +294,7 @@ fn render_cli_curated_and_catalog(
 
     if total_matches == 0 && q.is_empty() {
         results_box.append(&jx_empty_state(
-            "utilities-terminal-symbolic",
+            "boreal-terminal-symbolic",
             "No Curated CLI Overlay Loaded",
             "Sync the Boreal catalog or type a binary name above to search installed and available RPM binaries.",
             None,
@@ -398,7 +398,7 @@ fn render_cli_curated_and_catalog(
             if hits.is_empty() {
                 if !had_curated {
                     rb.append(&jx_empty_state(
-                        "edit-find-symbolic",
+                        "boreal-search-symbolic",
                         "No Matching CLI Tools",
                         &format!("No curated tools or /usr/bin/* binaries matched \"{q}\"."),
                         None,
@@ -486,7 +486,7 @@ pub fn build_history_recovery_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow
 
     let reload_btn = gtk4::Button::builder()
         .label("Refresh")
-        .icon_name("view-refresh-symbolic")
+        .icon_name("boreal-sync-symbolic")
         .tooltip_text("Reload DNF5 history, transaction journal, and Flatpak auto-masks")
         .valign(gtk4::Align::Center)
         .build();
@@ -597,7 +597,7 @@ fn render_history_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: History
     );
     if snap.tx_records.is_empty() {
         body.append(&jx_empty_state(
-            "document-open-recent-symbolic",
+            "boreal-history-symbolic",
             "No Boreal Transactions Recorded Yet",
             "Installs, removals, updates, and migrations initiated from Boreal will appear here.",
             None,
@@ -736,7 +736,7 @@ fn render_history_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: History
     if let Some(ref err) = snap.dnf_err {
         body.append(&jx_alert(
             "warning",
-            "dialog-warning-symbolic",
+            "boreal-warning-symbolic",
             "DNF5 History Unavailable",
             Some(err),
         ));
@@ -968,7 +968,7 @@ fn render_history_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: History
                     Some("Click to show all packages in this transaction"),
                 );
                 more_row.set_activatable(true);
-                more_row.add_suffix(&gtk4::Image::from_icon_name("pan-down-symbolic"));
+                more_row.add_suffix(&gtk4::Image::from_icon_name("boreal-chevron-down-symbolic"));
 
                 let exp_c = exp.clone();
                 let more_row_c = more_row.clone();
@@ -1177,7 +1177,7 @@ pub fn build_blueprints_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
                 Err(err) => {
                     drift_box.append(&jx_alert(
                         "danger",
-                        "dialog-error-symbolic",
+                        "boreal-danger-symbolic",
                         "Blueprint YAML Parse Error",
                         Some(&err.to_string()),
                     ));
@@ -1189,7 +1189,7 @@ pub fn build_blueprints_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
                 Err(err) => {
                     drift_box.append(&jx_alert(
                         "danger",
-                        "security-low-symbolic",
+                        "boreal-warning-symbolic",
                         "Blueprint Validation Error",
                         Some(&err.to_string()),
                     ));
@@ -1842,7 +1842,7 @@ fn render_drift_table(
     {
         container.append(&jx_alert(
             "danger",
-            "security-low-symbolic",
+            "boreal-warning-symbolic",
             "Security Policy Warning",
             Some(w),
         ));
@@ -1921,7 +1921,7 @@ fn render_drift_table(
     if rows_added == 0 {
         container.append(&jx_alert(
             "success",
-            "emblem-ok-symbolic",
+            "boreal-check-symbolic",
             "System Matches Blueprint Cleanly",
             Some(&format!(
                 "Zero declared drift detected ({} undeclared extra app(s) on host).",
@@ -2349,7 +2349,7 @@ fn render_sideload_report(
         SideloadReport::AppImage(Err(err)) => {
             container.append(&jx_alert(
                 "danger",
-                "dialog-error-symbolic",
+                "boreal-danger-symbolic",
                 "AppImage Inspection Failed",
                 Some(&err),
             ));

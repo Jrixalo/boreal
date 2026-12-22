@@ -130,7 +130,7 @@ pub fn build_storage_doctor_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
 
     let rescan_btn = gtk4::Button::builder()
         .label("Re-Scan System")
-        .icon_name("view-refresh-symbolic")
+        .icon_name("boreal-sync-symbolic")
         .tooltip_text("Re-probe host layout, orphaned data, GPG keyrings, and locks")
         .valign(gtk4::Align::Center)
         .build();
@@ -424,7 +424,7 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
             .join("; ");
         alerts_box.append(&jx_alert(
             "warning",
-            "changes-prevent-symbolic",
+            "boreal-pin-symbolic",
             "Active RPM / DNF5 Transaction Lock Detected",
             Some(&detail),
         ));
@@ -434,7 +434,7 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
         has_alerts = true;
         alerts_box.append(&jx_alert(
             "danger",
-            "security-low-symbolic",
+            "boreal-key-symbolic",
             "Missing Fedora RPM GPG Keys",
             Some(&format!(
                 "No official Fedora GPG keys found in {}. RPM signature verification will fail until fedora-gpg-keys is restored.",
@@ -447,7 +447,7 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
         has_alerts = true;
         alerts_box.append(&jx_alert(
             "danger",
-            "dialog-warning-symbolic",
+            "boreal-warning-symbolic",
             "PackageKit /system-update Conflict Detected",
             Some("Another store armed /system-update. Reboot or clear the PackageKit prepared update before staging a dnf5 offline update."),
         ));
@@ -457,7 +457,7 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
         has_alerts = true;
         alerts_box.append(&jx_alert(
             "warning",
-            "drive-harddisk-symbolic",
+            "boreal-storage-symbolic",
             &format!("Low Disk Space on {}", disk.mount_point),
             Some(&format!(
                 "Only {} available on {}. Use the Fix-It Low Disk Space workflow or clean orphaned data below.",
@@ -473,7 +473,7 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
         has_alerts = true;
         alerts_box.append(&jx_alert(
             "info",
-            "system-reboot-symbolic",
+            "boreal-reboot-symbolic",
             "System Reboot Recommended",
             Some(&format!(
                 "{} updated package(s)/service(s) require a reboot to finish applying.",
@@ -1233,7 +1233,9 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
     for (title, sub, scenario) in quick_rows {
         let row = plain_action_row(title, Some(sub));
         row.set_activatable(true);
-        row.add_suffix(&gtk4::Image::from_icon_name("go-next-symbolic"));
+        row.add_suffix(&gtk4::Image::from_icon_name(
+            "boreal-chevron-right-symbolic",
+        ));
         let ctx_f = Rc::clone(ctx);
         row.connect_activated(move |_| {
             open_fixit_dialog(&ctx_f, scenario.clone(), FixItCallbacks::default());
@@ -1246,7 +1248,9 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
         Some("Includes Untrusted Repository GPG Key Inspector and guided recovery hub."),
     );
     hub_row.set_activatable(true);
-    hub_row.add_suffix(&gtk4::Image::from_icon_name("go-next-symbolic"));
+    hub_row.add_suffix(&gtk4::Image::from_icon_name(
+        "boreal-chevron-right-symbolic",
+    ));
     {
         let ctx_h = Rc::clone(ctx);
         hub_row.connect_activated(move |_| open_fixit_hub_dialog(&ctx_h));

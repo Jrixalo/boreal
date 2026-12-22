@@ -157,9 +157,15 @@ pub fn build_theme_css(dark: bool, high_contrast: bool) -> String {
 @define-color sidebar_fg_color @jx_ink;
 @define-color sidebar_backdrop_color @jx_sidebar_bg;
 @define-color sidebar_shade_color @jx_shadow;
+@define-color secondary_sidebar_bg_color @jx_sidebar_bg;
+@define-color secondary_sidebar_fg_color @jx_ink;
+@define-color secondary_sidebar_backdrop_color @jx_sidebar_bg;
+@define-color secondary_sidebar_shade_color @jx_shadow;
 @define-color card_bg_color @jx_surface;
 @define-color card_fg_color @jx_ink;
 @define-color card_shade_color @jx_shadow;
+@define-color thumbnail_bg_color @jx_surface;
+@define-color thumbnail_fg_color @jx_ink;
 @define-color popover_bg_color @jx_surface;
 @define-color popover_fg_color @jx_ink;
 @define-color dialog_bg_color @jx_surface;
@@ -232,15 +238,17 @@ pub fn install_jx_theme(display: &gdk::Display, app_css: &str) {
     });
     app_provider.load_from_string(app_css);
 
+    // Register above STYLE_PROVIDER_PRIORITY_USER (800) so desktop-generated ~/.config/gtk-4.0/gtk.css
+    // overrides (e.g. COSMIC / tint scripts) never clobber Jrixalo Design System tokens.
     gtk4::style_context_add_provider_for_display(
         display,
         &token_provider,
-        gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        gtk4::STYLE_PROVIDER_PRIORITY_USER + 1,
     );
     gtk4::style_context_add_provider_for_display(
         display,
         &app_provider,
-        gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+        gtk4::STYLE_PROVIDER_PRIORITY_USER + 2,
     );
 
     // Keep providers updated whenever the user switches GNOME/COSMIC/KDE dark or contrast settings.

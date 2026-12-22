@@ -1,6 +1,7 @@
 //! Reusable Jrixalo Design System v2.0.1 widgets, markup-safe Libadwaita builders,
 //! responsive cards, semantic pills, dialogs, and zero-Frame-0-I/O async icon loaders.
 
+use crate::icons::app_kind_icon_and_tone;
 use crate::state::{
     AppContext, DeferredIconRequest, primary_source_badge, source_mask_labels, trust_tier_badge,
 };
@@ -322,8 +323,8 @@ pub fn present_jx_dialog(
     (dialog, toast_overlay)
 }
 
-/// Bind a crisp symbolic placeholder immediately (ZERO synchronous raster I/O or PNG/WebP decoding
-/// before `window.present()`!) and enqueue off-thread decoding strictly AFTER Frame-1 paint.
+/// Bind a crisp custom Boreal vector icon immediately (ZERO synchronous raster I/O or PNG/WebP
+/// decoding before `window.present()`!) and enqueue off-thread decoding strictly AFTER Frame-1 paint.
 pub fn load_app_icon_into(
     ctx: &Rc<AppContext>,
     image: &gtk4::Image,
@@ -333,13 +334,15 @@ pub fn load_app_icon_into(
     app_kind: AppKind,
     pixel_size: i32,
 ) {
-    image.set_pixel_size(pixel_size);
-    let fallback_icon = match app_kind {
-        AppKind::CliCurated | AppKind::CliTool | AppKind::Console => "utilities-terminal-symbolic",
-        AppKind::Font => "font-x-generic-symbolic",
-        AppKind::Addon | AppKind::ShellExtension => "application-x-addon-symbolic",
-        _ => "application-x-executable-symbolic",
+    let (fallback_icon, _) = app_kind_icon_and_tone(app_kind);
+    let symbolic_size = if pixel_size >= 56 {
+        (pixel_size * 58) / 100
+    } else if pixel_size >= 40 {
+        22
+    } else {
+        18
     };
+    image.set_pixel_size(symbolic_size);
     image.set_icon_name(Some(fallback_icon));
 
     let cache_key = format!(
@@ -349,9 +352,20 @@ pub fn load_app_icon_into(
         pixel_size
     );
     if let Some(tex) = ctx.get_cached_texture(&cache_key) {
+        image.set_pixel_size(pixel_size);
         image.set_paintable(Some(&tex));
+        mark_parent_tile_raster(image);
         return;
     }
+
+    // Upgrade pixel_size to full container size as soon as the raster paintable swaps in.
+    let target_px = pixel_size;
+    image.connect_paintable_notify(move |img| {
+        if img.paintable().is_some() {
+            img.set_pixel_size(target_px);
+            mark_parent_tile_raster(img);
+        }
+    });
 
     // Queue strictly for post-Frame-1 background decode + 4-icon-per-frame texture swap.
     ctx.enqueue_deferred_icon(DeferredIconRequest {
@@ -362,6 +376,179 @@ pub fn load_app_icon_into(
         pixel_size,
         cache_key,
     });
+}
+
+fn mark_parent_tile_raster(image: &gtk4::Image) {
+    if let Some(parent) = image.parent()
+        && parent.has_css_class("jx-app-icon-tile")
+    {
+        parent.add_css_class("tile-has-raster");
+    }
+}
+
+/// Build a sculpted rounded icon container (`.jx-app-icon-tile`) framing either a decoded
+/// AppStream raster icon or a tonal custom category vector emblem (never a naked grey cog).
+pub fn build_app_icon_tile(
+    ctx: &Rc<AppContext>,
+    local_path: Option<String>,
+    canonical_id: String,
+    origin_hint: Option<String>,
+    app_kind: AppKind,
+    pixel_size: i32,
+) -> gtk4::Box {
+    let (_, tone_class) = app_kind_icon_and_tone(app_kind);
+    let size_class = if pixel_size >= 60 {
+        "tile-lg"
+    } else if pixel_size <= 36 {
+        "tile-sm"
+    } else {
+        "tile-md"
+    };
+    let box_size = pixel_size + 8;
+    let tile = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .halign(gtk4::Align::Start)
+        .valign(gtk4::Align::Center)
+        .hexpand(false)
+        .vexpand(false)
+        .width_request(box_size)
+        .height_request(box_size)
+        .css_classes(["jx-app-icon-tile", tone_class, size_class])
+        .build();
+
+    let img = gtk4::Image::builder()
+        .halign(gtk4::Align::Center)
+        .valign(gtk4::Align::Center)
+        .width_request(pixel_size)
+        .height_request(pixel_size)
+        .build();
+    tile.append(&img);
+
+    load_app_icon_into(
+        ctx,
+        &img,
+        local_path,
+        canonical_id,
+        origin_hint,
+        app_kind,
+        pixel_size,
+    );
+    tile
+}
+
+/// Attach a secondary-click (right-click) context menu popover to any app card or row widget.
+pub fn attach_app_context_menu(
+    ctx: &Rc<AppContext>,
+    widget: &impl IsA<gtk4::Widget>,
+    canonical_id: &str,
+    display_name: &str,
+    on_open: impl Fn(String) + 'static,
+) {
+    let gesture = gtk4::GestureClick::builder().button(3).build();
+    let ctx_w = Rc::downgrade(ctx);
+    let id_owned = canonical_id.to_string();
+    let name_owned = display_name.to_string();
+    let widget_w = widget.downgrade();
+    let on_open_rc = Rc::new(on_open);
+
+    gesture.connect_pressed(move |_, _, x, y| {
+        let (Some(ctx), Some(anchor)) = (ctx_w.upgrade(), widget_w.upgrade()) else {
+            return;
+        };
+
+        let pop = gtk4::Popover::builder()
+            .has_arrow(true)
+            .autohide(true)
+            .build();
+        pop.add_css_class("jx");
+        pop.set_parent(&anchor);
+        pop.set_pointing_to(Some(&gtk4::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+
+        let menu_box = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .spacing(4)
+            .margin_top(6)
+            .margin_bottom(6)
+            .margin_start(6)
+            .margin_end(6)
+            .build();
+
+        let hdr = gtk4::Label::builder()
+            .label(&name_owned)
+            .xalign(0.0)
+            .ellipsize(gtk4::pango::EllipsizeMode::End)
+            .max_width_chars(28)
+            .margin_start(8)
+            .margin_end(8)
+            .margin_bottom(4)
+            .css_classes(["caption", "dim-label"])
+            .build();
+        menu_box.append(&hdr);
+
+        let open_btn = build_context_item("boreal-external-symbolic", "Open Application Details");
+        {
+            let pop_c = pop.clone();
+            let id_c = id_owned.clone();
+            let cb = Rc::clone(&on_open_rc);
+            open_btn.connect_clicked(move |_| {
+                pop_c.popdown();
+                cb(id_c.clone());
+            });
+        }
+        menu_box.append(&open_btn);
+
+        let copy_id_btn = build_context_item("boreal-copy-symbolic", "Copy Canonical App ID");
+        {
+            let pop_c = pop.clone();
+            let id_c = id_owned.clone();
+            let ctx_c = Rc::clone(&ctx);
+            copy_id_btn.connect_clicked(move |_| {
+                pop_c.popdown();
+                if let Some(disp) = gtk4::gdk::Display::default() {
+                    disp.clipboard().set_text(&id_c);
+                    ctx_c.toast(&format!("Copied App ID: {id_c}"));
+                }
+            });
+        }
+        menu_box.append(&copy_id_btn);
+
+        let copy_cli_btn =
+            build_context_item("boreal-terminal-symbolic", "Copy CLI Inspect Command");
+        {
+            let pop_c = pop.clone();
+            let cmd = format!("boreal info {}", id_owned);
+            let ctx_c = Rc::clone(&ctx);
+            copy_cli_btn.connect_clicked(move |_| {
+                pop_c.popdown();
+                if let Some(disp) = gtk4::gdk::Display::default() {
+                    disp.clipboard().set_text(&cmd);
+                    ctx_c.toast(&format!("Copied command: {cmd}"));
+                }
+            });
+        }
+        menu_box.append(&copy_cli_btn);
+
+        pop.set_child(Some(&menu_box));
+        pop.connect_closed(|p| {
+            p.unparent();
+        });
+        pop.popup();
+    });
+
+    widget.add_controller(gesture);
+}
+
+fn build_context_item(icon_name: &str, label: &str) -> gtk4::Button {
+    let row = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(8)
+        .build();
+    row.append(&gtk4::Image::from_icon_name(icon_name));
+    row.append(&gtk4::Label::builder().label(label).xalign(0.0).build());
+    gtk4::Button::builder()
+        .child(&row)
+        .css_classes(["flat"])
+        .build()
 }
 
 /// Build a crisp responsive storefront card from a [`HomeCardDto`].
@@ -385,17 +572,15 @@ pub fn build_home_card(
         .vexpand(true)
         .build();
 
-    let icon = gtk4::Image::builder().valign(gtk4::Align::Center).build();
-    load_app_icon_into(
+    let icon_tile = build_app_icon_tile(
         ctx,
-        &icon,
         card.icon_local_path.clone(),
         card.canonical_id.clone(),
         Some(card.primary_source.clone()),
         card.app_kind,
-        48,
+        44,
     );
-    top.append(&icon);
+    top.append(&icon_tile);
 
     let title_col = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
@@ -407,6 +592,7 @@ pub fn build_home_card(
     let title_lbl = gtk4::Label::builder()
         .label(&card.display_name)
         .xalign(0.0)
+        .max_width_chars(24)
         .ellipsize(gtk4::pango::EllipsizeMode::End)
         .css_classes(["heading"])
         .build();
@@ -421,6 +607,7 @@ pub fn build_home_card(
         .label(summary_text)
         .xalign(0.0)
         .lines(2)
+        .max_width_chars(30)
         .wrap(true)
         .wrap_mode(gtk4::pango::WrapMode::WordChar)
         .ellipsize(gtk4::pango::EllipsizeMode::End)
@@ -432,6 +619,7 @@ pub fn build_home_card(
         let id_lbl = gtk4::Label::builder()
             .label(&card.canonical_id)
             .xalign(0.0)
+            .max_width_chars(28)
             .ellipsize(gtk4::pango::EllipsizeMode::End)
             .css_classes(["dim-label", "caption", "jx-mono"])
             .build();
@@ -480,7 +668,24 @@ pub fn build_home_card(
     btn.update_property(&[gtk4::accessible::Property::Label(&a11y)]);
 
     let id = card.canonical_id.clone();
-    btn.connect_clicked(move |_| on_activate(id.clone()));
+    let on_act_rc = Rc::new(on_activate);
+    {
+        let cb = Rc::clone(&on_act_rc);
+        let id_c = id.clone();
+        btn.connect_clicked(move |_| cb(id_c.clone()));
+    }
+    {
+        let cb = Rc::clone(&on_act_rc);
+        attach_app_context_menu(
+            ctx,
+            &btn,
+            &card.canonical_id,
+            &card.display_name,
+            move |cid| {
+                cb(cid);
+            },
+        );
+    }
     btn
 }
 
@@ -505,17 +710,15 @@ pub fn build_search_hit_card(
         .vexpand(true)
         .build();
 
-    let icon = gtk4::Image::builder().valign(gtk4::Align::Center).build();
-    load_app_icon_into(
+    let icon_tile = build_app_icon_tile(
         ctx,
-        &icon,
         hit.icon_local_path.clone(),
         hit.canonical_id.clone(),
         None,
         hit.app_kind,
-        44,
+        40,
     );
-    top.append(&icon);
+    top.append(&icon_tile);
 
     let col = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
@@ -527,6 +730,7 @@ pub fn build_search_hit_card(
     let name_lbl = gtk4::Label::builder()
         .label(&hit.display_name)
         .xalign(0.0)
+        .max_width_chars(24)
         .ellipsize(gtk4::pango::EllipsizeMode::End)
         .css_classes(["heading"])
         .build();
@@ -541,6 +745,7 @@ pub fn build_search_hit_card(
         .label(summary_text)
         .xalign(0.0)
         .lines(2)
+        .max_width_chars(30)
         .wrap(true)
         .wrap_mode(gtk4::pango::WrapMode::WordChar)
         .ellipsize(gtk4::pango::EllipsizeMode::End)
@@ -552,6 +757,7 @@ pub fn build_search_hit_card(
         let id_lbl = gtk4::Label::builder()
             .label(&hit.canonical_id)
             .xalign(0.0)
+            .max_width_chars(28)
             .ellipsize(gtk4::pango::EllipsizeMode::End)
             .css_classes(["caption", "dim-label", "jx-mono"])
             .build();
@@ -616,6 +822,23 @@ pub fn build_search_hit_card(
     btn.update_property(&[gtk4::accessible::Property::Label(&a11y)]);
 
     let id = hit.canonical_id.clone();
-    btn.connect_clicked(move |_| on_activate(id.clone()));
+    let on_act_rc = Rc::new(on_activate);
+    {
+        let cb = Rc::clone(&on_act_rc);
+        let id_c = id.clone();
+        btn.connect_clicked(move |_| cb(id_c.clone()));
+    }
+    {
+        let cb = Rc::clone(&on_act_rc);
+        attach_app_context_menu(
+            ctx,
+            &btn,
+            &hit.canonical_id,
+            &hit.display_name,
+            move |cid| {
+                cb(cid);
+            },
+        );
+    }
     btn
 }

@@ -33,6 +33,106 @@ pub const ICON_SWAP_CHUNK_SIZE: usize = 4;
 /// Maximum cached textures kept in RAM before evicting the least recently used entries.
 const MAX_TEXTURE_CACHE_ENTRIES: usize = 256;
 
+/// Persisted user color scheme preference (`~/.config/boreal/ui-settings.json`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UiColorScheme {
+    #[default]
+    System,
+    Dark,
+    Light,
+}
+
+impl UiColorScheme {
+    pub fn as_action_str(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Dark => "dark",
+            Self::Light => "light",
+        }
+    }
+
+    pub fn from_action_str(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "dark" => Self::Dark,
+            "light" => Self::Light,
+            _ => Self::System,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::System => "Follow Desktop System",
+            Self::Dark => "Frosted Espresso (Dark)",
+            Self::Light => "Warm Paper (Light)",
+        }
+    }
+
+    pub fn icon_name(self) -> &'static str {
+        match self {
+            Self::System => "boreal-theme-auto-symbolic",
+            Self::Dark => "boreal-moon-symbolic",
+            Self::Light => "boreal-sun-symbolic",
+        }
+    }
+
+    pub fn apply_to_style_manager(self) {
+        let sm = adw::StyleManager::default();
+        let scheme = match self {
+            Self::System => adw::ColorScheme::Default,
+            Self::Dark => adw::ColorScheme::ForceDark,
+            Self::Light => adw::ColorScheme::ForceLight,
+        };
+        sm.set_color_scheme(scheme);
+    }
+}
+
+/// Persisted GUI preferences stored at `~/.config/boreal/ui-settings.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UiSettings {
+    #[serde(default)]
+    pub color_scheme: UiColorScheme,
+    #[serde(default)]
+    pub default_power_mode: bool,
+    #[serde(default = "default_true")]
+    pub show_status_bar: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for UiSettings {
+    fn default() -> Self {
+        Self {
+            color_scheme: UiColorScheme::System,
+            default_power_mode: false,
+            show_status_bar: true,
+        }
+    }
+}
+
+impl UiSettings {
+    pub fn load_for_paths(paths: &BorealPaths) -> Self {
+        let path = paths.config_dir.join("ui-settings.json");
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<Self>(&raw).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save_for_paths(&self, paths: &BorealPaths) -> std::io::Result<()> {
+        std::fs::create_dir_all(&paths.config_dir)?;
+        let target = paths.config_dir.join("ui-settings.json");
+        let tmp = paths.config_dir.join(".ui-settings.json.tmp");
+        let payload = serde_json::to_vec_pretty(self)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        std::fs::write(&tmp, payload)?;
+        std::fs::rename(&tmp, &target)?;
+        Ok(())
+    }
+}
+
 /// Progressive disclosure mode toggled globally via `Ctrl+Shift+D`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ViewMode {
@@ -110,13 +210,13 @@ impl NavPage {
 
     pub fn icon_name(self) -> &'static str {
         match self {
-            Self::Explore => "starred-symbolic",
-            Self::Installed => "view-grid-symbolic",
-            Self::Updates => "software-update-available-symbolic",
-            Self::CliDev => "utilities-terminal-symbolic",
-            Self::StorageHealth => "drive-harddisk-symbolic",
-            Self::HistoryRecovery => "document-open-recent-symbolic",
-            Self::Blueprints => "document-properties-symbolic",
+            Self::Explore => "boreal-explore-symbolic",
+            Self::Installed => "boreal-installed-symbolic",
+            Self::Updates => "boreal-updates-symbolic",
+            Self::CliDev => "boreal-terminal-symbolic",
+            Self::StorageHealth => "boreal-doctor-symbolic",
+            Self::HistoryRecovery => "boreal-history-symbolic",
+            Self::Blueprints => "boreal-blueprint-symbolic",
         }
     }
 
@@ -542,19 +642,23 @@ impl ActivityQueueModel {
         } else if let Some(last) = self.jobs.first() {
             format!("Last: {} ({})", last.title, last.phase)
         } else {
-            "Activity Queue idle — 0 background jobs".to_string()
+            "Ready · 0 background tasks".to_string()
         }
     }
 }
 
-/// UI widget handles for updating the persistent Steam-style Activity Queue bar from any view.
+/// UI widget handles for updating the persistent Desktop Status Bar & Activity Drawer.
 /// The expanded drawer (`queue_list`, `console_view`, `console_buffer`) is constructed lazily on
 /// first expand so Frame-0 never realizes a hidden `gtk4::TextView` or monospace font!
 #[derive(Clone)]
 pub struct ActivityUiHandles {
+    pub status_bar: gtk4::Box,
+    pub status_dot: gtk4::Box,
     pub summary_label: gtk4::Label,
     pub progress_bar: gtk4::ProgressBar,
     pub toggle_pill_label: gtk4::Label,
+    pub catalog_status_label: gtk4::Label,
+    pub theme_status_icon: gtk4::Image,
     pub pause_btn: gtk4::Button,
     pub cancel_btn: gtk4::Button,
     pub drawer_widgets: Rc<RefCell<Option<(gtk4::ListBox, gtk4::TextView, gtk4::TextBuffer)>>>,
@@ -752,10 +856,14 @@ impl Drop for BackgroundRuntime {
     }
 }
 
+/// Live navigation handler registered by the main window.
+pub type NavPageHandler = Rc<dyn Fn(NavPage)>;
+
 /// Shared GTK-thread application context passed to all views (`Rc<AppContext>`).
 pub struct AppContext {
     pub paths: BorealPaths,
     pub gpu_decision: GpuRenderDecision,
+    pub ui_settings: RefCell<UiSettings>,
     pub catalog: RefCell<Option<CatalogDb>>,
     pub home_cards: RefCell<Vec<HomeCardDto>>,
     pub curated_tabs: RefCell<Vec<CuratedTab>>,
@@ -784,6 +892,7 @@ pub struct AppContext {
     pub nav_view: adw::NavigationView,
     window: glib::WeakRef<adw::ApplicationWindow>,
     route_handler: RefCell<Option<RouteHandler>>,
+    nav_page_handler: RefCell<Option<NavPageHandler>>,
     pub pending_blueprint_path: RefCell<Option<String>>,
     pub updates_badge: RefCell<Option<gtk4::Label>>,
     on_catalog_reloaded: RefCell<HashMap<String, Rc<dyn Fn()>>>,
@@ -792,9 +901,11 @@ pub struct AppContext {
 }
 
 impl AppContext {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         paths: BorealPaths,
         gpu_decision: GpuRenderDecision,
+        ui_settings: UiSettings,
         catalog: Option<CatalogDb>,
         home_cards: Vec<HomeCardDto>,
         curated_tabs: Vec<CuratedTab>,
@@ -806,15 +917,21 @@ impl AppContext {
         } else {
             curated_tabs
         };
+        let initial_mode = if ui_settings.default_power_mode {
+            ViewMode::Power
+        } else {
+            ViewMode::Standard
+        };
         Rc::new(Self {
             paths,
             gpu_decision,
+            ui_settings: RefCell::new(ui_settings),
             catalog: RefCell::new(catalog),
             home_cards: RefCell::new(home_cards),
             curated_tabs: RefCell::new(curated_tabs),
             cli_overlay: OnceLock::new(),
             host_profile: RefCell::new(None),
-            view_mode: Cell::new(ViewMode::Standard),
+            view_mode: Cell::new(initial_mode),
             daemon_active: Cell::new(false),
             frame1_painted: Cell::new(false),
             post_frame1_hooks: RefCell::new(Vec::new()),
@@ -837,6 +954,7 @@ impl AppContext {
             nav_view,
             window: glib::WeakRef::new(),
             route_handler: RefCell::new(None),
+            nav_page_handler: RefCell::new(None),
             pending_blueprint_path: RefCell::new(None),
             updates_badge: RefCell::new(None),
             on_catalog_reloaded: RefCell::new(HashMap::new()),
@@ -874,6 +992,60 @@ impl AppContext {
         if let Some(cb) = handler {
             cb(target);
         }
+    }
+
+    /// Register the live top-level navigation page switcher used by dialogs and actions.
+    pub fn set_nav_page_handler(&self, handler: NavPageHandler) {
+        *self.nav_page_handler.borrow_mut() = Some(handler);
+    }
+
+    /// Navigate to a top-level destination page in the main shell.
+    pub fn navigate_to_page(&self, page: NavPage) {
+        let handler = self.nav_page_handler.borrow().clone();
+        if let Some(cb) = handler {
+            cb(page);
+        }
+    }
+
+    /// Apply and persist an updated `UiColorScheme`, synchronizing window actions & status bar.
+    pub fn set_color_scheme(&self, scheme: UiColorScheme) {
+        scheme.apply_to_style_manager();
+        {
+            let mut settings = self.ui_settings.borrow_mut();
+            settings.color_scheme = scheme;
+            let _ = settings.save_for_paths(&self.paths);
+        }
+        if let Some(win) = self.window() {
+            let _ = gtk4::prelude::WidgetExt::activate_action(
+                &win,
+                "win.sync-theme-state",
+                Some(&scheme.as_action_str().to_variant()),
+            );
+        }
+        self.sync_activity_ui();
+    }
+
+    /// Toggle and persist status bar visibility.
+    pub fn set_status_bar_visible(&self, visible: bool) {
+        {
+            let mut settings = self.ui_settings.borrow_mut();
+            settings.show_status_bar = visible;
+            let _ = settings.save_for_paths(&self.paths);
+        }
+        self.sync_activity_ui();
+    }
+
+    /// Number of decoded textures currently resident in the bounded RAM LRU cache.
+    pub fn texture_cache_len(&self) -> usize {
+        self.texture_cache.borrow().len()
+    }
+
+    /// Clear decoded icon textures from RAM and return the evicted count.
+    pub fn clear_texture_cache(&self) -> usize {
+        let count = self.texture_cache.borrow().len();
+        self.texture_cache.borrow_mut().clear();
+        self.texture_cache_order.borrow_mut().clear();
+        count
     }
 
     /// Retrieve a cached icon texture and refresh its recency in the bounded LRU queue.
@@ -1175,6 +1347,7 @@ impl AppContext {
         self.on_catalog_reloaded.borrow_mut().clear();
         self.on_tx_finished.borrow_mut().clear();
         *self.route_handler.borrow_mut() = None;
+        *self.nav_page_handler.borrow_mut() = None;
         *self.activity_ui.borrow_mut() = None;
         if let Some(mut rt) = self.tokio_rt.borrow_mut().take() {
             rt.shutdown();
@@ -1242,6 +1415,7 @@ impl AppContext {
         if let Some(client) = self.search_client.get() {
             client.request_reload();
         }
+        self.sync_activity_ui();
 
         let callbacks: Vec<Rc<dyn Fn()>> = self
             .on_catalog_reloaded
@@ -1352,9 +1526,34 @@ impl AppContext {
         };
         let model = self.activity_model.borrow();
         let active_count = model.active_count();
+        let settings = self.ui_settings.borrow().clone();
+
+        ui.status_bar
+            .set_visible(settings.show_status_bar || active_count > 0);
+        ui.theme_status_icon
+            .set_icon_name(Some(settings.color_scheme.icon_name()));
+
+        let catalog_summary = self
+            .catalog
+            .borrow()
+            .as_ref()
+            .and_then(|db| db.catalog_stats().ok())
+            .map(|st| format!("{} apps · {} pkgs", st.apps_count, st.packages_count))
+            .unwrap_or_else(|| "Catalog unsynced".to_string());
+        ui.catalog_status_label.set_label(&catalog_summary);
+
+        ui.status_dot.remove_css_class("jx-dot-ready");
+        ui.status_dot.remove_css_class("jx-dot-active");
+        ui.status_dot.remove_css_class("jx-dot-warn");
+        ui.status_dot.remove_css_class("jx-dot-danger");
 
         ui.summary_label.set_label(&model.summary_line());
         if let Some(active) = model.active_job() {
+            if active.status == JobStatus::Paused {
+                ui.status_dot.add_css_class("jx-dot-warn");
+            } else {
+                ui.status_dot.add_css_class("jx-dot-active");
+            }
             ui.progress_bar.set_fraction(active.progress);
             ui.progress_bar.set_visible(true);
             ui.pause_btn.set_visible(active.pausable);
@@ -1370,6 +1569,15 @@ impl AppContext {
             ui.toggle_pill_label
                 .set_label(&format!("Activity ({active_count})"));
         } else {
+            if model
+                .jobs
+                .first()
+                .is_some_and(|j| j.status == JobStatus::Failed)
+            {
+                ui.status_dot.add_css_class("jx-dot-danger");
+            } else {
+                ui.status_dot.add_css_class("jx-dot-ready");
+            }
             ui.progress_bar.set_fraction(0.0);
             ui.progress_bar.set_visible(false);
             ui.pause_btn.set_visible(false);
@@ -1619,24 +1827,28 @@ pub fn trust_tier_badge(tier: TrustTier) -> (&'static str, &'static str, &'stati
         TrustTier::Tier1OfficialOrVerifiedFoss => (
             "Tier 1 · Verified FOSS",
             "pill-tier1",
-            "security-high-symbolic",
+            "boreal-verified-symbolic",
         ),
         TrustTier::Tier2VerifiedUpstreamBinary => (
             "Tier 2 · Verified Binary",
             "pill-tier2",
-            "emblem-ok-symbolic",
+            "boreal-check-symbolic",
         ),
-        TrustTier::Tier3CommunityPackaged => {
-            ("Tier 3 · Community", "pill-tier3", "system-users-symbolic")
-        }
+        TrustTier::Tier3CommunityPackaged => (
+            "Tier 3 · Community",
+            "pill-tier3",
+            "boreal-community-symbolic",
+        ),
         TrustTier::Tier4UnreviewedThirdParty => (
             "Tier 4 · Third-Party",
             "pill-tier4",
-            "dialog-warning-symbolic",
+            "boreal-warning-symbolic",
         ),
-        TrustTier::Tier5UnverifiedLocal => {
-            ("Tier 5 · Unverified", "pill-tier5", "security-low-symbolic")
-        }
+        TrustTier::Tier5UnverifiedLocal => (
+            "Tier 5 · Unverified",
+            "pill-tier5",
+            "boreal-danger-symbolic",
+        ),
     }
 }
 

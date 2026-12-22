@@ -149,7 +149,7 @@ pub fn build_updates_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
         .build();
 
     let refresh_content = adw::ButtonContent::builder()
-        .icon_name("view-refresh-symbolic")
+        .icon_name("boreal-sync-symbolic")
         .label("Check Updates")
         .build();
     let refresh_btn = gtk4::Button::builder()
@@ -160,7 +160,7 @@ pub fn build_updates_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
     actions_row.append(&refresh_btn);
 
     let fixit_content = adw::ButtonContent::builder()
-        .icon_name("preferences-system-symbolic")
+        .icon_name("boreal-fixit-symbolic")
         .label("Fix-It")
         .build();
     let fixit_btn = gtk4::Button::builder()
@@ -877,7 +877,7 @@ fn render_updates_snapshot(
         let detail = snap.probe_warnings.join("\n");
         body.append(&jx_alert(
             "warning",
-            "dialog-warning-symbolic",
+            "boreal-warning-symbolic",
             "Some Update Backends Reported Errors",
             Some(&detail),
         ));
@@ -894,7 +894,7 @@ fn render_updates_snapshot(
     if total_updates == 0 {
         let recheck_cb = Rc::clone(&on_recheck);
         body.append(&jx_empty_state(
-            "emblem-ok-symbolic",
+            "boreal-check-symbolic",
             "Everything is Up to Date",
             "All installed Flatpaks, Fedora RPMs, drivers, and hardware firmware are current.",
             Some(("Check Again", Box::new(move || recheck_cb()))),
@@ -915,7 +915,7 @@ fn render_updates_snapshot(
                 let status_label = st.status.as_deref().unwrap_or("staged");
                 info_panel.append(&jx_alert(
                     "info",
-                    "system-reboot-symbolic",
+                    "boreal-reboot-symbolic",
                     "Staged Offline Upgrade Ready",
                     Some(&format!(
                         "A dnf5 offline transaction is staged (status: {status_label}) and will apply on your next restart."
@@ -1536,7 +1536,7 @@ fn build_update_item_row(
         row.set_activatable(true);
         row.add_suffix(
             &gtk4::Image::builder()
-                .icon_name("go-next-symbolic")
+                .icon_name("boreal-chevron-right-symbolic")
                 .css_classes(["dim-label"])
                 .build(),
         );

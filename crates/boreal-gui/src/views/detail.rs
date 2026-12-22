@@ -18,7 +18,7 @@ use crate::views::tx_dialog::{
     TxActionKind, TxDiffItem, TxDiffSection, TxPreviewSpec, open_tx_dialog,
 };
 use crate::views::widgets::{
-    build_pill, jx_alert, jx_empty_state, jx_section_overline, jx_stat_card, load_app_icon_into,
+    build_app_icon_tile, build_pill, jx_alert, jx_empty_state, jx_section_overline, jx_stat_card,
     plain_action_row, plain_alert_dialog, plain_expander_row, plain_pref_group, plain_switch_row,
     plain_toast, present_jx_dialog,
 };
@@ -610,18 +610,16 @@ fn build_hero_header(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::B
         .spacing(16)
         .build();
 
-    let icon = gtk4::Image::new();
-    load_app_icon_into(
+    let icon_tile = build_app_icon_tile(
         ctx,
-        &icon,
         bundle.app.icon_local_path.clone(),
         bundle.app.canonical_id.clone(),
         bundle.primary_pkg.as_ref().map(|p| p.origin.clone()),
         bundle.app.app_kind,
         64,
     );
-    icon.set_valign(gtk4::Align::Start);
-    identity_row.append(&icon);
+    icon_tile.set_valign(gtk4::Align::Start);
+    identity_row.append(&icon_tile);
 
     let meta_col = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
@@ -916,24 +914,53 @@ fn build_four_pillar_strip(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> g
     };
 
     let pillars = [
-        ("Provenance Shield", prov_lbl.to_string(), prov_css, 0u8),
+        (
+            "Provenance Shield",
+            "boreal-verified-symbolic",
+            prov_lbl.to_string(),
+            prov_css,
+            0u8,
+        ),
         (
             "Capability Nutrition",
+            "boreal-sandbox-symbolic",
             format!("{conf_lbl} ({})", a.confinement_holes.len()),
             conf_css,
             1u8,
         ),
-        ("Health & Anti-Features", health_lbl, health_css, 2u8),
-        ("Desktop & Hardware Fit", wl_lbl.to_string(), wl_css, 3u8),
+        (
+            "Health & Anti-Features",
+            "boreal-doctor-symbolic",
+            health_lbl,
+            health_css,
+            2u8,
+        ),
+        (
+            "Desktop & Hardware Fit",
+            "boreal-wayland-symbolic",
+            wl_lbl.to_string(),
+            wl_css,
+            3u8,
+        ),
     ];
 
-    for (heading, value, css, pillar_idx) in pillars {
+    for (heading, icon_name, value, css, pillar_idx) in pillars {
         let inner = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Vertical)
-            .spacing(4)
+            .spacing(6)
             .hexpand(true)
             .build();
-        inner.append(
+        let heading_row = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Horizontal)
+            .spacing(6)
+            .build();
+        heading_row.append(
+            &gtk4::Image::builder()
+                .icon_name(icon_name)
+                .css_classes(["dim-label"])
+                .build(),
+        );
+        heading_row.append(
             &gtk4::Label::builder()
                 .label(heading)
                 .xalign(0.0)
@@ -941,6 +968,7 @@ fn build_four_pillar_strip(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> g
                 .css_classes(["caption", "dim-label"])
                 .build(),
         );
+        inner.append(&heading_row);
         let pill = build_pill(&value, css, None);
         pill.set_halign(gtk4::Align::Start);
         inner.append(&pill);
@@ -1472,7 +1500,7 @@ fn build_lifecycle_cockpit(
         &overview,
         Some("overview"),
         "Overview",
-        "document-properties-symbolic",
+        "boreal-doc-symbolic",
     );
 
     // Tab 2: Permissions (Flatseal Parity)
@@ -1481,7 +1509,7 @@ fn build_lifecycle_cockpit(
         &permissions,
         Some("permissions"),
         "Permissions",
-        "security-high-symbolic",
+        "boreal-sandbox-symbolic",
     );
 
     // Tab 3: Storage & Data (Warehouse Parity)
@@ -1490,7 +1518,7 @@ fn build_lifecycle_cockpit(
         &storage,
         Some("storage"),
         "Storage & Data",
-        "drive-harddisk-symbolic",
+        "boreal-storage-symbolic",
     );
 
     // Tab 4: Versions & Rollback
@@ -1499,7 +1527,7 @@ fn build_lifecycle_cockpit(
         &versions,
         Some("versions"),
         "Versions & Rollback",
-        "document-open-recent-symbolic",
+        "boreal-history-symbolic",
     );
 
     // Tab 5: Add-ons & Plugins
@@ -1508,7 +1536,7 @@ fn build_lifecycle_cockpit(
         &addons,
         Some("addons"),
         "Add-ons & Plugins",
-        "application-x-addon-symbolic",
+        "boreal-addon-symbolic",
     );
 
     // Restore previously active sub-tab on post-transaction refreshes, and track future changes.
@@ -1541,7 +1569,7 @@ fn build_tab_overview(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::
     {
         col.append(&jx_alert(
             "danger",
-            "dialog-error-symbolic",
+            "boreal-danger-symbolic",
             "End-of-Life Flatpak Runtime",
             Some(&format!(
                 "This package's runtime is marked end-of-life ({eol}). Security updates may no longer be delivered."
@@ -1552,7 +1580,7 @@ fn build_tab_overview(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::
     if bundle.app.has_security_update {
         col.append(&jx_alert(
             "danger",
-            "security-low-symbolic",
+            "boreal-warning-symbolic",
             "Security Update Pending",
             Some("An advisory-backed security update is available in the Updates view."),
         ));
@@ -1685,7 +1713,7 @@ fn build_tab_overview(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::
             ))]);
 
             let open_btn = gtk4::Button::builder()
-                .icon_name("adw-external-link-symbolic")
+                .icon_name("boreal-external-symbolic")
                 .valign(gtk4::Align::Center)
                 .tooltip_text(format!("Open {trimmed} in default browser"))
                 .css_classes(["flat"])
@@ -1721,7 +1749,7 @@ fn build_tab_overview(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::
         for bin in bundle.binaries.iter().take(12) {
             let row = plain_action_row(&bin.bin_name, Some(&bin.full_path));
             let copy_bin_btn = gtk4::Button::builder()
-                .icon_name("edit-copy-symbolic")
+                .icon_name("boreal-copy-symbolic")
                 .valign(gtk4::Align::Center)
                 .tooltip_text(format!("Copy '{}' to clipboard", bin.bin_name))
                 .css_classes(["flat"])
@@ -1781,7 +1809,7 @@ fn build_tab_permissions(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk
     if !is_flatpak {
         col.append(&jx_alert(
             "warning",
-            "dialog-warning-symbolic",
+            "boreal-warning-symbolic",
             "Unsandboxed Host Package",
             Some("This package runs directly on the host without a Flatpak bubblewrap sandbox. Use Compare Sources to install a verified Flathub build when available."),
         ));
@@ -1802,7 +1830,7 @@ fn build_tab_permissions(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk
     if bundle.assessment.confinement == ConfinementTier::EscapeCapableSandbox {
         col.append(&jx_alert(
             "danger",
-            "security-low-symbolic",
+            "boreal-warning-symbolic",
             "Sandbox Escape Capability Detected",
             Some("This Flatpak currently holds high-privilege host filesystem or D-Bus access that can escape confinement."),
         ));
@@ -1849,7 +1877,7 @@ fn build_tab_permissions(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk
     if portal_items.is_empty() {
         col.append(&jx_alert(
             "info",
-            "security-high-symbolic",
+            "boreal-sandbox-symbolic",
             "No Persisted Portal Grants Recorded",
             Some("No xdg-desktop-portal permissions are currently recorded for this app. File Chooser, Camera, Screen Cast, and Notifications prompt interactively when requested."),
         ));
@@ -2374,7 +2402,7 @@ fn build_tab_storage(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::B
         };
         col.append(&jx_alert(
             "info",
-            "drive-harddisk-symbolic",
+            "boreal-storage-symbolic",
             &format!("{fmt_label} Storage Layout"),
             Some(info_detail),
         ));
@@ -2564,7 +2592,7 @@ fn build_tab_storage(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::B
 
                     if snaps.is_empty() {
                         list_box.append(&jx_empty_state(
-                            "drive-harddisk-symbolic",
+                            "boreal-storage-symbolic",
                             "No Snapshots Yet",
                             "Take a copy-on-write snapshot of ~/.var/app before editing settings or migrating sources.",
                             None,
@@ -3571,7 +3599,7 @@ fn build_tab_versions(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::
                         }
                         Ok(_) => {
                             cbox.append(&jx_empty_state(
-                                "document-open-recent-symbolic",
+                                "boreal-history-symbolic",
                                 "No Historical Commits Returned",
                                 "Fedora OCI remotes garbage-collect older tags. Migrate to Flathub from Compare Sources for full OSTree rollback history.",
                                 None,
@@ -3580,7 +3608,7 @@ fn build_tab_versions(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::
                         Err(err) => {
                             cbox.append(&jx_alert(
                                 "warning",
-                                "dialog-warning-symbolic",
+                                "boreal-warning-symbolic",
                                 "Commit Log Unavailable",
                                 Some(&err),
                             ));
@@ -3676,7 +3704,7 @@ fn build_tab_addons(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::Bo
 
             if addons.is_empty() {
                 container.append(&jx_empty_state(
-                    "application-x-addon-symbolic",
+                    "boreal-addon-symbolic",
                     "No Separate Add-ons Found",
                     "Shared Flatpak VA-API, FFmpeg, and OpenH264 runtime extensions are automatically managed alongside your runtime.",
                     None,
@@ -3722,7 +3750,7 @@ fn build_tab_addons(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::Bo
 
                 row.add_suffix(
                     &gtk4::Image::builder()
-                        .icon_name("go-next-symbolic")
+                        .icon_name("boreal-chevron-right-symbolic")
                         .valign(gtk4::Align::Center)
                         .css_classes(["dim-label"])
                         .build(),

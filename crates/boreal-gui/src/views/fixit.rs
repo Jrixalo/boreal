@@ -428,7 +428,7 @@ pub fn open_fixit_hub_dialog(ctx: &Rc<AppContext>) {
         (
             "1. DNF5 Package Conflict",
             "Run a generic secondary dry-run swap preview without removing protected desktop packages.",
-            "package-x-generic-symbolic",
+            "boreal-package-symbolic",
             FixItScenario::DnfConflict {
                 targets: Vec::new(),
                 summary: "Preview a safe DNF5 conflict resolution using generic dry-run solving."
@@ -439,7 +439,7 @@ pub fn open_fixit_hub_dialog(ctx: &Rc<AppContext>) {
         (
             "2. Low /boot or /var Disk Space",
             "Scan unused Flatpak runtimes, orphaned ~/.var/app residuals, and old kernels to reclaim space.",
-            "drive-harddisk-symbolic",
+            "boreal-storage-symbolic",
             FixItScenario::LowDiskSpace {
                 mount_point: "/var".to_string(),
                 detail: "Check live space on /boot and /var and safely clean unused runtimes and orphans."
@@ -449,7 +449,7 @@ pub fn open_fixit_hub_dialog(ctx: &Rc<AppContext>) {
         (
             "3. Untrusted Repository GPG Key",
             "Inspect host OpenPGP keyrings and preview how Boreal verifies untrusted repository keys before importing.",
-            "dialog-password-symbolic",
+            "boreal-key-symbolic",
             FixItScenario::UntrustedGpgKey {
                 request: GpgKeyImportRequest {
                     session_path: String::new(),
@@ -467,13 +467,13 @@ pub fn open_fixit_hub_dialog(ctx: &Rc<AppContext>) {
         (
             "4. Fedora Media Codecs & Third-Party Repos",
             "Enable Cisco OpenH264 and configure official Fedora Workstation Third-Party repositories.",
-            "multimedia-player-symbolic",
+            "boreal-media-symbolic",
             FixItScenario::MediaCodecsAndThirdParty { context_note: None },
         ),
         (
             "5. Blurry Electron App on Scaled Wayland",
             "Apply safe ELECTRON_OZONE_PLATFORM_HINT=auto + Wayland/fallback-x11 override per Flatpak.",
-            "preferences-desktop-display-symbolic",
+            "boreal-wayland-symbolic",
             FixItScenario::BlurryElectronWayland {
                 app_id: String::new(),
                 display_name: String::new(),
@@ -482,7 +482,7 @@ pub fn open_fixit_hub_dialog(ctx: &Rc<AppContext>) {
         (
             "6. Broken / 404 COPR Repo After Upgrade",
             "Temporarily disable failing enabled COPR repositories blocking updates after a Fedora upgrade.",
-            "network-error-symbolic",
+            "boreal-globe-symbolic",
             FixItScenario::BrokenCoprRepo {
                 repo_ids: enabled_copr_repos,
                 error_detail: "COPR repositories can return HTTP 404 immediately after a Fedora release upgrade until maintainers enable the new chroot."
@@ -515,7 +515,9 @@ pub fn open_fixit_hub_dialog(ctx: &Rc<AppContext>) {
         let row = plain_action_row(title, Some(sub));
         row.set_activatable(true);
         row.add_prefix(&gtk4::Image::from_icon_name(icon));
-        row.add_suffix(&gtk4::Image::from_icon_name("go-next-symbolic"));
+        row.add_suffix(&gtk4::Image::from_icon_name(
+            "boreal-chevron-right-symbolic",
+        ));
 
         let ctx_c = Rc::clone(ctx);
         let dlg_c = dialog.clone();
@@ -547,7 +549,7 @@ fn build_dnf_conflict_ui(
     body.append(&jx_section_overline("WORKFLOW 1 · PACKAGE CONFLICT"));
     body.append(&jx_alert(
         "info",
-        "dialog-information-symbolic",
+        "boreal-info-symbolic",
         "Read-Only Secondary Dry-Run Solver",
         Some("Boreal resolves DNF5 conflicts dynamically via a secondary dry-run and blocks protected package removals."),
     ));
@@ -1094,14 +1096,14 @@ fn build_untrusted_gpg_ui(
     if is_preview {
         body.append(&jx_alert(
             "info",
-            "dialog-information-symbolic",
+            "boreal-info-symbolic",
             "Automatic GPG Approval Preview",
             Some("No repository GPG key import is currently pending. Real GPG key approval triggers automatically during a transaction when DNF5 encounters an untrusted key."),
         ));
     } else {
         body.append(&jx_alert(
             "warning",
-            "dialog-password-symbolic",
+            "boreal-key-symbolic",
             "Verify Full OpenPGP Fingerprint Before Trusting",
             Some("Never trust an unverified OpenPGP key. Compare the full fingerprint below against the vendor's HTTPS site. Closing this dialog fails closed and aborts the transaction."),
         ));
@@ -1655,7 +1657,7 @@ fn build_blurry_electron_ui(
                 if refs.is_empty() {
                     pb.append(&jx_alert(
                         "info",
-                        "dialog-information-symbolic",
+                        "boreal-info-symbolic",
                         "No Installed Flatpaks Found",
                         Some("Enter a Flatpak Application ID manually above to pre-configure its Wayland override."),
                     ));

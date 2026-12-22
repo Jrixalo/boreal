@@ -9,6 +9,7 @@
 //! - `--smoke-exit-after-paint` exits cleanly with code `0` immediately after Frame-1 paint.
 
 mod daemon_client;
+mod icons;
 mod perf;
 mod state;
 mod theme;
@@ -16,7 +17,7 @@ mod views;
 mod window;
 
 use crate::perf::{LaunchConfig, LaunchTarget, PerfTrace, classify_launch_target};
-use crate::state::AppContext;
+use crate::state::{AppContext, UiSettings};
 use crate::window::build_main_window;
 use boreal_core::{BorealPaths, CatalogDb, paths::APP_ID};
 use gtk4::gdk;
@@ -78,7 +79,8 @@ fn main() -> glib::ExitCode {
                 .and_then(|db| db.get_home_section("featured", "C").ok())
                 .unwrap_or_default();
             let curated_tabs = crate::state::load_curated_tabs_for_paths(&preload_paths);
-            (catalog, home_cards, curated_tabs)
+            let ui_settings = UiSettings::load_for_paths(&preload_paths);
+            (catalog, home_cards, curated_tabs, ui_settings)
         })
         .ok();
 
@@ -96,10 +98,11 @@ fn main() -> glib::ExitCode {
     trace.borrow_mut().mark_gtk_init();
 
     if let Some(display) = gdk::Display::default() {
+        icons::install_custom_icons(&display);
         theme::install_jx_theme(&display, APP_STYLE_CSS);
     }
 
-    let (catalog, home_cards, curated_tabs) = preload_handle
+    let (catalog, home_cards, curated_tabs, ui_settings) = preload_handle
         .and_then(|h| h.join().ok())
         .unwrap_or_else(|| {
             let catalog = CatalogDb::open_current(&paths).ok();
@@ -108,8 +111,10 @@ fn main() -> glib::ExitCode {
                 .and_then(|db| db.get_home_section("featured", "C").ok())
                 .unwrap_or_default();
             let curated_tabs = crate::state::load_curated_tabs_for_paths(&paths);
-            (catalog, home_cards, curated_tabs)
+            let ui_settings = UiSettings::load_for_paths(&paths);
+            (catalog, home_cards, curated_tabs, ui_settings)
         });
+    ui_settings.color_scheme.apply_to_style_manager();
     trace.borrow_mut().mark_db_open();
     trace.borrow_mut().mark_home_cache();
 
@@ -131,6 +136,7 @@ fn main() -> glib::ExitCode {
     let catalog_slot = Rc::new(RefCell::new(catalog));
     let home_cards_slot = Rc::new(RefCell::new(home_cards));
     let curated_tabs_slot = Rc::new(RefCell::new(curated_tabs));
+    let ui_settings_slot = Rc::new(RefCell::new(ui_settings));
     let target_slot = Rc::new(RefCell::new(launch_cfg.target.clone()));
     let active_ctx: Rc<RefCell<Option<Rc<AppContext>>>> = Rc::new(RefCell::new(None));
 
@@ -141,6 +147,7 @@ fn main() -> glib::ExitCode {
         let catalog_slot = Rc::clone(&catalog_slot);
         let home_cards_slot = Rc::clone(&home_cards_slot);
         let curated_tabs_slot = Rc::clone(&curated_tabs_slot);
+        let ui_settings_slot = Rc::clone(&ui_settings_slot);
         let target_slot = Rc::clone(&target_slot);
         let active_ctx = Rc::clone(&active_ctx);
         let perf_trace_enabled = launch_cfg.perf_trace;
@@ -164,10 +171,12 @@ fn main() -> glib::ExitCode {
             let initial_catalog = catalog_slot.borrow_mut().take();
             let initial_cards = std::mem::take(&mut *home_cards_slot.borrow_mut());
             let initial_tabs = std::mem::take(&mut *curated_tabs_slot.borrow_mut());
+            let initial_settings = ui_settings_slot.borrow().clone();
 
             let ctx = AppContext::new(
                 paths.clone(),
                 gpu_decision.clone(),
+                initial_settings,
                 initial_catalog,
                 initial_cards,
                 initial_tabs,

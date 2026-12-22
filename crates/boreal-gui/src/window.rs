@@ -1,17 +1,21 @@
-//! Adaptive `adw::NavigationSplitView` Application Shell:
-//! - Left `gtk4::ListBox` Navigation Rail with Progressive Disclosure (`Standard <-> Power`)
-//!   + Quick Actions (`Sideload File`, `System Doctor`, `Fix-It Assistant`)
-//! - Top `adw::HeaderBar` with Sidebar toggle (`F9`), dynamic Back button (`Alt+←`),
-//!   clamped live 16 ms debounced `SearchEntry` (`Ctrl+K`, `Esc`), Mode toggle (`Ctrl+Shift+D`),
-//!   Refresh/Sync (`Ctrl+R`), and Activity Queue toggle (`Ctrl+Shift+Q`)
-//! - Right `adw::NavigationView` stack + persistent collapsible bottom Steam-Style
-//!   Activity Queue Bar expanding into job list + `[>_ Live Console]` `gtk4::TextView`
-//! - Global `gtk4::ShortcutController` (`Ctrl+K`, `Ctrl+Shift+D`, `Ctrl+Shift+Q`, `Ctrl+R`,
-//!   `F9`, `Alt+←`, `Alt+1`..`Alt+7`).
+//! Complete Desktop Application Shell for Boreal (Jrixalo Design System v2.0.1):
+//! - Left `gtk4::ListBox` Navigation Rail with custom Boreal Aurora vector emblem, live `STD`/`DEV`
+//!   mode badge, custom `boreal-*-symbolic` icons, and `TOOLS` section (`Sideload Package…`,
+//!   `Software Sources`, `System Doctor`, `Fix-It Assistant`)
+//! - Top `adw::HeaderBar` with Sidebar toggle (`F9`), linked `[ < | > ]` **Back & Forward**
+//!   navigation history buttons (`Alt+←` / `Alt+→`), dynamic Context Breadcrumb chip, clamped
+//!   16 ms debounced `SearchEntry` (`Ctrl+K`, `Esc`), Catalog Sync (`Ctrl+R`), Mode toggle
+//!   (`Ctrl+Shift+D`), and **Primary Application Menu (`☰`, `F10`)** with inline Theme Switcher
+//!   (`Auto` / `Light` / `Dark`) + standard actions (`Preferences`, `Shortcuts`, `About`, `Quit`)
+//! - Multi-segment Desktop **Status & Telemetry Bar** (live LED dot, job progress, Pause/Cancel,
+//!   collapsible Activity & Live Console drawer `Ctrl+Shift+Q`, live Catalog counts, active
+//!   backends shortcut, and one-click Theme cycle)
+//! - Full `gio::SimpleAction` integration & global `gtk4::ShortcutController`.
 
 use crate::perf::LaunchTarget;
-use crate::state::{ActivityUiHandles, AppContext, NavPage, ViewMode};
+use crate::state::{ActivityUiHandles, AppContext, NavPage, UiColorScheme, ViewMode};
 use crate::views::detail::open_app_detail;
+use crate::views::dialogs::{open_about_dialog, open_preferences_dialog, open_shortcuts_dialog};
 use crate::views::explore::{build_explore_page, build_search_results_page};
 use crate::views::fixit::{
     FixItCallbacks, FixItScenario, open_fixit_dialog, open_fixit_hub_dialog,
@@ -28,14 +32,23 @@ use crate::views::tx_dialog::{
 use crate::views::updates::build_updates_page;
 use crate::views::widgets::jx_section_overline;
 use boreal_core::SearchFilters;
+use gtk4::gio;
 use gtk4::glib;
 use gtk4::prelude::*;
 use libadwaita as adw;
 use libadwaita::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
+
+/// Popped navigation destination remembered for the HeaderBar Forward (`>`) button (`Alt+→`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ForwardEntry {
+    AppDetail(String),
+    Search(String),
+}
 
 /// Build and wire the main `adw::ApplicationWindow` (ready for immediate Frame-1 presentation).
 pub fn build_main_window(
@@ -47,8 +60,9 @@ pub fn build_main_window(
     let window = adw::ApplicationWindow::builder()
         .application(app)
         .title("Boreal")
-        .default_width(1260)
-        .default_height(820)
+        .icon_name("dev.boreal.Store")
+        .default_width(1280)
+        .default_height(840)
         .width_request(360)
         .height_request(480)
         .build();
@@ -56,42 +70,15 @@ pub fn build_main_window(
     ctx.set_window(&window);
 
     let split_view = adw::NavigationSplitView::builder()
-        .min_sidebar_width(220.0)
-        .max_sidebar_width(270.0)
+        .min_sidebar_width(228.0)
+        .max_sidebar_width(276.0)
         .sidebar_width_fraction(0.22)
         .show_content(true)
         .build();
 
     let narrow_mode = Rc::new(Cell::new(false));
     let user_collapsed = Rc::new(Cell::new(false));
-
-    // Adaptive breakpoint: auto-collapse sidebar below 780sp (tiling/handheld friendly)
-    // while preserving the user's wide-window sidebar toggle without trapping them in collapsed mode.
-    let bp = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
-        adw::BreakpointConditionLengthType::MaxWidth,
-        780.0,
-        adw::LengthUnit::Sp,
-    ));
-    {
-        let sv = split_view.clone();
-        let narrow = Rc::clone(&narrow_mode);
-        bp.connect_apply(move |_| {
-            narrow.set(true);
-            sv.set_collapsed(true);
-            sv.set_show_content(true);
-        });
-    }
-    {
-        let sv = split_view.clone();
-        let narrow = Rc::clone(&narrow_mode);
-        let u_col = Rc::clone(&user_collapsed);
-        bp.connect_unapply(move |_| {
-            narrow.set(false);
-            sv.set_collapsed(u_col.get());
-            sv.set_show_content(true);
-        });
-    }
-    window.add_breakpoint(bp);
+    let initial_power = ctx.is_power_mode();
 
     // ==================== Left Navigation Rail ====================
     let sidebar_toolbar = adw::ToolbarView::new();
@@ -108,10 +95,11 @@ pub fn build_main_window(
     let brand_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
         .spacing(8)
+        .valign(gtk4::Align::Center)
         .build();
     let brand_icon = gtk4::Image::builder()
-        .icon_name("system-software-install-symbolic")
-        .css_classes(["accent"])
+        .icon_name("dev.boreal.Store")
+        .pixel_size(24)
         .build();
     brand_box.append(&brand_icon);
     brand_box.append(
@@ -120,6 +108,19 @@ pub fn build_main_window(
             .css_classes(["title-4"])
             .build(),
     );
+    let brand_mode_pill = gtk4::Label::builder()
+        .label(if initial_power { "DEV" } else { "STD" })
+        .valign(gtk4::Align::Center)
+        .css_classes([
+            "boreal-pill",
+            if initial_power {
+                "pill-accent"
+            } else {
+                "pill-muted"
+            },
+        ])
+        .build();
+    brand_box.append(&brand_mode_pill);
     sidebar_hdr.set_title_widget(Some(&brand_box));
     sidebar_toolbar.add_top_bar(&sidebar_hdr);
 
@@ -182,7 +183,7 @@ pub fn build_main_window(
 
         let row = gtk4::ListBoxRow::builder()
             .child(&row_box)
-            .visible(!page.is_power_only())
+            .visible(!page.is_power_only() || initial_power)
             .build();
         row.set_accessible_role(gtk4::AccessibleRole::ListItem);
         row.update_property(&[gtk4::accessible::Property::Label(page.title())]);
@@ -197,7 +198,7 @@ pub fn build_main_window(
         .build();
     sidebar_vbox.append(&nav_scroll);
 
-    // Quick Actions Footer in Left Rail (Sideload File, System Doctor, Fix-It Assistant)
+    // Quick Tools Footer in Left Rail
     sidebar_vbox.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
     let quick_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
@@ -213,62 +214,40 @@ pub fn build_main_window(
     tools_overline.set_margin_bottom(4);
     quick_box.append(&tools_overline);
 
-    let sideload_btn = gtk4::Button::builder().css_classes(["flat"]).build();
-    let sl_inner = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Horizontal)
-        .spacing(8)
-        .build();
-    sl_inner.append(&gtk4::Image::from_icon_name("list-add-symbolic"));
-    sl_inner.append(
-        &gtk4::Label::builder()
-            .label("Sideload File")
-            .xalign(0.0)
-            .build(),
+    let sideload_btn = build_rail_tool_button(
+        "boreal-sideload-symbolic",
+        "Sideload Package…",
+        "Inspect and sideload a local RPM, AppImage, or Flatpak file (Ctrl+O)",
     );
-    sideload_btn.set_child(Some(&sl_inner));
-    sideload_btn.update_property(&[gtk4::accessible::Property::Label(
-        "Inspect and sideload a local RPM, AppImage, or Flatpak file",
-    )]);
     {
         let ctx_s = Rc::clone(ctx);
         sideload_btn.connect_clicked(move |_| prompt_sideload_file(&ctx_s));
     }
     quick_box.append(&sideload_btn);
 
-    let doctor_btn = gtk4::Button::builder().css_classes(["flat"]).build();
-    let doc_inner = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Horizontal)
-        .spacing(8)
-        .build();
-    doc_inner.append(&gtk4::Image::from_icon_name("emblem-system-symbolic"));
-    doc_inner.append(
-        &gtk4::Label::builder()
-            .label("System Doctor")
-            .xalign(0.0)
-            .build(),
+    let sources_btn = build_rail_tool_button(
+        "boreal-repo-symbolic",
+        "Software Sources",
+        "Manage Flatpak remotes and Fedora DNF5 repositories (Ctrl+,)",
     );
-    doctor_btn.set_child(Some(&doc_inner));
-    doctor_btn.update_property(&[gtk4::accessible::Property::Label(
-        "Open System Doctor diagnostics and storage health",
-    )]);
+    {
+        let ctx_src = Rc::clone(ctx);
+        sources_btn.connect_clicked(move |_| open_preferences_dialog(&ctx_src, Some("sources")));
+    }
+    quick_box.append(&sources_btn);
+
+    let doctor_btn = build_rail_tool_button(
+        "boreal-doctor-symbolic",
+        "System Doctor",
+        "Open System Doctor diagnostics, storage health, and store coexistence",
+    );
     quick_box.append(&doctor_btn);
 
-    let fixit_btn = gtk4::Button::builder().css_classes(["flat"]).build();
-    let fx_inner = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Horizontal)
-        .spacing(8)
-        .build();
-    fx_inner.append(&gtk4::Image::from_icon_name("dialog-information-symbolic"));
-    fx_inner.append(
-        &gtk4::Label::builder()
-            .label("Fix-It Assistant")
-            .xalign(0.0)
-            .build(),
-    );
-    fixit_btn.set_child(Some(&fx_inner));
-    fixit_btn.update_property(&[gtk4::accessible::Property::Label(
+    let fixit_btn = build_rail_tool_button(
+        "boreal-fixit-symbolic",
+        "Fix-It Assistant",
         "Open actionable Fedora Fix-It recovery workflows",
-    )]);
+    );
     {
         let ctx_f = Rc::clone(ctx);
         fixit_btn.connect_clicked(move |_| open_fixit_hub_dialog(&ctx_f));
@@ -285,13 +264,13 @@ pub fn build_main_window(
         .build();
     split_view.set_sidebar(Some(&sidebar_nav_page));
 
-    // ==================== Right Content HeaderBar & Canvas ====================
+    // ==================== Right Content HeaderBar & Chrome ====================
     let content_toolbar = adw::ToolbarView::new();
     let header_bar = adw::HeaderBar::new();
 
     // Sidebar Toggle Button (F9)
     let sidebar_toggle_btn = gtk4::Button::builder()
-        .icon_name("sidebar-show-symbolic")
+        .icon_name("boreal-sidebar-symbolic")
         .tooltip_text("Toggle Navigation Sidebar (F9)")
         .build();
     sidebar_toggle_btn.update_property(&[gtk4::accessible::Property::Label(
@@ -299,33 +278,45 @@ pub fn build_main_window(
     )]);
     header_bar.pack_start(&sidebar_toggle_btn);
 
-    // Explicit HeaderBar Back Button (Alt+←), visible whenever NavigationView stack depth > 1
-    let back_btn = gtk4::Button::builder()
-        .icon_name("go-previous-symbolic")
-        .tooltip_text("Back (Alt+←)")
-        .visible(false)
+    // Linked [ < | > ] Back & Forward Navigation Cluster (Alt+← / Alt+→)
+    let nav_history_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(0)
+        .css_classes(["linked"])
         .build();
-    back_btn.update_property(&[gtk4::accessible::Property::Label("Go back")]);
-    header_bar.pack_start(&back_btn);
 
-    {
-        let nav_stack = ctx.nav_view.navigation_stack();
-        back_btn.set_visible(nav_stack.n_items() > 1);
-        let back_c = back_btn.clone();
-        nav_stack.connect_items_changed(move |model, _, _, _| {
-            back_c.set_visible(model.n_items() > 1);
-        });
-    }
-    {
-        let nav = ctx.nav_view.clone();
-        back_btn.connect_clicked(move |_| {
-            nav.pop();
-        });
-    }
+    let back_btn = gtk4::Button::builder()
+        .icon_name("boreal-back-symbolic")
+        .tooltip_text("Back (Alt+←)")
+        .sensitive(false)
+        .build();
+    back_btn.update_property(&[gtk4::accessible::Property::Label("Navigate back")]);
+
+    let forward_btn = gtk4::Button::builder()
+        .icon_name("boreal-forward-symbolic")
+        .tooltip_text("Forward (Alt+→)")
+        .sensitive(false)
+        .build();
+    forward_btn.update_property(&[gtk4::accessible::Property::Label("Navigate forward")]);
+
+    nav_history_box.append(&back_btn);
+    nav_history_box.append(&forward_btn);
+    header_bar.pack_start(&nav_history_box);
+
+    // Dynamic Context Breadcrumb chip (shows sub-page context when stack depth > 1 on wide windows)
+    let breadcrumb_lbl = gtk4::Label::builder()
+        .label("")
+        .visible(false)
+        .valign(gtk4::Align::Center)
+        .ellipsize(gtk4::pango::EllipsizeMode::End)
+        .max_width_chars(18)
+        .css_classes(["jx-breadcrumb"])
+        .build();
+    header_bar.pack_start(&breadcrumb_lbl);
 
     // Clamped Live SearchEntry (Ctrl+K, 16 ms debounce + generation-guarded background search)
     let search_entry = gtk4::SearchEntry::builder()
-        .placeholder_text("Search apps, CLI tools (rg, ffmpeg), or cve:… (Ctrl+K)")
+        .placeholder_text("Search apps, CLI binaries (rg, ffmpeg), or cve:… (Ctrl+K)")
         .hexpand(true)
         .width_chars(18)
         .build();
@@ -339,28 +330,28 @@ pub fn build_main_window(
         .build();
     header_bar.set_title_widget(Some(&search_clamp));
 
-    // Activity Queue Toggle Pill (Ctrl+Shift+Q)
-    let activity_pill_label = gtk4::Label::new(Some("Activity"));
-    let activity_pill_inner = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Horizontal)
-        .spacing(4)
+    // Primary Application Hamburger Menu (☰, F10) — packed first at end so it sits rightmost!
+    let (primary_menu_btn, sync_theme_buttons) = build_primary_menu_button(ctx);
+    header_bar.pack_end(&primary_menu_btn);
+
+    // Standard <-> Power/Developer Mode Toggle (Ctrl+Shift+D)
+    let mode_btn_content = adw::ButtonContent::builder()
+        .icon_name("boreal-terminal-symbolic")
+        .label(if initial_power { "Power" } else { "Standard" })
         .build();
-    activity_pill_inner.append(&gtk4::Image::from_icon_name(
-        "emblem-synchronizing-symbolic",
-    ));
-    activity_pill_inner.append(&activity_pill_label);
-    let activity_toggle_btn = gtk4::ToggleButton::builder()
-        .child(&activity_pill_inner)
-        .tooltip_text("Toggle Activity Queue & Live Console (Ctrl+Shift+Q)")
+    let mode_toggle_btn = gtk4::ToggleButton::builder()
+        .active(initial_power)
+        .child(&mode_btn_content)
+        .tooltip_text("Switch between Standard Mode and Power & Developer Mode (Ctrl+Shift+D)")
         .build();
-    activity_toggle_btn.update_property(&[gtk4::accessible::Property::Label(
-        "Toggle activity queue and live console",
+    mode_toggle_btn.update_property(&[gtk4::accessible::Property::Label(
+        "Toggle Power and Developer Mode",
     )]);
-    header_bar.pack_end(&activity_toggle_btn);
+    header_bar.pack_end(&mode_toggle_btn);
 
     // Refresh / Sync Catalog Button (Ctrl+R)
     let sync_btn = gtk4::Button::builder()
-        .icon_name("view-refresh-symbolic")
+        .icon_name("boreal-sync-symbolic")
         .tooltip_text("Sync Software Catalog (Ctrl+R)")
         .build();
     sync_btn.update_property(&[gtk4::accessible::Property::Label(
@@ -372,32 +363,59 @@ pub fn build_main_window(
     }
     header_bar.pack_end(&sync_btn);
 
-    // Standard <-> Power/Developer Mode Toggle (Ctrl+Shift+D)
-    let mode_toggle_btn = gtk4::ToggleButton::builder()
-        .label("Standard")
-        .tooltip_text("Switch between Standard Mode and Power/Developer Mode (Ctrl+Shift+D)")
-        .build();
-    mode_toggle_btn.update_property(&[gtk4::accessible::Property::Label(
-        "Toggle Power and Developer Mode",
-    )]);
-    header_bar.pack_end(&mode_toggle_btn);
-
     content_toolbar.add_top_bar(&header_bar);
 
-    // ==================== Steam-Style Collapsible Activity Queue Footer ====================
-    let (activity_container, activity_handles) =
-        build_activity_queue_footer(ctx, &activity_pill_label, &activity_toggle_btn);
+    // ==================== Desktop Status & Telemetry Bar + Activity Drawer ====================
+    let (status_container, activity_toggle_btn, status_telemetry_strip, activity_handles) =
+        build_status_bar_and_drawer(ctx);
     *ctx.activity_ui.borrow_mut() = Some(activity_handles);
     ctx.sync_activity_ui();
 
-    // Center Stack: NavigationView + persistent bottom Activity Queue bar inside ToastOverlay
+    // Adaptive breakpoint (< 780sp): collapse sidebar AND hide secondary right-hand status pills
+    // so narrow 360px windows stay clean and unclipped.
+    let bp = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+        adw::BreakpointConditionLengthType::MaxWidth,
+        780.0,
+        adw::LengthUnit::Sp,
+    ));
+    {
+        let sv = split_view.clone();
+        let narrow = Rc::clone(&narrow_mode);
+        let strip = status_telemetry_strip.clone();
+        let crumb = breadcrumb_lbl.clone();
+        bp.connect_apply(move |_| {
+            narrow.set(true);
+            sv.set_collapsed(true);
+            sv.set_show_content(true);
+            strip.set_visible(false);
+            crumb.set_visible(false);
+        });
+    }
+    {
+        let sv = split_view.clone();
+        let narrow = Rc::clone(&narrow_mode);
+        let u_col = Rc::clone(&user_collapsed);
+        let strip = status_telemetry_strip.clone();
+        let crumb = breadcrumb_lbl.clone();
+        let nav_c = ctx.nav_view.clone();
+        bp.connect_unapply(move |_| {
+            narrow.set(false);
+            sv.set_collapsed(u_col.get());
+            sv.set_show_content(true);
+            strip.set_visible(true);
+            crumb.set_visible(nav_c.navigation_stack().n_items() > 1);
+        });
+    }
+    window.add_breakpoint(bp);
+
+    // Center Stack: NavigationView + persistent Desktop Status Bar inside ToastOverlay
     let main_vbox = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .vexpand(true)
         .build();
     ctx.nav_view.set_vexpand(true);
     main_vbox.append(&ctx.nav_view);
-    main_vbox.append(&activity_container);
+    main_vbox.append(&status_container);
     ctx.toast_overlay.set_child(Some(&main_vbox));
 
     content_toolbar.set_content(Some(&ctx.toast_overlay));
@@ -407,16 +425,128 @@ pub fn build_main_window(
         .child(&content_toolbar)
         .build();
     split_view.set_content(Some(&content_nav_page));
-
     window.set_content(Some(&split_view));
 
-    // ==================== Search Suppression & Navigation Helpers ====================
+    // ==================== Back / Forward History & Breadcrumb Tracking ====================
+    let forward_stack: Rc<RefCell<Vec<ForwardEntry>>> = Rc::new(RefCell::new(Vec::new()));
+    let navigating_forward = Rc::new(Cell::new(false));
+    let last_stack_depth = Rc::new(Cell::new(1u32));
+
+    let sync_history_buttons: Rc<dyn Fn()> = {
+        let nav = ctx.nav_view.clone();
+        let back_c = back_btn.clone();
+        let fwd_c = forward_btn.clone();
+        let fwd_stack = Rc::clone(&forward_stack);
+        let crumb = breadcrumb_lbl.clone();
+        let narrow = Rc::clone(&narrow_mode);
+
+        Rc::new(move || {
+            let depth = nav.navigation_stack().n_items();
+            back_c.set_sensitive(depth > 1);
+            fwd_c.set_sensitive(!fwd_stack.borrow().is_empty());
+
+            if depth > 1 && !narrow.get() {
+                if let Some(vis) = nav.visible_page() {
+                    crumb.set_label(&vis.title());
+                    crumb.set_visible(true);
+                }
+            } else {
+                crumb.set_visible(false);
+            }
+        })
+    };
+
+    {
+        let nav_stack = ctx.nav_view.navigation_stack();
+        let sync_h = Rc::clone(&sync_history_buttons);
+        let fwd_s = Rc::clone(&forward_stack);
+        let nav_fwd_flag = Rc::clone(&navigating_forward);
+        let last_depth = Rc::clone(&last_stack_depth);
+
+        nav_stack.connect_items_changed(move |model, _, _, _| {
+            let new_depth = model.n_items();
+            let prev_depth = last_depth.replace(new_depth);
+            // Pushing a brand-new page organically invalidates stale forward entries.
+            if new_depth > prev_depth && !nav_fwd_flag.get() {
+                fwd_s.borrow_mut().clear();
+            }
+            sync_h();
+        });
+    }
+
+    let go_back: Rc<dyn Fn()> = {
+        let nav = ctx.nav_view.clone();
+        let fwd_s = Rc::clone(&forward_stack);
+        let search_e = search_entry.clone();
+        let sync_h = Rc::clone(&sync_history_buttons);
+
+        Rc::new(move || {
+            if nav.navigation_stack().n_items() <= 1 {
+                return;
+            }
+            if let Some(vis) = nav.visible_page()
+                && let Some(tag) = vis.tag()
+            {
+                if let Some(app_id) = tag.strip_prefix("detail:") {
+                    fwd_s
+                        .borrow_mut()
+                        .push(ForwardEntry::AppDetail(app_id.to_string()));
+                } else if tag == "search" {
+                    let q = search_e.text().trim().to_string();
+                    if !q.is_empty() {
+                        fwd_s.borrow_mut().push(ForwardEntry::Search(q));
+                    }
+                }
+            }
+            nav.pop();
+            sync_h();
+        })
+    };
+
+    let go_forward: Rc<dyn Fn()> = {
+        let ctx_f = Rc::clone(ctx);
+        let fwd_s = Rc::clone(&forward_stack);
+        let nav_fwd_flag = Rc::clone(&navigating_forward);
+        let search_e = search_entry.clone();
+        let sync_h = Rc::clone(&sync_history_buttons);
+
+        Rc::new(move || {
+            let Some(entry) = fwd_s.borrow_mut().pop() else {
+                return;
+            };
+            nav_fwd_flag.set(true);
+            match entry {
+                ForwardEntry::AppDetail(app_id) => {
+                    open_app_detail(&ctx_f, &app_id);
+                }
+                ForwardEntry::Search(query) => {
+                    search_e.set_text(&query);
+                }
+            }
+            nav_fwd_flag.set(false);
+            sync_h();
+        })
+    };
+
+    {
+        let gb = Rc::clone(&go_back);
+        back_btn.connect_clicked(move |_| gb());
+    }
+    {
+        let gf = Rc::clone(&go_forward);
+        forward_btn.connect_clicked(move |_| gf());
+    }
+
+    // ==================== Navigation & Root Page Switching ====================
+    let current_nav = Rc::new(Cell::new(NavPage::Explore));
+    let nav_rows = Rc::new(nav_rows);
     let suppress_search = Rc::new(Cell::new(false));
+    let suppress_mode_toggle = Rc::new(Cell::new(false));
     let pending_search_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
 
-    let clear_search_silently: Rc<dyn Fn()> = {
+    let clear_search_silent: Rc<dyn Fn()> = {
         let ctx_cs = Rc::clone(ctx);
-        let entry_cs = search_entry.clone();
+        let search_cs = search_entry.clone();
         let suppress_cs = Rc::clone(&suppress_search);
         let timer_cs = Rc::clone(&pending_search_timer);
         Rc::new(move || {
@@ -424,16 +554,40 @@ pub fn build_main_window(
                 old_timer.remove();
             }
             ctx_cs.search_debounce.bump("");
-            if !entry_cs.text().is_empty() {
+            if !search_cs.text().is_empty() {
                 suppress_cs.set(true);
-                entry_cs.set_text("");
+                search_cs.set_text("");
                 suppress_cs.set(false);
             }
         })
     };
 
-    let current_nav = Rc::new(Cell::new(NavPage::Explore));
-    let nav_rows = Rc::new(nav_rows);
+    let ensure_power_mode: Rc<dyn Fn()> = {
+        let ctx_ep = Rc::clone(ctx);
+        let nav_rows_ep = Rc::clone(&nav_rows);
+        let mode_btn_ep = mode_toggle_btn.clone();
+        let mode_content_ep = mode_btn_content.clone();
+        let brand_pill_ep = brand_mode_pill.clone();
+        let suppress_ep = Rc::clone(&suppress_mode_toggle);
+        Rc::new(move || {
+            if ctx_ep.view_mode.get().is_power() && mode_btn_ep.is_active() {
+                return;
+            }
+            ctx_ep.view_mode.set(ViewMode::Power);
+            mode_content_ep.set_label(ViewMode::Power.label());
+            brand_pill_ep.set_label("DEV");
+            brand_pill_ep.remove_css_class("pill-muted");
+            brand_pill_ep.add_css_class("pill-accent");
+            for (&page, row) in nav_rows_ep.iter() {
+                if page.is_power_only() {
+                    row.set_visible(true);
+                }
+            }
+            suppress_ep.set(true);
+            mode_btn_ep.set_active(true);
+            suppress_ep.set(false);
+        })
+    };
 
     let navigate_to: Rc<dyn Fn(NavPage)> = {
         let ctx = Rc::clone(ctx);
@@ -441,10 +595,17 @@ pub fn build_main_window(
         let nav_rows = Rc::clone(&nav_rows);
         let nav_list = nav_list.clone();
         let split_view = split_view.clone();
-        let clear_search = Rc::clone(&clear_search_silently);
+        let clear_search = Rc::clone(&clear_search_silent);
+        let ensure_power = Rc::clone(&ensure_power_mode);
+        let fwd_s = Rc::clone(&forward_stack);
+        let sync_h = Rc::clone(&sync_history_buttons);
 
         Rc::new(move |page: NavPage| {
+            if page.is_power_only() && !ctx.is_power_mode() {
+                ensure_power();
+            }
             clear_search();
+            fwd_s.borrow_mut().clear();
             current_nav.set(page);
             if let Some(row) = nav_rows.get(&page)
                 && nav_list.selected_row().as_ref() != Some(row)
@@ -456,20 +617,22 @@ pub fn build_main_window(
             if split_view.is_collapsed() {
                 split_view.set_show_content(true);
             }
+            sync_h();
         })
     };
+    ctx.set_nav_page_handler(Rc::clone(&navigate_to));
 
-    // Mount Frame-0 Explore immediately (off-screen pages Installed, Updates, Storage, CLI,
-    // History, Blueprints are NEVER constructed before Frame-1 — strictly lazy on navigation!).
+    // Mount Frame-0 Explore immediately (off-screen pages remain strictly lazy!).
     {
         if let Some(row) = nav_rows.get(&NavPage::Explore) {
             nav_list.select_row(Some(row));
         }
         let explore_page = build_root_nav_page(ctx, NavPage::Explore);
         ctx.nav_view.replace(&[explore_page]);
+        sync_history_buttons();
     }
 
-    // Wire sidebar list selection (switching to a different root page)
+    // Wire sidebar list selection + clicking active row pops cleanly back to root
     {
         let nav_rows_c = Rc::clone(&nav_rows);
         let navigate_c = Rc::clone(&navigate_to);
@@ -486,30 +649,29 @@ pub fn build_main_window(
             }
         });
     }
-
-    // Clicking the already-selected sidebar row while deep inside a Detail or Search page
-    // pops cleanly back to that root page (and reveals content on collapsed narrow windows).
     {
-        let ctx_a = Rc::clone(ctx);
+        let ctx_act = Rc::clone(ctx);
         let nav_rows_a = Rc::clone(&nav_rows);
         let navigate_a = Rc::clone(&navigate_to);
         let current_a = Rc::clone(&current_nav);
-        let clear_search_a = Rc::clone(&clear_search_silently);
-        let search_a = search_entry.clone();
+        let clear_search_a = Rc::clone(&clear_search_silent);
         let split_a = split_view.clone();
         nav_list.connect_row_activated(move |_, row| {
             for (&page, candidate) in nav_rows_a.iter() {
                 if candidate == row {
-                    if current_a.get() == page {
-                        if ctx_a.nav_view.navigation_stack().n_items() > 1 {
-                            clear_search_a();
-                            if ctx_a.nav_view.find_page(page.as_id()).is_some() {
-                                ctx_a.nav_view.pop_to_tag(page.as_id());
-                            } else {
-                                navigate_a(page);
-                            }
-                        } else if !search_a.text().is_empty() {
-                            clear_search_a();
+                    if current_a.get() != page {
+                        navigate_a(page);
+                    } else {
+                        clear_search_a();
+                        let root_tag = page.as_id();
+                        let already_at_root = ctx_act.nav_view.navigation_stack().n_items() <= 1
+                            && ctx_act
+                                .nav_view
+                                .visible_page()
+                                .and_then(|p| p.tag())
+                                .is_some_and(|t| t == root_tag);
+                        if !already_at_root && !ctx_act.nav_view.pop_to_tag(root_tag) {
+                            navigate_a(page);
                         }
                         if split_a.is_collapsed() {
                             split_a.set_show_content(true);
@@ -527,18 +689,18 @@ pub fn build_main_window(
         doctor_btn.connect_clicked(move |_| navigate_c(NavPage::StorageHealth));
     }
 
-    // Wire Sidebar Toggle (F9 / HeaderBar button)
+    // Wire Sidebar Toggle (F9)
     let toggle_sidebar: Rc<dyn Fn()> = {
         let sv = split_view.clone();
+        let win_w = window.downgrade();
         let narrow = Rc::clone(&narrow_mode);
         let u_col = Rc::clone(&user_collapsed);
-        let win_weak = window.downgrade();
         Rc::new(move || {
-            let is_narrow = narrow.get()
-                || win_weak
-                    .upgrade()
-                    .is_some_and(|w| w.width() > 0 && w.width() < 780);
+            let is_narrow = narrow.get() || win_w.upgrade().is_some_and(|w| w.width() < 780);
             if is_narrow {
+                if !sv.is_collapsed() {
+                    sv.set_collapsed(true);
+                }
                 sv.set_show_content(!sv.shows_content());
             } else {
                 let next_collapsed = !sv.is_collapsed();
@@ -553,31 +715,6 @@ pub fn build_main_window(
         sidebar_toggle_btn.connect_clicked(move |_| ts());
     }
 
-    // Helper to enter Power Mode directly without a redundant root re-render (used by Alt+4/6/7 & Blueprints)
-    let suppress_mode_toggle = Rc::new(Cell::new(false));
-    let ensure_power_mode: Rc<dyn Fn()> = {
-        let ctx_ep = Rc::clone(ctx);
-        let nav_rows_ep = Rc::clone(&nav_rows);
-        let mode_btn_ep = mode_toggle_btn.clone();
-        let suppress_ep = Rc::clone(&suppress_mode_toggle);
-        Rc::new(move || {
-            if ctx_ep.is_power_mode() {
-                return;
-            }
-            ctx_ep.view_mode.set(ViewMode::Power);
-            suppress_ep.set(true);
-            mode_btn_ep.set_active(true);
-            mode_btn_ep.set_label(ViewMode::Power.label());
-            suppress_ep.set(false);
-            for (&page, row) in nav_rows_ep.iter() {
-                if page.is_power_only() {
-                    row.set_visible(true);
-                }
-            }
-            ctx_ep.toast("Switched to Power Mode");
-        })
-    };
-
     // Wire Standard <-> Power/Developer Mode Toggle (Ctrl+Shift+D)
     {
         let ctx_m = Rc::clone(ctx);
@@ -586,6 +723,10 @@ pub fn build_main_window(
         let navigate_m = Rc::clone(&navigate_to);
         let current_m = Rc::clone(&current_nav);
         let suppress_m = Rc::clone(&suppress_mode_toggle);
+        let mode_content_m = mode_btn_content.clone();
+        let brand_pill_m = brand_mode_pill.clone();
+        let win_weak_m = window.downgrade();
+
         mode_toggle_btn.connect_toggled(move |btn| {
             if suppress_m.get() {
                 return;
@@ -597,7 +738,24 @@ pub fn build_main_window(
                 cur
             };
             ctx_m.view_mode.set(next_mode);
-            btn.set_label(next_mode.label());
+            mode_content_m.set_label(next_mode.label());
+
+            if next_mode.is_power() {
+                brand_pill_m.set_label("DEV");
+                brand_pill_m.remove_css_class("pill-muted");
+                brand_pill_m.add_css_class("pill-accent");
+            } else {
+                brand_pill_m.set_label("STD");
+                brand_pill_m.remove_css_class("pill-accent");
+                brand_pill_m.add_css_class("pill-muted");
+            }
+
+            if let Some(win) = win_weak_m.upgrade()
+                && let Some(act) = win.lookup_action("power-mode")
+                && let Ok(sa) = act.downcast::<gio::SimpleAction>()
+            {
+                sa.set_state(&next_mode.is_power().to_variant());
+            }
 
             for (&page, row) in nav_rows_m.iter() {
                 if page.is_power_only() {
@@ -614,11 +772,8 @@ pub fn build_main_window(
             };
 
             if depth <= 1 {
-                // At root: switch away from power-only page if needed, or re-render root cleanly.
                 navigate_m(target_root);
             } else {
-                // Viewing a pushed Search or Detail page: preserve the visible page stack while
-                // refreshing the underlying root page for the new ViewMode.
                 current_m.set(target_root);
                 if let Some(row) = nav_rows_m.get(&target_root)
                     && nav_list_m.selected_row().as_ref() != Some(row)
@@ -646,6 +801,8 @@ pub fn build_main_window(
         let ctx_s = Rc::clone(ctx);
         let pending_timer = Rc::clone(&pending_search_timer);
         let suppress_c = Rc::clone(&suppress_search);
+        let sync_h = Rc::clone(&sync_history_buttons);
+
         search_entry.connect_search_changed(move |entry| {
             if suppress_c.get() {
                 return;
@@ -672,6 +829,7 @@ pub fn build_main_window(
 
             let ctx_fire = Rc::clone(&ctx_s);
             let timer_slot = Rc::clone(&pending_timer);
+            let sync_done = Rc::clone(&sync_h);
             let delay = Duration::from_millis(ctx_s.search_debounce.debounce_ms());
             let source_id = glib::timeout_add_local_once(delay, move || {
                 *timer_slot.borrow_mut() = None;
@@ -719,6 +877,7 @@ pub fn build_main_window(
                             .build();
                         ctx_res.nav_view.push(&page);
                     }
+                    sync_done();
                 });
             });
             *pending_timer.borrow_mut() = Some(source_id);
@@ -738,7 +897,19 @@ pub fn build_main_window(
         });
     }
 
-    // ==================== Global Keyboard Shortcuts ====================
+    // ==================== Standard Gio Actions & Global Keyboard Shortcuts ====================
+    install_window_actions(
+        app,
+        &window,
+        ctx,
+        &mode_toggle_btn,
+        &activity_toggle_btn,
+        &toggle_sidebar,
+        &go_back,
+        &go_forward,
+        &sync_theme_buttons,
+    );
+
     install_global_shortcuts(
         &window,
         ctx,
@@ -746,6 +917,8 @@ pub fn build_main_window(
         &mode_toggle_btn,
         &activity_toggle_btn,
         &toggle_sidebar,
+        &go_back,
+        &go_forward,
         &ensure_power_mode,
         &navigate_to,
     );
@@ -819,169 +992,343 @@ pub fn build_main_window(
     window
 }
 
-/// Automated full-app QA walkthrough exercised under `G_DEBUG=fatal-warnings` on live Wayland.
-fn schedule_smoke_audit_walkthrough(
+fn build_rail_tool_button(icon_name: &str, label: &str, a11y: &str) -> gtk4::Button {
+    let inner = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(10)
+        .build();
+    inner.append(&gtk4::Image::from_icon_name(icon_name));
+    inner.append(&gtk4::Label::builder().label(label).xalign(0.0).build());
+
+    let btn = gtk4::Button::builder()
+        .child(&inner)
+        .tooltip_text(a11y)
+        .css_classes(["flat"])
+        .build();
+    btn.update_property(&[gtk4::accessible::Property::Label(a11y)]);
+    btn
+}
+
+/// Build the primary Hamburger Application Menu (`☰`, `F10`) featuring an inline Theme Switcher
+/// (`System` / `Light` / `Dark`) widget at the top and standard desktop actions below.
+fn build_primary_menu_button(
+    ctx: &Rc<AppContext>,
+) -> (gtk4::MenuButton, Rc<dyn Fn(UiColorScheme)>) {
+    let menu_root = gio::Menu::new();
+
+    // Custom top section hosting our inline Theme Switcher child widget (`custom = "theme"`).
+    let sec_theme = gio::Menu::new();
+    let theme_item = gio::MenuItem::new(None, None);
+    theme_item.set_attribute_value("custom", Some(&"theme".to_variant()));
+    sec_theme.append_item(&theme_item);
+    menu_root.append_section(None, &sec_theme);
+
+    let sec_ops = gio::Menu::new();
+    sec_ops.append(Some("Sideload Package File…"), Some("win.sideload"));
+    sec_ops.append(Some("Sync Software Catalog"), Some("win.sync-catalog"));
+    sec_ops.append(Some("Software Sources…"), Some("win.sources"));
+    sec_ops.append(Some("Fix-It Recovery Assistant…"), Some("win.fixit-hub"));
+    menu_root.append_section(None, &sec_ops);
+
+    let sec_view = gio::Menu::new();
+    sec_view.append(Some("Power & Developer Mode"), Some("win.power-mode"));
+    sec_view.append(Some("Activity & Live Console"), Some("win.activity-drawer"));
+    menu_root.append_section(None, &sec_view);
+
+    let sec_app = gio::Menu::new();
+    sec_app.append(Some("Preferences"), Some("win.preferences"));
+    sec_app.append(Some("Keyboard Shortcuts"), Some("win.shortcuts"));
+    sec_app.append(Some("About Boreal"), Some("win.about"));
+    sec_app.append(Some("Quit"), Some("app.quit"));
+    menu_root.append_section(None, &sec_app);
+
+    let popover = gtk4::PopoverMenu::from_model(Some(&menu_root));
+    popover.add_css_class("jx");
+
+    // Inline Theme Switcher row: [ Auto | Light | Dark ]
+    let switcher_outer = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(6)
+        .margin_top(6)
+        .margin_bottom(4)
+        .margin_start(8)
+        .margin_end(8)
+        .build();
+    let switcher_lbl = jx_section_overline("APPEARANCE");
+    switcher_outer.append(&switcher_lbl);
+
+    let seg_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(4)
+        .homogeneous(true)
+        .css_classes(["jx-theme-switcher"])
+        .build();
+
+    let cur_scheme = ctx.ui_settings.borrow().color_scheme;
+    let btn_sys = make_inline_theme_btn(
+        "boreal-theme-auto-symbolic",
+        "Auto",
+        "Follow desktop appearance",
+        cur_scheme == UiColorScheme::System,
+    );
+    let btn_light = make_inline_theme_btn(
+        "boreal-sun-symbolic",
+        "Light",
+        "Warm Paper light theme",
+        cur_scheme == UiColorScheme::Light,
+    );
+    let btn_dark = make_inline_theme_btn(
+        "boreal-moon-symbolic",
+        "Dark",
+        "Frosted Espresso dark theme",
+        cur_scheme == UiColorScheme::Dark,
+    );
+    btn_light.set_group(Some(&btn_sys));
+    btn_dark.set_group(Some(&btn_sys));
+
+    seg_box.append(&btn_sys);
+    seg_box.append(&btn_light);
+    seg_box.append(&btn_dark);
+    switcher_outer.append(&seg_box);
+    popover.add_child(&switcher_outer, "theme");
+
+    let suppress_theme_btn = Rc::new(Cell::new(false));
+    for (btn, scheme) in [
+        (&btn_sys, UiColorScheme::System),
+        (&btn_light, UiColorScheme::Light),
+        (&btn_dark, UiColorScheme::Dark),
+    ] {
+        let ctx_c = Rc::clone(ctx);
+        let sup = Rc::clone(&suppress_theme_btn);
+        btn.connect_toggled(move |b| {
+            if !sup.get() && b.is_active() {
+                ctx_c.set_color_scheme(scheme);
+            }
+        });
+    }
+
+    let sync_theme_buttons: Rc<dyn Fn(UiColorScheme)> = {
+        let b_sys = btn_sys.downgrade();
+        let b_light = btn_light.downgrade();
+        let b_dark = btn_dark.downgrade();
+        let sup = Rc::clone(&suppress_theme_btn);
+        Rc::new(move |scheme| {
+            sup.set(true);
+            match scheme {
+                UiColorScheme::System => {
+                    if let Some(b) = b_sys.upgrade() {
+                        b.set_active(true);
+                    }
+                }
+                UiColorScheme::Light => {
+                    if let Some(b) = b_light.upgrade() {
+                        b.set_active(true);
+                    }
+                }
+                UiColorScheme::Dark => {
+                    if let Some(b) = b_dark.upgrade() {
+                        b.set_active(true);
+                    }
+                }
+            }
+            sup.set(false);
+        })
+    };
+
+    let menu_btn = gtk4::MenuButton::builder()
+        .icon_name("boreal-menu-symbolic")
+        .popover(&popover)
+        .primary(true)
+        .tooltip_text("Main Application Menu (F10)")
+        .build();
+    menu_btn.update_property(&[gtk4::accessible::Property::Label("Main application menu")]);
+
+    (menu_btn, sync_theme_buttons)
+}
+
+fn make_inline_theme_btn(
+    icon_name: &str,
+    label: &str,
+    tooltip: &str,
+    active: bool,
+) -> gtk4::ToggleButton {
+    let row = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(4)
+        .halign(gtk4::Align::Center)
+        .build();
+    row.append(&gtk4::Image::from_icon_name(icon_name));
+    row.append(&gtk4::Label::new(Some(label)));
+
+    let btn = gtk4::ToggleButton::builder()
+        .child(&row)
+        .active(active)
+        .tooltip_text(tooltip)
+        .css_classes(["jx-theme-btn"])
+        .build();
+    btn.update_property(&[gtk4::accessible::Property::Label(tooltip)]);
+    btn
+}
+
+#[allow(clippy::too_many_arguments)]
+fn install_window_actions(
+    app: &adw::Application,
     window: &adw::ApplicationWindow,
     ctx: &Rc<AppContext>,
-    navigate_to: &Rc<dyn Fn(NavPage)>,
     mode_toggle_btn: &gtk4::ToggleButton,
     activity_toggle_btn: &gtk4::ToggleButton,
-    search_entry: &gtk4::SearchEntry,
+    toggle_sidebar: &Rc<dyn Fn()>,
+    go_back: &Rc<dyn Fn()>,
+    go_forward: &Rc<dyn Fn()>,
+    sync_theme_buttons: &Rc<dyn Fn(UiColorScheme)>,
 ) {
-    let win_weak = window.downgrade();
-    let ctx_a = Rc::clone(ctx);
-    let nav_a = Rc::clone(navigate_to);
-    let mode_a = mode_toggle_btn.clone();
-    let act_a = activity_toggle_btn.clone();
-    let search_a = search_entry.clone();
-    let step = Rc::new(Cell::new(0u32));
+    // app.quit (Ctrl+Q)
+    if app.lookup_action("quit").is_none() {
+        let quit_action = gio::SimpleAction::new("quit", None);
+        let win_w = window.downgrade();
+        quit_action.connect_activate(move |_, _| {
+            if let Some(w) = win_w.upgrade() {
+                w.close();
+            }
+        });
+        app.add_action(&quit_action);
+        app.set_accels_for_action("app.quit", &["<Control>q"]);
+    }
 
-    glib::timeout_add_local(Duration::from_millis(140), move || {
-        let Some(win) = win_weak.upgrade() else {
-            return glib::ControlFlow::Break;
-        };
-        let s = step.get();
-        step.set(s + 1);
-        match s {
-            0 => {
-                // Verify Light & Dark live JX theme switching
-                adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceLight);
-                ctx_a.toast("Audit: Light & <Special> Theme");
+    // win.sideload (Ctrl+O)
+    {
+        let act = gio::SimpleAction::new("sideload", None);
+        let ctx_c = Rc::clone(ctx);
+        act.connect_activate(move |_, _| prompt_sideload_file(&ctx_c));
+        window.add_action(&act);
+        app.set_accels_for_action("win.sideload", &["<Control>o"]);
+    }
+
+    // win.sync-catalog (Ctrl+R)
+    {
+        let act = gio::SimpleAction::new("sync-catalog", None);
+        let ctx_c = Rc::clone(ctx);
+        act.connect_activate(move |_, _| ctx_c.trigger_catalog_sync());
+        window.add_action(&act);
+    }
+
+    // win.preferences (Ctrl+,)
+    {
+        let act = gio::SimpleAction::new("preferences", None);
+        let ctx_c = Rc::clone(ctx);
+        act.connect_activate(move |_, _| open_preferences_dialog(&ctx_c, None));
+        window.add_action(&act);
+        app.set_accels_for_action("win.preferences", &["<Control>comma"]);
+    }
+
+    // win.sources
+    {
+        let act = gio::SimpleAction::new("sources", None);
+        let ctx_c = Rc::clone(ctx);
+        act.connect_activate(move |_, _| open_preferences_dialog(&ctx_c, Some("sources")));
+        window.add_action(&act);
+    }
+
+    // win.shortcuts (Ctrl+? / Ctrl+/)
+    {
+        let act = gio::SimpleAction::new("shortcuts", None);
+        let ctx_c = Rc::clone(ctx);
+        act.connect_activate(move |_, _| open_shortcuts_dialog(&ctx_c));
+        window.add_action(&act);
+        app.set_accels_for_action(
+            "win.shortcuts",
+            &[
+                "<Control>question",
+                "<Control><Shift>question",
+                "<Control>slash",
+            ],
+        );
+    }
+
+    // win.about
+    {
+        let act = gio::SimpleAction::new("about", None);
+        let ctx_c = Rc::clone(ctx);
+        act.connect_activate(move |_, _| open_about_dialog(&ctx_c));
+        window.add_action(&act);
+    }
+
+    // win.fixit-hub
+    {
+        let act = gio::SimpleAction::new("fixit-hub", None);
+        let ctx_c = Rc::clone(ctx);
+        act.connect_activate(move |_, _| open_fixit_hub_dialog(&ctx_c));
+        window.add_action(&act);
+    }
+
+    // win.toggle-sidebar
+    {
+        let act = gio::SimpleAction::new("toggle-sidebar", None);
+        let ts = Rc::clone(toggle_sidebar);
+        act.connect_activate(move |_, _| ts());
+        window.add_action(&act);
+    }
+
+    // win.toggle-mode + stateful win.power-mode
+    {
+        let act = gio::SimpleAction::new("toggle-mode", None);
+        let btn = mode_toggle_btn.clone();
+        act.connect_activate(move |_, _| btn.set_active(!btn.is_active()));
+        window.add_action(&act);
+    }
+    {
+        let stateful =
+            gio::SimpleAction::new_stateful("power-mode", None, &ctx.is_power_mode().to_variant());
+        let btn = mode_toggle_btn.clone();
+        stateful.connect_activate(move |sa, _| {
+            let next = !sa.state().and_then(|v| v.get::<bool>()).unwrap_or(false);
+            sa.set_state(&next.to_variant());
+            if btn.is_active() != next {
+                btn.set_active(next);
             }
-            1 => {
-                adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
-                nav_a(NavPage::Installed);
+        });
+        window.add_action(&stateful);
+    }
+
+    // stateful win.activity-drawer
+    {
+        let stateful =
+            gio::SimpleAction::new_stateful("activity-drawer", None, &false.to_variant());
+        let btn = activity_toggle_btn.clone();
+        stateful.connect_activate(move |sa, _| {
+            let next = !sa.state().and_then(|v| v.get::<bool>()).unwrap_or(false);
+            sa.set_state(&next.to_variant());
+            if btn.is_active() != next {
+                btn.set_active(next);
             }
-            2 => nav_a(NavPage::Updates),
-            3 => nav_a(NavPage::StorageHealth),
-            4 => {
-                mode_a.set_active(true);
-                nav_a(NavPage::CliDev);
+        });
+        window.add_action(&stateful);
+    }
+
+    // win.nav-back & win.nav-forward
+    {
+        let act_b = gio::SimpleAction::new("nav-back", None);
+        let gb = Rc::clone(go_back);
+        act_b.connect_activate(move |_, _| gb());
+        window.add_action(&act_b);
+
+        let act_f = gio::SimpleAction::new("nav-forward", None);
+        let gf = Rc::clone(go_forward);
+        act_f.connect_activate(move |_, _| gf());
+        window.add_action(&act_f);
+    }
+
+    // internal win.sync-theme-state keeps inline menu buttons synced when Preferences changes theme
+    {
+        let act_t = gio::SimpleAction::new("sync-theme-state", Some(glib::VariantTy::STRING));
+        let sync_cb = Rc::clone(sync_theme_buttons);
+        act_t.connect_activate(move |_, param| {
+            if let Some(s) = param.and_then(|p| p.str()) {
+                sync_cb(UiColorScheme::from_action_str(s));
             }
-            5 => nav_a(NavPage::HistoryRecovery),
-            6 => nav_a(NavPage::Blueprints),
-            7 => {
-                // Expand Activity Drawer + populate console with special markup chars
-                let job_id = ctx_a.start_activity("Audit & <Test> Job", "flatpak");
-                ctx_a.log_activity("Line with & ampersand and <tag>");
-                ctx_a.finish_activity(job_id, true, "Done & verified");
-                act_a.set_active(true);
-            }
-            8 => {
-                act_a.set_active(false);
-                search_a.set_text("firefox");
-            }
-            9 => {
-                open_app_detail(&ctx_a, "org.mozilla.firefox");
-            }
-            10 => {
-                // Re-open same app detail to verify zero duplicate-tag Adwaita-CRITICAL!
-                open_app_detail(&ctx_a, "org.mozilla.firefox");
-            }
-            11 => {
-                // Toggle Standard <-> Power while viewing Detail!
-                mode_a.set_active(false);
-            }
-            12 => {
-                open_fixit_hub_dialog(&ctx_a);
-            }
-            13 => {
-                if let Some(d) = win.visible_dialog() {
-                    d.force_close();
-                }
-                open_fixit_dialog(
-                    &ctx_a,
-                    FixItScenario::MediaCodecsAndThirdParty {
-                        context_note: Some("Audit OpenH264 & Third-Party Repos".to_string()),
-                    },
-                    FixItCallbacks::default(),
-                );
-            }
-            14 => {
-                if let Some(d) = win.visible_dialog() {
-                    d.force_close();
-                }
-                open_fixit_dialog(
-                    &ctx_a,
-                    FixItScenario::BlurryElectronWayland {
-                        app_id: "org.mozilla.firefox".to_string(),
-                        display_name: "Firefox & Wayland".to_string(),
-                    },
-                    FixItCallbacks::default(),
-                );
-            }
-            15 => {
-                if let Some(d) = win.visible_dialog() {
-                    d.force_close();
-                }
-                open_fixit_dialog(
-                    &ctx_a,
-                    FixItScenario::UntrustedGpgKey {
-                        request: boreal_backends::GpgKeyImportRequest {
-                            session_path: String::new(),
-                            key_id: "No Pending Key".to_string(),
-                            user_ids: vec!["Preview UID <test@example.org>".to_string()],
-                            key_fingerprint: "No pending repository key import".to_string(),
-                            key_url: "https://example.org/RPM-GPG-KEY".to_string(),
-                            timestamp: 0,
-                        },
-                    },
-                    FixItCallbacks::default(),
-                );
-            }
-            16 => {
-                if let Some(d) = win.visible_dialog() {
-                    d.force_close();
-                }
-                open_tx_dialog(
-                    &ctx_a,
-                    TxPreviewSpec {
-                        title: "Install Foo & Bar <v2>".to_string(),
-                        subtitle: "Dry-run & audit preview for ~/.local/share/<app-id>".to_string(),
-                        action: TxActionKind::FlatpakInstall {
-                            display_name: "Foo & Bar".to_string(),
-                            origin: "flathub".to_string(),
-                            target: "org.example.Foo".to_string(),
-                            scope: boreal_core::InstallScope::User,
-                        },
-                        items: vec![TxDiffItem {
-                            section: TxDiffSection::Installing,
-                            name: "org.example.Foo & Bar".to_string(),
-                            detail: "flathub · 1.0 -> 2.0".to_string(),
-                            download_bytes: 12 * 1024 * 1024,
-                            disk_delta_bytes: 28 * 1024 * 1024,
-                        }],
-                        total_download_bytes: 12 * 1024 * 1024,
-                        net_disk_delta_bytes: 28 * 1024 * 1024,
-                        supports_recommends_toggle: false,
-                        initial_include_recommends: false,
-                        primary_button_label: "Install".to_string(),
-                        destructive: false,
-                    },
-                );
-            }
-            17 => {
-                if let Some(d) = win.visible_dialog() {
-                    d.force_close();
-                }
-                open_sideload_inspector(
-                    &ctx_a,
-                    std::path::PathBuf::from("/tmp/nonexistent-audit.rpm"),
-                    crate::perf::SideloadKind::Rpm,
-                );
-            }
-            18 => {
-                while let Some(d) = win.visible_dialog() {
-                    d.force_close();
-                }
-                println!("SMOKE_AUDIT_ALL_VIEWS_OK");
-                win.close();
-                return glib::ControlFlow::Break;
-            }
-            _ => return glib::ControlFlow::Break,
-        }
-        glib::ControlFlow::Continue
-    });
+        });
+        window.add_action(&act_t);
+    }
 }
 
 fn build_root_nav_page(ctx: &Rc<AppContext>, page: NavPage) -> adw::NavigationPage {
@@ -1001,17 +1348,15 @@ fn build_root_nav_page(ctx: &Rc<AppContext>, page: NavPage) -> adw::NavigationPa
         .build()
 }
 
-fn build_activity_queue_footer(
+/// Build the multi-segment Desktop Status & Telemetry Bar + collapsible Activity & Live Console Drawer.
+fn build_status_bar_and_drawer(
     ctx: &Rc<AppContext>,
-    header_pill_label: &gtk4::Label,
-    header_toggle_btn: &gtk4::ToggleButton,
-) -> (gtk4::Box, ActivityUiHandles) {
+) -> (gtk4::Box, gtk4::ToggleButton, gtk4::Box, ActivityUiHandles) {
     let container = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .build();
 
-    // Expandable Steam-Style Activity Drawer + Live Console (lazily built on first expand
-    // so Frame-0 never realizes a hidden gtk4::TextView or loads monospace fonts!)
+    // Expandable Activity Drawer + Live Console (lazily constructed on first expand)
     let drawer_widgets: Rc<RefCell<Option<(gtk4::ListBox, gtk4::TextView, gtk4::TextBuffer)>>> =
         Rc::new(RefCell::new(None));
     let drawer_revealer = gtk4::Revealer::builder()
@@ -1020,70 +1365,176 @@ fn build_activity_queue_footer(
         .build();
     container.append(&drawer_revealer);
 
-    // Compact 44px Activity Footer Bar
-    let bar = gtk4::Box::builder()
+    // 36px Desktop Status & Telemetry Bar
+    let status_bar = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
         .spacing(8)
-        .css_classes(["boreal-activity-bar"])
+        .css_classes(["boreal-status-bar"])
         .build();
 
     let expand_btn = gtk4::ToggleButton::builder()
-        .icon_name("pan-up-symbolic")
+        .icon_name("boreal-chevron-up-symbolic")
         .tooltip_text("Expand Activity Queue & Live Console (Ctrl+Shift+Q)")
-        .css_classes(["flat"])
+        .css_classes(["flat", "boreal-status-btn"])
         .build();
     expand_btn.update_property(&[gtk4::accessible::Property::Label(
         "Expand activity queue and live console",
     )]);
-    bar.append(&expand_btn);
+    status_bar.append(&expand_btn);
+
+    let status_dot = gtk4::Box::builder()
+        .valign(gtk4::Align::Center)
+        .css_classes(["jx-status-dot", "jx-dot-ready"])
+        .build();
+    status_bar.append(&status_dot);
 
     let summary_label = gtk4::Label::builder()
-        .label("Activity Queue idle — 0 background jobs")
+        .label("Ready · 0 background tasks")
         .xalign(0.0)
         .hexpand(true)
         .ellipsize(gtk4::pango::EllipsizeMode::End)
-        .css_classes(["caption"])
+        .css_classes(["caption", "dim-label"])
         .build();
-    bar.append(&summary_label);
+    status_bar.append(&summary_label);
 
     let progress_bar = gtk4::ProgressBar::builder()
-        .width_request(140)
+        .width_request(136)
         .valign(gtk4::Align::Center)
         .visible(false)
         .build();
-    bar.append(&progress_bar);
+    status_bar.append(&progress_bar);
 
     let pause_btn = gtk4::Button::builder()
         .label("Pause")
-        .tooltip_text("Pause or resume active background job")
-        .sensitive(false)
         .visible(false)
-        .css_classes(["flat", "caption"])
+        .sensitive(false)
+        .tooltip_text("Pause or resume active job")
+        .css_classes(["flat", "boreal-status-btn"])
         .build();
     pause_btn.update_property(&[gtk4::accessible::Property::Label(
         "Pause or resume active background job",
     )]);
+
     let cancel_btn = gtk4::Button::builder()
         .label("Cancel")
-        .tooltip_text("Cancel active background job")
-        .sensitive(false)
         .visible(false)
-        .css_classes(["flat", "caption"])
+        .sensitive(false)
+        .tooltip_text("Cancel active job")
+        .css_classes(["flat", "boreal-status-btn"])
         .build();
     cancel_btn.update_property(&[gtk4::accessible::Property::Label(
         "Cancel active background job",
     )]);
-    bar.append(&pause_btn);
-    bar.append(&cancel_btn);
-    container.append(&bar);
 
-    // Synchronize HeaderBar pill toggle and footer expand chevron, lazily populating drawer once
+    status_bar.append(&pause_btn);
+    status_bar.append(&cancel_btn);
+
+    // Activity & Console pill toggle (always accessible in status bar)
+    let toggle_pill_label = gtk4::Label::new(Some("Activity"));
+    let act_inner = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(6)
+        .build();
+    act_inner.append(&gtk4::Image::from_icon_name("boreal-activity-symbolic"));
+    act_inner.append(&toggle_pill_label);
+    let activity_toggle_btn = gtk4::ToggleButton::builder()
+        .child(&act_inner)
+        .tooltip_text("Toggle Activity Queue & Live Console (Ctrl+Shift+Q)")
+        .css_classes(["flat", "boreal-status-btn"])
+        .build();
+    activity_toggle_btn.update_property(&[gtk4::accessible::Property::Label(
+        "Toggle activity queue and live console",
+    )]);
+    status_bar.append(&activity_toggle_btn);
+
+    // Right-hand Desktop Telemetry Strip (hidden automatically below 780sp)
+    let telemetry_strip = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(4)
+        .valign(gtk4::Align::Center)
+        .build();
+
+    telemetry_strip.append(&gtk4::Separator::new(gtk4::Orientation::Vertical));
+
+    let catalog_status_label = gtk4::Label::new(Some("Catalog"));
+    let cat_inner = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(6)
+        .build();
+    cat_inner.append(&gtk4::Image::from_icon_name("boreal-storage-symbolic"));
+    cat_inner.append(&catalog_status_label);
+    let catalog_btn = gtk4::Button::builder()
+        .child(&cat_inner)
+        .tooltip_text("Catalog Index & Cache Settings (Ctrl+,)")
+        .css_classes(["flat", "boreal-status-btn"])
+        .build();
+    catalog_btn.update_property(&[gtk4::accessible::Property::Label(
+        "Open catalog index and cache preferences",
+    )]);
+    {
+        let ctx_cb = Rc::clone(ctx);
+        catalog_btn.connect_clicked(move |_| open_preferences_dialog(&ctx_cb, Some("appearance")));
+    }
+    telemetry_strip.append(&catalog_btn);
+
+    telemetry_strip.append(&gtk4::Separator::new(gtk4::Orientation::Vertical));
+
+    let src_inner = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(6)
+        .build();
+    src_inner.append(&gtk4::Image::from_icon_name("boreal-repo-symbolic"));
+    src_inner.append(&gtk4::Label::new(Some("DNF5 · Flatpak")));
+    let sources_status_btn = gtk4::Button::builder()
+        .child(&src_inner)
+        .tooltip_text("Inspect Flatpak Remotes & Fedora Repositories")
+        .css_classes(["flat", "boreal-status-btn"])
+        .build();
+    sources_status_btn.update_property(&[gtk4::accessible::Property::Label(
+        "Open Flatpak remotes and Fedora repositories",
+    )]);
+    {
+        let ctx_sb = Rc::clone(ctx);
+        sources_status_btn
+            .connect_clicked(move |_| open_preferences_dialog(&ctx_sb, Some("sources")));
+    }
+    telemetry_strip.append(&sources_status_btn);
+
+    telemetry_strip.append(&gtk4::Separator::new(gtk4::Orientation::Vertical));
+
+    let theme_status_icon =
+        gtk4::Image::from_icon_name(ctx.ui_settings.borrow().color_scheme.icon_name());
+    let theme_cycle_btn = gtk4::Button::builder()
+        .child(&theme_status_icon)
+        .tooltip_text("Cycle Color Theme (System / Dark / Light)")
+        .css_classes(["flat", "boreal-status-btn"])
+        .build();
+    theme_cycle_btn.update_property(&[gtk4::accessible::Property::Label("Cycle color theme")]);
+    {
+        let ctx_tc = Rc::clone(ctx);
+        theme_cycle_btn.connect_clicked(move |_| {
+            let cur = ctx_tc.ui_settings.borrow().color_scheme;
+            let next = match cur {
+                UiColorScheme::System => UiColorScheme::Dark,
+                UiColorScheme::Dark => UiColorScheme::Light,
+                UiColorScheme::Light => UiColorScheme::System,
+            };
+            ctx_tc.set_color_scheme(next);
+            ctx_tc.toast(&format!("Theme: {}", next.label()));
+        });
+    }
+    telemetry_strip.append(&theme_cycle_btn);
+
+    status_bar.append(&telemetry_strip);
+    container.append(&status_bar);
+
+    // Synchronize Activity pill toggle and chevron, lazily constructing drawer on first expand
     {
         let rev = drawer_revealer.clone();
         let exp = expand_btn.clone();
         let dw = Rc::clone(&drawer_widgets);
         let ctx_d = Rc::clone(ctx);
-        header_toggle_btn.connect_toggled(move |btn| {
+        activity_toggle_btn.connect_toggled(move |btn| {
             let active = btn.is_active();
             if active && dw.borrow().is_none() {
                 let drawer_vbox = gtk4::Box::builder()
@@ -1091,6 +1542,13 @@ fn build_activity_queue_footer(
                     .spacing(12)
                     .css_classes(["boreal-activity-drawer"])
                     .build();
+
+                let hdr_row = gtk4::Box::builder()
+                    .orientation(gtk4::Orientation::Horizontal)
+                    .spacing(8)
+                    .build();
+                hdr_row.append(&jx_section_overline("ACTIVITY QUEUE & LIVE CONSOLE"));
+                drawer_vbox.append(&hdr_row);
 
                 let queue_list = gtk4::ListBox::builder()
                     .selection_mode(gtk4::SelectionMode::None)
@@ -1119,7 +1577,7 @@ fn build_activity_queue_footer(
                     .css_classes(["boreal-console"])
                     .build();
                 let console_expander = gtk4::Expander::builder()
-                    .label(">_ Live Console")
+                    .label(">_ Live Transaction Console")
                     .expanded(false)
                     .child(&console_scroll)
                     .build();
@@ -1130,37 +1588,37 @@ fn build_activity_queue_footer(
                 ctx_d.sync_activity_ui();
             }
             rev.set_reveal_child(active);
-            exp.set_icon_name(if active {
-                "pan-down-symbolic"
+            if active {
+                exp.set_icon_name("boreal-chevron-down-symbolic");
+                exp.set_tooltip_text(Some(
+                    "Collapse Activity Queue & Live Console (Ctrl+Shift+Q)",
+                ));
             } else {
-                "pan-up-symbolic"
-            });
-            exp.set_tooltip_text(Some(if active {
-                "Collapse Activity Queue & Live Console (Ctrl+Shift+Q)"
-            } else {
-                "Expand Activity Queue & Live Console (Ctrl+Shift+Q)"
-            }));
-            exp.update_property(&[gtk4::accessible::Property::Label(if active {
-                "Collapse activity queue and live console"
-            } else {
-                "Expand activity queue and live console"
-            })]);
+                exp.set_icon_name("boreal-chevron-up-symbolic");
+                exp.set_tooltip_text(Some("Expand Activity Queue & Live Console (Ctrl+Shift+Q)"));
+            }
+            if let Some(win) = ctx_d.window()
+                && let Some(act) = win.lookup_action("activity-drawer")
+                && let Ok(sa) = act.downcast::<gio::SimpleAction>()
+            {
+                sa.set_state(&active.to_variant());
+            }
             if exp.is_active() != active {
                 exp.set_active(active);
             }
         });
     }
     {
-        let hdr = header_toggle_btn.clone();
+        let act_btn = activity_toggle_btn.clone();
         expand_btn.connect_toggled(move |btn| {
             let active = btn.is_active();
-            if hdr.is_active() != active {
-                hdr.set_active(active);
+            if act_btn.is_active() != active {
+                act_btn.set_active(active);
             }
         });
     }
 
-    // Wire Pause & real Cancel buttons against active job
+    // Wire Pause & Cancel buttons against active job
     {
         let ctx_p = Rc::clone(ctx);
         pause_btn.connect_clicked(move |_| {
@@ -1184,15 +1642,19 @@ fn build_activity_queue_footer(
     }
 
     let handles = ActivityUiHandles {
+        status_bar: status_bar.clone(),
+        status_dot,
         summary_label,
         progress_bar,
-        toggle_pill_label: header_pill_label.clone(),
+        toggle_pill_label,
+        catalog_status_label,
+        theme_status_icon,
         pause_btn,
         cancel_btn,
         drawer_widgets,
     };
 
-    (container, handles)
+    (container, activity_toggle_btn, telemetry_strip, handles)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1203,6 +1665,8 @@ fn install_global_shortcuts(
     mode_toggle_btn: &gtk4::ToggleButton,
     activity_toggle_btn: &gtk4::ToggleButton,
     toggle_sidebar: &Rc<dyn Fn()>,
+    go_back: &Rc<dyn Fn()>,
+    go_forward: &Rc<dyn Fn()>,
     ensure_power_mode: &Rc<dyn Fn()>,
     navigate_to: &Rc<dyn Fn(NavPage)>,
 ) {
@@ -1248,27 +1712,35 @@ fn install_global_shortcuts(
         add_shortcut(&controller, "F9", move || ts());
     }
 
-    // Alt+Left -> NavigationView Back (do not swallow when already at root)
-    {
+    // Alt+Left -> NavigationView Back (pass through when already at root)
+    if let Some(trigger) = gtk4::ShortcutTrigger::parse_string("<Alt>Left") {
         let nav = ctx.nav_view.clone();
-        add_conditional_shortcut(&controller, "<Alt>Left", move || {
+        let gb = Rc::clone(go_back);
+        let action = gtk4::CallbackAction::new(move |_, _| {
             if nav.navigation_stack().n_items() > 1 {
-                nav.pop();
+                gb();
                 glib::Propagation::Stop
             } else {
                 glib::Propagation::Proceed
             }
         });
+        controller.add_shortcut(gtk4::Shortcut::new(Some(trigger), Some(action)));
     }
 
-    // Alt+1 .. Alt+7 -> Direct rail navigation without double-rendering on Power switch
+    // Alt+Right -> NavigationView Forward
+    {
+        let gf = Rc::clone(go_forward);
+        add_shortcut(&controller, "<Alt>Right", move || gf());
+    }
+
+    // Alt+1 .. Alt+7 -> Direct rail navigation
     for idx in 1u8..=7u8 {
         if let Some(page) = NavPage::from_shortcut_index(idx) {
             let nav_fn = Rc::clone(navigate_to);
-            let ensure_power = Rc::clone(ensure_power_mode);
+            let ensure_p = Rc::clone(ensure_power_mode);
             add_shortcut(&controller, &format!("<Alt>{idx}"), move || {
                 if page.is_power_only() {
-                    ensure_power();
+                    ensure_p();
                 }
                 nav_fn(page);
             });
@@ -1279,19 +1751,249 @@ fn install_global_shortcuts(
 }
 
 fn add_shortcut(controller: &gtk4::ShortcutController, accel: &str, handler: impl Fn() + 'static) {
-    add_conditional_shortcut(controller, accel, move || {
-        handler();
-        glib::Propagation::Stop
-    });
-}
-
-fn add_conditional_shortcut(
-    controller: &gtk4::ShortcutController,
-    accel: &str,
-    handler: impl Fn() -> glib::Propagation + 'static,
-) {
     if let Some(trigger) = gtk4::ShortcutTrigger::parse_string(accel) {
-        let action = gtk4::CallbackAction::new(move |_, _| handler());
+        let action = gtk4::CallbackAction::new(move |_, _| {
+            handler();
+            glib::Propagation::Stop
+        });
         controller.add_shortcut(gtk4::Shortcut::new(Some(trigger), Some(action)));
     }
+}
+
+/// Save a pixel-exact PNG snapshot of the live GTK4 window via `WidgetPaintable` + `GskRenderer`
+/// when `BOREAL_AUDIT_SCREENSHOT_DIR` is set during automated QA runs.
+fn maybe_capture_window_snapshot(window: &adw::ApplicationWindow, filename: &str) {
+    let Ok(dir) = std::env::var("BOREAL_AUDIT_SCREENSHOT_DIR") else {
+        return;
+    };
+    if dir.trim().is_empty() {
+        return;
+    }
+    let out_dir = Path::new(&dir);
+    if std::fs::create_dir_all(out_dir).is_err() {
+        return;
+    }
+    let w = window.width().max(1) as f64;
+    let h = window.height().max(1) as f64;
+    let paintable = gtk4::WidgetPaintable::new(Some(window));
+    let snapshot = gtk4::Snapshot::new();
+    paintable.snapshot(&snapshot, w, h);
+    if let Some(node) = snapshot.to_node()
+        && let Some(native) = window.native()
+        && let Some(renderer) = native.renderer()
+    {
+        let tex = renderer.render_texture(&node, None);
+        let _ = tex.save_to_png(out_dir.join(filename));
+    }
+}
+
+/// Automated full-app QA walkthrough exercised under `G_DEBUG=fatal-warnings` on live Wayland.
+fn schedule_smoke_audit_walkthrough(
+    window: &adw::ApplicationWindow,
+    ctx: &Rc<AppContext>,
+    navigate_to: &Rc<dyn Fn(NavPage)>,
+    mode_toggle_btn: &gtk4::ToggleButton,
+    activity_toggle_btn: &gtk4::ToggleButton,
+    search_entry: &gtk4::SearchEntry,
+) {
+    let win_weak = window.downgrade();
+    let ctx_a = Rc::clone(ctx);
+    let nav_a = Rc::clone(navigate_to);
+    let mode_a = mode_toggle_btn.clone();
+    let act_a = activity_toggle_btn.clone();
+    let search_a = search_entry.clone();
+    let step = Rc::new(Cell::new(0u32));
+
+    glib::timeout_add_local(Duration::from_millis(160), move || {
+        let Some(win) = win_weak.upgrade() else {
+            return glib::ControlFlow::Break;
+        };
+        let s = step.get();
+        step.set(s + 1);
+        match s {
+            0 => {
+                adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
+            }
+            1 => {
+                maybe_capture_window_snapshot(&win, "01-explore-dark.png");
+                adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceLight);
+                ctx_a.toast("Audit: Light & <Special> Theme");
+            }
+            2 => {
+                maybe_capture_window_snapshot(&win, "02-explore-light.png");
+                adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
+                nav_a(NavPage::Installed);
+            }
+            3 => {
+                maybe_capture_window_snapshot(&win, "03-installed-dark.png");
+                nav_a(NavPage::Updates);
+            }
+            4 => {
+                maybe_capture_window_snapshot(&win, "04-updates-dark.png");
+                nav_a(NavPage::StorageHealth);
+            }
+            5 => {
+                maybe_capture_window_snapshot(&win, "05-doctor-dark.png");
+                mode_a.set_active(true);
+                nav_a(NavPage::CliDev);
+            }
+            6 => {
+                maybe_capture_window_snapshot(&win, "06-cli-dev-dark.png");
+                nav_a(NavPage::HistoryRecovery);
+            }
+            7 => nav_a(NavPage::Blueprints),
+            8 => {
+                let job_id = ctx_a.start_activity("Audit & <Test> Job", "flatpak");
+                ctx_a.log_activity("Line with & ampersand and <tag>");
+                ctx_a.finish_activity(job_id, true, "Done & verified");
+                act_a.set_active(true);
+            }
+            9 => {
+                act_a.set_active(false);
+                search_a.set_text("firefox");
+            }
+            10 => {
+                maybe_capture_window_snapshot(&win, "07-search-dark.png");
+                search_a.set_text("");
+                open_app_detail(&ctx_a, "org.mozilla.firefox");
+            }
+            11 => {
+                maybe_capture_window_snapshot(&win, "08-detail-dark.png");
+                // Re-open same app detail to verify zero duplicate-tag Adwaita-CRITICAL!
+                open_app_detail(&ctx_a, "org.mozilla.firefox");
+                adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceLight);
+            }
+            12 => {
+                maybe_capture_window_snapshot(&win, "09-detail-light.png");
+                adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
+                mode_a.set_active(false);
+            }
+            13 => {
+                open_preferences_dialog(&ctx_a, Some("appearance"));
+            }
+            14 => {
+                maybe_capture_window_snapshot(&win, "10-preferences-dark.png");
+                if let Some(d) = win.visible_dialog() {
+                    d.force_close();
+                }
+                open_preferences_dialog(&ctx_a, Some("sources"));
+            }
+            15 => {
+                maybe_capture_window_snapshot(&win, "11-sources-dark.png");
+                if let Some(d) = win.visible_dialog() {
+                    d.force_close();
+                }
+                open_shortcuts_dialog(&ctx_a);
+            }
+            16 => {
+                maybe_capture_window_snapshot(&win, "12-shortcuts-dark.png");
+                if let Some(d) = win.visible_dialog() {
+                    d.force_close();
+                }
+                open_about_dialog(&ctx_a);
+            }
+            17 => {
+                maybe_capture_window_snapshot(&win, "13-about-dark.png");
+                if let Some(d) = win.visible_dialog() {
+                    d.force_close();
+                }
+                open_fixit_hub_dialog(&ctx_a);
+            }
+            18 => {
+                if let Some(d) = win.visible_dialog() {
+                    d.force_close();
+                }
+                open_fixit_dialog(
+                    &ctx_a,
+                    FixItScenario::MediaCodecsAndThirdParty {
+                        context_note: Some("Audit OpenH264 & Third-Party Repos".to_string()),
+                    },
+                    FixItCallbacks::default(),
+                );
+            }
+            19 => {
+                if let Some(d) = win.visible_dialog() {
+                    d.force_close();
+                }
+                open_fixit_dialog(
+                    &ctx_a,
+                    FixItScenario::BlurryElectronWayland {
+                        app_id: "org.mozilla.firefox".to_string(),
+                        display_name: "Firefox & Wayland".to_string(),
+                    },
+                    FixItCallbacks::default(),
+                );
+            }
+            20 => {
+                if let Some(d) = win.visible_dialog() {
+                    d.force_close();
+                }
+                open_fixit_dialog(
+                    &ctx_a,
+                    FixItScenario::UntrustedGpgKey {
+                        request: boreal_backends::GpgKeyImportRequest {
+                            session_path: String::new(),
+                            key_id: "No Pending Key".to_string(),
+                            user_ids: vec!["Preview UID <test@example.org>".to_string()],
+                            key_fingerprint: "No pending repository key import".to_string(),
+                            key_url: "https://example.org/RPM-GPG-KEY".to_string(),
+                            timestamp: 0,
+                        },
+                    },
+                    FixItCallbacks::default(),
+                );
+            }
+            21 => {
+                if let Some(d) = win.visible_dialog() {
+                    d.force_close();
+                }
+                open_tx_dialog(
+                    &ctx_a,
+                    TxPreviewSpec {
+                        title: "Install Foo & Bar <v2>".to_string(),
+                        subtitle: "Dry-run & audit preview for ~/.local/share/<app-id>".to_string(),
+                        action: TxActionKind::FlatpakInstall {
+                            display_name: "Foo & Bar".to_string(),
+                            origin: "flathub".to_string(),
+                            target: "org.example.Foo".to_string(),
+                            scope: boreal_core::InstallScope::User,
+                        },
+                        items: vec![TxDiffItem {
+                            section: TxDiffSection::Installing,
+                            name: "org.example.Foo & Bar".to_string(),
+                            detail: "flathub · 1.0 -> 2.0".to_string(),
+                            download_bytes: 12 * 1024 * 1024,
+                            disk_delta_bytes: 28 * 1024 * 1024,
+                        }],
+                        total_download_bytes: 12 * 1024 * 1024,
+                        net_disk_delta_bytes: 28 * 1024 * 1024,
+                        supports_recommends_toggle: false,
+                        initial_include_recommends: false,
+                        primary_button_label: "Install".to_string(),
+                        destructive: false,
+                    },
+                );
+            }
+            22 => {
+                if let Some(d) = win.visible_dialog() {
+                    d.force_close();
+                }
+                open_sideload_inspector(
+                    &ctx_a,
+                    std::path::PathBuf::from("/tmp/nonexistent-audit.rpm"),
+                    crate::perf::SideloadKind::Rpm,
+                );
+            }
+            23 => {
+                while let Some(d) = win.visible_dialog() {
+                    d.force_close();
+                }
+                println!("SMOKE_AUDIT_ALL_VIEWS_OK");
+                win.close();
+                return glib::ControlFlow::Break;
+            }
+            _ => return glib::ControlFlow::Break,
+        }
+        glib::ControlFlow::Continue
+    });
 }

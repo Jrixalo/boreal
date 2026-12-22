@@ -11,14 +11,15 @@
 //! - Single unified empty-catalog `jx_empty_state` card with `"Sync Software Catalog"` primary CTA
 //! - Reusable live Search Results page with explicit error callout (`jx_alert("danger", ...)`).
 
+use crate::icons::normalize_curated_icon;
 use crate::state::{
     AppContext, CuratedSection, CuratedTab, curated_watch_dirs, load_curated_tabs_for_paths,
-    source_mask_labels,
+    primary_source_badge, source_mask_labels, trust_tier_badge,
 };
 use crate::views::detail::open_app_detail;
 use crate::views::widgets::{
-    build_home_card, build_pill, build_search_hit_card, jx_alert, jx_empty_state,
-    jx_section_overline,
+    build_app_icon_tile, build_home_card, build_pill, build_search_hit_card, jx_alert,
+    jx_empty_state, jx_section_overline,
 };
 use boreal_core::{HomeCardDto, SearchFilters, SearchHit, source_bits};
 use gtk4::gio;
@@ -89,8 +90,8 @@ pub fn apply_source_mask_filters(
 pub fn build_explore_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
     let outer = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(16)
-        .margin_top(16)
+        .spacing(12)
+        .margin_top(12)
         .margin_bottom(24)
         .margin_start(20)
         .margin_end(20)
@@ -119,8 +120,13 @@ pub fn build_explore_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
         .orientation(gtk4::Orientation::Horizontal)
         .spacing(8)
         .build();
+    let filter_icon = gtk4::Image::builder()
+        .icon_name("boreal-filter-symbolic")
+        .css_classes(["dim-label"])
+        .build();
+    filter_box.append(&filter_icon);
     let filter_label = gtk4::Label::builder()
-        .label("Filters:")
+        .label("Filter")
         .css_classes(["dim-label", "caption"])
         .margin_end(4)
         .build();
@@ -167,7 +173,7 @@ pub fn build_explore_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
     // 3. Dynamic content container (either Curated Storefront OR Filtered Catalog).
     let content_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(20)
+        .spacing(16)
         .build();
     outer.append(&content_box);
 
@@ -326,8 +332,17 @@ pub fn build_explore_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
 
             let mut group_head: Option<gtk4::ToggleButton> = None;
             for tab in tabs {
+                let tab_inner = gtk4::Box::builder()
+                    .orientation(gtk4::Orientation::Horizontal)
+                    .spacing(6)
+                    .build();
+                tab_inner.append(&gtk4::Image::from_icon_name(normalize_curated_icon(
+                    tab.icon.as_deref(),
+                )));
+                tab_inner.append(&gtk4::Label::new(Some(&tab.title)));
+
                 let btn = gtk4::ToggleButton::builder()
-                    .label(&tab.title)
+                    .child(&tab_inner)
                     .css_classes(["boreal-tab-pill", "flat"])
                     .build();
                 btn.update_property(&[gtk4::accessible::Property::Label(&format!(
@@ -613,15 +628,20 @@ fn render_curated_tab(
         return;
     };
 
-    // Responsive Hero Pick Banner (vertical-safe layout prevents clipping on 360px–600px widths)
+    // Responsive Editorial Showcase Hero Banner (with Featured App Identity Card)
     if let Some(ref hero) = tab.hero {
         let hero_box = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Vertical)
-            .spacing(12)
+            .spacing(10)
             .css_classes(["boreal-hero"])
             .build();
 
-        let eyebrow = jx_section_overline(&format!("FEATURED · {}", tab.title.to_uppercase()));
+        let eyebrow_txt = if tab.id == "featured" || tab.title.eq_ignore_ascii_case("featured") {
+            "EDITOR'S SHOWCASE".to_string()
+        } else {
+            format!("FEATURED · {}", tab.title.to_uppercase())
+        };
+        let eyebrow = jx_section_overline(&eyebrow_txt);
         hero_box.append(&eyebrow);
 
         let headline = gtk4::Label::builder()
@@ -644,15 +664,89 @@ fn render_curated_tab(
             hero_box.append(&tag);
         }
 
+        // Look up cached hero app metadata (zero extra Frame-0 SQLite cost when in home_cards)
+        let hero_card_meta = ctx
+            .home_cards
+            .borrow()
+            .iter()
+            .find(|c| c.canonical_id == hero.app_id)
+            .cloned();
+
+        if let Some(ref hcard) = hero_card_meta {
+            let showcase = gtk4::Box::builder()
+                .orientation(gtk4::Orientation::Horizontal)
+                .spacing(12)
+                .css_classes(["boreal-hero-showcase"])
+                .build();
+
+            let icon_tile = build_app_icon_tile(
+                ctx,
+                hcard.icon_local_path.clone(),
+                hcard.canonical_id.clone(),
+                Some(hcard.primary_source.clone()),
+                hcard.app_kind,
+                48,
+            );
+            showcase.append(&icon_tile);
+
+            let meta_col = gtk4::Box::builder()
+                .orientation(gtk4::Orientation::Vertical)
+                .spacing(4)
+                .hexpand(true)
+                .valign(gtk4::Align::Center)
+                .build();
+
+            let title_row = gtk4::Box::builder()
+                .orientation(gtk4::Orientation::Horizontal)
+                .spacing(8)
+                .build();
+            title_row.append(
+                &gtk4::Label::builder()
+                    .label(&hcard.display_name)
+                    .xalign(0.0)
+                    .ellipsize(gtk4::pango::EllipsizeMode::End)
+                    .css_classes(["heading"])
+                    .build(),
+            );
+            let (tier_txt, tier_css, _) = trust_tier_badge(hcard.trust_tier);
+            title_row.append(&build_pill(tier_txt, tier_css, None));
+            let (src_txt, src_css) = primary_source_badge(&hcard.primary_source);
+            title_row.append(&build_pill(src_txt, src_css, None));
+            meta_col.append(&title_row);
+
+            if !hcard.summary.trim().is_empty() {
+                meta_col.append(
+                    &gtk4::Label::builder()
+                        .label(hcard.summary.trim())
+                        .xalign(0.0)
+                        .ellipsize(gtk4::pango::EllipsizeMode::End)
+                        .css_classes(["caption", "dim-label"])
+                        .build(),
+                );
+            }
+
+            showcase.append(&meta_col);
+            hero_box.append(&showcase);
+        }
+
         let action_row = gtk4::Box::builder()
             .orientation(gtk4::Orientation::Horizontal)
             .spacing(12)
-            .margin_top(4)
             .halign(gtk4::Align::Start)
             .build();
 
         let open_btn = gtk4::Button::builder()
-            .label("Explore Pick")
+            .child(
+                &adw::ButtonContent::builder()
+                    .icon_name("boreal-launch-symbolic")
+                    .label(
+                        hero_card_meta
+                            .as_ref()
+                            .map(|c| format!("Explore {}", c.display_name))
+                            .unwrap_or_else(|| "Explore Pick".to_string()),
+                    )
+                    .build(),
+            )
             .css_classes(["suggested-action", "pill"])
             .build();
         open_btn.update_property(&[gtk4::accessible::Property::Label(&format!(
@@ -673,7 +767,7 @@ fn render_curated_tab(
     if ctx.catalog.borrow().is_none() {
         let ctx_sync = Rc::clone(ctx);
         let empty = jx_empty_state(
-            "system-software-install-symbolic",
+            "dev.boreal.Store",
             "Welcome to Boreal",
             "Sync your local Fedora RPM, Flatpak, and CLI catalog to browse verified applications, sandbox ratings, and updates.",
             Some((
@@ -685,18 +779,23 @@ fn render_curated_tab(
         return;
     }
 
-    // Track rendered canonical IDs to avoid duplicating apps/sections (e.g., Editor's Picks overlap).
+    // Track rendered canonical IDs to avoid duplicating apps/sections (including Hero pick).
     let mut rendered_ids: HashSet<String> = HashSet::new();
+    if let Some(ref hero) = tab.hero {
+        rendered_ids.insert(hero.app_id.clone());
+    }
     let cached_home_cards = ctx.home_cards.borrow().clone();
     let mut overline_shown = false;
 
     // Frame-0 `home_cache` section when viewing Featured tab & pre-populated cards exist.
     if tab.id == "featured" && !cached_home_cards.is_empty() {
         if !ctx.is_frame1_painted() {
-            // Paint the above-the-fold grid immediately on Frame-0 (zero extra SQLite lookups!)
-            let limit = cached_home_cards.len().min(6);
-            let mut initial_cards = Vec::with_capacity(limit);
-            for card in &cached_home_cards[..limit] {
+            // Paint the above-the-fold 3-column grid immediately on Frame-0 (zero extra SQLite lookups!)
+            let mut initial_cards = Vec::with_capacity(6);
+            for card in &cached_home_cards {
+                if initial_cards.len() >= 6 {
+                    break;
+                }
                 if rendered_ids.insert(card.canonical_id.clone()) {
                     initial_cards.push(card.clone());
                 }
@@ -728,7 +827,7 @@ fn render_curated_tab(
                 }
                 let cached = ctx_post.home_cards.borrow().clone();
                 if let Some(flow) = flow_weak.upgrade() {
-                    for card in cached.iter().skip(limit) {
+                    for card in &cached {
                         if rendered_ids.insert(card.canonical_id.clone()) {
                             let ctx_click = Rc::clone(&ctx_post);
                             let btn = build_home_card(&ctx_post, card, move |canonical_id| {
@@ -783,7 +882,7 @@ fn render_curated_tab(
     if rendered_ids.is_empty() && yaml_sections_rendered == 0 {
         let ctx_sync = Rc::clone(ctx);
         let empty = jx_empty_state(
-            "folder-saved-search-symbolic",
+            "boreal-filter-symbolic",
             "No Indexed Apps in This Category",
             "None of the curated applications in this category are present in your local catalog yet. Sync the catalog to refresh repository metadata.",
             Some((
@@ -972,7 +1071,7 @@ fn append_cards_section(
         .column_spacing(12)
         .row_spacing(12)
         .homogeneous(true)
-        .max_children_per_line(4)
+        .max_children_per_line(3)
         .min_children_per_line(1)
         .build();
 
@@ -1126,7 +1225,7 @@ fn render_filtered_results(
                 } else if ctx.catalog.borrow().is_none() {
                     let ctx_sync = Rc::clone(&ctx);
                     let empty = jx_empty_state(
-                        "system-software-install-symbolic",
+                        "dev.boreal.Store",
                         "Catalog Not Synced",
                         "Sync your local Fedora RPM, Flatpak, and CLI catalog to browse filtered applications.",
                         Some((
@@ -1144,7 +1243,7 @@ fn render_filtered_results(
                         )
                     });
                     let empty = jx_empty_state(
-                        "system-search-symbolic",
+                        "boreal-search-symbolic",
                         "No Matching Applications",
                         "Try relaxing one or more trust, sandbox, or source filters to broaden results.",
                         action,
@@ -1156,7 +1255,7 @@ fn render_filtered_results(
                 container.append(&build_filtered_header(None, &on_reset));
                 container.append(&jx_alert(
                     "danger",
-                    "dialog-error-symbolic",
+                    "boreal-danger-symbolic",
                     "Filter Query Failed",
                     Some(&err),
                 ));
@@ -1173,8 +1272,8 @@ pub fn build_search_results_page(
 ) -> gtk4::ScrolledWindow {
     let outer = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(16)
-        .margin_top(16)
+        .spacing(12)
+        .margin_top(12)
         .margin_bottom(24)
         .margin_start(20)
         .margin_end(20)
@@ -1211,7 +1310,7 @@ pub fn build_search_results_page(
         Err(err) => {
             outer.append(&jx_alert(
                 "danger",
-                "dialog-error-symbolic",
+                "boreal-danger-symbolic",
                 "Search Query Failed",
                 Some(err),
             ));
@@ -1220,7 +1319,7 @@ pub fn build_search_results_page(
             if ctx.catalog.borrow().is_none() {
                 let ctx_sync = Rc::clone(ctx);
                 outer.append(&jx_empty_state(
-                    "system-software-install-symbolic",
+                    "dev.boreal.Store",
                     "Catalog Not Synced",
                     "Sync your local Fedora RPM, Flatpak, and CLI catalog before searching.",
                     Some((
@@ -1230,7 +1329,7 @@ pub fn build_search_results_page(
                 ));
             } else {
                 outer.append(&jx_empty_state(
-                    "system-search-symbolic",
+                    "boreal-search-symbolic",
                     "No Results Found",
                     "Try operators like bin:rg, rpm:ripgrep, flatpak:firefox, verified:yes, or adjust your query.",
                     None,

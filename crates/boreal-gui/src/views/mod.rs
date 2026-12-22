@@ -1,6 +1,7 @@
 //! Modular GTK4 + Libadwaita views for Boreal.
 
 pub mod detail;
+pub mod dialogs;
 pub mod explore;
 pub mod fixit;
 pub mod installed;

@@ -605,7 +605,7 @@ fn open_tx_dialog_internal(ctx: &Rc<AppContext>, spec: TxPreviewSpec, auto_execu
             .build();
         warn_box.append(&jx_alert(
             "warning",
-            "dialog-warning-symbolic",
+            "boreal-warning-symbolic",
             "Downgrade Schema Compatibility Warning",
             Some(notice),
         ));

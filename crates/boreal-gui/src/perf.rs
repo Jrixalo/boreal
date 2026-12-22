@@ -60,10 +60,10 @@ impl SideloadKind {
 
     pub fn icon_name(self) -> &'static str {
         match self {
-            Self::Rpm => "package-x-generic-symbolic",
-            Self::AppImage => "application-x-executable-symbolic",
+            Self::Rpm => "boreal-package-symbolic",
+            Self::AppImage => "boreal-launch-symbolic",
             Self::FlatpakRef | Self::FlatpakBundle | Self::FlatpakRepo => {
-                "system-software-install-symbolic"
+                "boreal-sideload-symbolic"
             }
         }
     }

@@ -12,8 +12,8 @@
 use crate::state::{AppContext, format_bytes, primary_source_badge};
 use crate::views::detail::open_app_detail;
 use crate::views::widgets::{
-    build_pill, jx_alert, jx_empty_state, jx_section_overline, jx_stat_card, load_app_icon_into,
-    plain_action_row, plain_pref_group,
+    attach_app_context_menu, build_app_icon_tile, build_pill, jx_alert, jx_empty_state,
+    jx_section_overline, jx_stat_card, plain_action_row, plain_pref_group,
 };
 use boreal_backends::{
     AppImageBackend, DevToolBackend, DevToolRecord, DevToolsBackend, FlatpakBackend,
@@ -125,7 +125,7 @@ pub fn build_installed_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
     controls_row.append(&quick_filter);
 
     let refresh_content = adw::ButtonContent::builder()
-        .icon_name("view-refresh-symbolic")
+        .icon_name("boreal-sync-symbolic")
         .label("Refresh")
         .build();
     let refresh_btn = gtk4::Button::builder()
@@ -283,7 +283,7 @@ pub fn build_installed_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
                 let detail = warnings.join("\n");
                 warnings_box.append(&jx_alert(
                     "warning",
-                    "dialog-warning-symbolic",
+                    "boreal-warning-symbolic",
                     "Some Installed Sources Reported Warnings",
                     Some(&detail),
                 ));
@@ -324,7 +324,7 @@ pub fn build_installed_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
                 count_lbl.set_label("Showing 0 of 0 installed");
                 let ctx_sync = Rc::clone(&ctx);
                 list_container.append(&jx_empty_state(
-                    "view-grid-symbolic",
+                    "boreal-installed-symbolic",
                     "No Installed Software Indexed Yet",
                     "Sync the local Boreal catalog to index installed RPMs, Flatpaks, Homebrew formulae, and managed AppImages.",
                     Some(("Sync Catalog", Box::new(move || ctx_sync.trigger_catalog_sync()))),
@@ -340,7 +340,7 @@ pub fn build_installed_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
                 let dl_reset = Rc::clone(&display_limit);
                 let slot_reset = render_slot_weak.clone();
                 list_container.append(&jx_empty_state(
-                    "edit-find-symbolic",
+                    "boreal-search-symbolic",
                     "No Installed Apps Match Filter",
                     "No installed software matches your current category filter or search query.",
                     Some((
@@ -396,17 +396,15 @@ pub fn build_installed_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
                 row.set_subtitle_lines(2);
                 row.set_activatable(true);
 
-                let icon = gtk4::Image::builder().valign(gtk4::Align::Center).build();
-                load_app_icon_into(
+                let icon_tile = build_app_icon_tile(
                     &ctx,
-                    &icon,
                     item.icon_local_path.clone(),
                     item.canonical_id.clone(),
                     Some(item.source_label.clone()),
                     item.app_kind,
-                    36,
+                    32,
                 );
-                row.add_prefix(&icon);
+                row.add_prefix(&icon_tile);
 
                 if item.has_update {
                     row.add_suffix(&build_pill("Update", "pill-warn", Some("Update available")));
@@ -423,9 +421,19 @@ pub fn build_installed_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
                 }
                 let (src_txt, src_css) = primary_source_badge(&item.source_label);
                 row.add_suffix(&build_pill(src_txt, src_css, None));
+                {
+                    let ctx_cm = Rc::clone(&ctx);
+                    attach_app_context_menu(
+                        &ctx,
+                        &row,
+                        &item.canonical_id,
+                        &item.display_name,
+                        move |cid| open_app_detail(&ctx_cm, &cid),
+                    );
+                }
                 row.add_suffix(
                     &gtk4::Image::builder()
-                        .icon_name("go-next-symbolic")
+                        .icon_name("boreal-chevron-right-symbolic")
                         .css_classes(["dim-label"])
                         .build(),
                 );
