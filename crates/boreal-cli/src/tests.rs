@@ -3,11 +3,12 @@
 use crate::cli::*;
 use crate::commands::{
     StoreStatusReport, UnifiedHistoryRow, cmd_migrate_with_backend, cmd_perms_with_backend,
-    cmd_snapshot_with_backend, collect_live_blueprint_and_state_with_flatpak, dispatch,
-    evaluate_blueprint_yaml, format_info_binaries, format_waybar_payload, history_table_rows,
-    hydrate_app_bundle, inspect_rpm_file, local_file_install_error, plan_remove_fallback_target,
-    resolve_app_bundle, resolve_installed_pin_version, resolve_migration_endpoints,
-    resolve_undo_history_id, update_check_exit_code,
+    cmd_snapshot_with_backend, collect_live_blueprint_and_state_with_flatpak,
+    collect_storage_audit, dispatch, evaluate_blueprint_yaml, format_info_binaries,
+    format_waybar_payload, history_table_rows, hydrate_app_bundle, inspect_rpm_file,
+    local_file_install_error, plan_remove_fallback_target, resolve_app_bundle,
+    resolve_installed_pin_version, resolve_migration_endpoints, resolve_undo_history_id,
+    update_check_exit_code,
 };
 use crate::format::*;
 use crate::tui::{ActiveOverlay, AppState, TuiFilter, TuiTab, handle_key_event, render_frame};
@@ -2330,6 +2331,30 @@ fn undo_accepts_history_ids_and_reports_journal_entries_without_truncation() {
     }];
     let table = history_table_rows(&rows, &Palette::plain());
     assert_eq!(table[0][0], tx_id);
+}
+
+#[tokio::test]
+async fn storage_catalog_cache_excludes_downloads_and_media() {
+    let tmp = TestTempDir::new("storage-cache");
+    let paths = BorealPaths::from_root(&tmp.path);
+    std::fs::create_dir_all(&paths.cache_dir).unwrap();
+    std::fs::write(paths.cache_dir.join("catalog.g9.db"), vec![0u8; 4096]).unwrap();
+    std::fs::write(paths.cache_dir.join("catalog.g9.db-wal"), vec![0u8; 512]).unwrap();
+    std::fs::write(paths.cache_dir.join("catalog.g10.db"), vec![0u8; 8192]).unwrap();
+    std::os::unix::fs::symlink("catalog.g10.db", paths.catalog_current()).unwrap();
+    std::fs::create_dir_all(paths.cache_dir.join("downloads")).unwrap();
+    std::fs::write(
+        paths.cache_dir.join("downloads/chatgpt-x86_64.rpm"),
+        vec![0u8; 65536],
+    )
+    .unwrap();
+    std::fs::create_dir_all(paths.media_cache_dir()).unwrap();
+    std::fs::write(paths.media_cache_dir().join("icon.webp"), vec![0u8; 1024]).unwrap();
+
+    let audit = collect_storage_audit(&paths).await;
+    assert_eq!(audit.boreal_catalog_cache_bytes, 4096 + 512 + 8192);
+    assert_eq!(audit.boreal_media_cache_bytes, 1024);
+    assert_eq!(audit.boreal_downloads_bytes, 65536);
 }
 
 #[tokio::test]

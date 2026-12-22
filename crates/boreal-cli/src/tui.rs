@@ -227,6 +227,7 @@ impl Default for AppState {
                 dnf5_cache_bytes: 0,
                 boreal_media_cache_bytes: 0,
                 boreal_catalog_cache_bytes: 0,
+                boreal_downloads_bytes: 0,
                 total_reclaimable_bytes: 0,
             },
             storage_selected: 0,
@@ -1269,6 +1270,10 @@ fn render_storage_tab(frame: &mut Frame, area: Rect, state: &AppState) {
         Line::from(format!(
             "Boreal Catalog DB Cache: {}",
             format_bytes(s.boreal_catalog_cache_bytes)
+        )),
+        Line::from(format!(
+            "Boreal Downloads (removable): {}",
+            format_bytes(s.boreal_downloads_bytes)
         )),
         Line::raw(""),
         Line::from(Span::styled(

@@ -3495,7 +3495,39 @@ pub struct StorageAuditReport {
     pub dnf5_cache_bytes: u64,
     pub boreal_media_cache_bytes: u64,
     pub boreal_catalog_cache_bytes: u64,
+    pub boreal_downloads_bytes: u64,
     pub total_reclaimable_bytes: u64,
+}
+
+fn is_catalog_db_file_name(name: &str) -> bool {
+    name.starts_with("catalog.g")
+        && (name.ends_with(".db") || name.ends_with(".db-wal") || name.ends_with(".db-shm"))
+}
+
+/// Bytes used by catalog databases (`catalog.g*.db` plus the resolved `catalog.current`),
+/// excluding `media/` and `downloads/`.
+fn catalog_db_bytes(paths: &BorealPaths) -> u64 {
+    let mut files: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&paths.cache_dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if is_catalog_db_file_name(name) {
+                files.push(entry.path());
+            }
+        }
+    }
+    if let Ok(target) = std::fs::canonicalize(paths.catalog_current()) {
+        files.push(target);
+    }
+    files.sort();
+    files.dedup();
+    files
+        .into_iter()
+        .filter_map(|p| std::fs::metadata(p).ok())
+        .filter(|m| m.is_file())
+        .map(|m| m.len())
+        .sum()
 }
 
 pub async fn collect_storage_audit(paths: &BorealPaths) -> StorageAuditReport {
@@ -3518,8 +3550,8 @@ pub async fn collect_storage_audit(paths: &BorealPaths) -> StorageAuditReport {
 
     let dnf5_cache_bytes = dir_bytes(Path::new("/var/cache/libdnf5"));
     let boreal_media_cache_bytes = dir_bytes(&paths.media_cache_dir());
-    let boreal_catalog_cache_bytes =
-        dir_bytes(&paths.cache_dir).saturating_sub(boreal_media_cache_bytes);
+    let boreal_catalog_cache_bytes = catalog_db_bytes(paths);
+    let boreal_downloads_bytes = dir_bytes(&paths.cache_dir.join("downloads"));
 
     let total_reclaimable_bytes = orphaned_var_app_bytes
         .saturating_add(dup.total_wasted_bytes)
@@ -3539,6 +3571,7 @@ pub async fn collect_storage_audit(paths: &BorealPaths) -> StorageAuditReport {
         dnf5_cache_bytes,
         boreal_media_cache_bytes,
         boreal_catalog_cache_bytes,
+        boreal_downloads_bytes,
         total_reclaimable_bytes,
     }
 }
@@ -3594,6 +3627,12 @@ async fn cmd_storage(cli: &Cli, paths: &BorealPaths, palette: &Palette) -> Resul
             "-".into(),
             format_bytes(audit.boreal_catalog_cache_bytes),
             paths.cache_dir.display().to_string(),
+        ],
+        vec![
+            "Boreal Downloads (removable)".into(),
+            "-".into(),
+            format_bytes(audit.boreal_downloads_bytes),
+            paths.cache_dir.join("downloads").display().to_string(),
         ],
     ];
     print!("{}", render_table(&headers, &rows, palette));
