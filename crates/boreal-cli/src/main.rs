@@ -15,8 +15,21 @@ use cli::{BorealExitCode, Cli};
 use std::process::ExitCode;
 use tracing_subscriber::EnvFilter;
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
+    // Restore the default SIGPIPE disposition before spawning threads or writing output so
+    // piping to `head`/`less` terminates cleanly (status 141) instead of panicking on EPIPE.
+    // SAFETY: called at process start before any threads are spawned.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("failed to build Tokio runtime")
+        .block_on(run())
+}
+
+async fn run() -> ExitCode {
     let parsed = match Cli::try_parse() {
         Ok(c) => c,
         Err(err) => {

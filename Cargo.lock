@@ -262,6 +262,7 @@ dependencies = [
  "crossterm 0.29.0",
  "directories",
  "jiff",
+ "libc",
  "ratatui",
  "serde",
  "serde-saphyr",
