@@ -1,29 +1,89 @@
-//! Explore Storefront View:
+//! Explore Storefront View (Jrixalo Design System v2.0.1 — "Frosted Espresso"):
 //! - Live curated tab strip loaded from `data/curated.d/*.yaml` + `~/.config/boreal/curated.d/`
-//!   with zero-dependency `gio::File::monitor_directory` live YAML hot-reload (scheduled after Frame-1)
-//! - Multi-facet filter pill bar (`Verified`, `Strict Sandbox`, `Wayland`, `FOSS`, `Zero Anti-Features`, `CLI Only`)
-//! - Hero pick banner + responsive `gtk4::FlowBox` cards rendered instantaneously on Frame-0 from
-//!   `home_cache` with crisp symbolic placeholders (ZERO synchronous raster I/O before `window.present()`)
-//! - Below-the-fold curated sections & 4-icon-per-frame background icon decoding triggered strictly AFTER Frame-1
-//! - Crisp empty-catalog onboarding banner with 1-click "Build Catalog Now" (`boreal-sync`)
-//! - Reusable live Search Results page for top `SearchEntry` queries.
+//!   respecting `audience: power` disclosure and zero-leak `gio::File::monitor_directory` live
+//!   YAML hot-reload (scheduled strictly after Frame-1)
+//! - Multi-facet filter pill bar (`Verified`, `Strict Sandbox`, `Wayland Native`, `FOSS`,
+//!   `Zero Anti-Features`, `CLI Tools`, `Flatpak`, `RPM`) with Explore-local generation guarding,
+//!   single-query batched reset, and seamless tab switching
+//! - Responsive Hero pick banner + `gtk4::FlowBox` cards rendered instantaneously on Frame-0
+//!   from `home_cache` with symbolic placeholders (ZERO synchronous raster I/O before paint)
+//! - Below-the-fold curated sections & 4-icon-per-frame background icon decoding strictly AFTER Frame-1
+//! - Single unified empty-catalog `jx_empty_state` card with `"Sync Software Catalog"` primary CTA
+//! - Reusable live Search Results page with explicit error callout (`jx_alert("danger", ...)`).
 
 use crate::state::{
     AppContext, CuratedSection, CuratedTab, curated_watch_dirs, load_curated_tabs_for_paths,
     source_mask_labels,
 };
 use crate::views::detail::open_app_detail;
-use crate::views::widgets::{build_home_card, build_pill, build_search_hit_card};
-use boreal_core::{AppKind, HomeCardDto, SearchFilters, SearchHit, TrustTier};
+use crate::views::widgets::{
+    build_home_card, build_pill, build_search_hit_card, jx_alert, jx_empty_state,
+    jx_section_overline,
+};
+use boreal_core::{HomeCardDto, SearchFilters, SearchHit, source_bits};
 use gtk4::gio;
 use gtk4::glib;
 use gtk4::prelude::*;
 use libadwaita as adw;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::time::Duration;
+
+const FLATPAK_SOURCE_MASK: i64 =
+    source_bits::FLATPAK_FLATHUB | source_bits::FLATPAK_FEDORA_OCI | source_bits::FLATPAK_OTHER;
+const RPM_SOURCE_MASK: i64 = source_bits::RPM_FEDORA | source_bits::RPM_THIRDPARTY;
+
+/// Snapshot of active Explore filter chips.
+#[derive(Debug, Clone, Default)]
+struct ExploreFilterSelection {
+    search_filters: SearchFilters,
+    flatpak_only: bool,
+    rpm_only: bool,
+}
+
+impl ExploreFilterSelection {
+    fn is_any_active(&self) -> bool {
+        self.search_filters.verified_only
+            || self.search_filters.strict_sandbox_only
+            || self.search_filters.wayland_only
+            || self.search_filters.foss_only
+            || self.search_filters.zero_anti_features
+            || self.search_filters.cli_only
+            || self.flatpak_only
+            || self.rpm_only
+    }
+}
+
+/// Filter curated YAML tabs according to the active view mode, hiding `audience: power` tabs
+/// in Standard mode.
+pub fn visible_curated_tabs(tabs: &[CuratedTab], power_mode: bool) -> Vec<CuratedTab> {
+    tabs.iter()
+        .filter(|t| power_mode || !t.audience.trim().eq_ignore_ascii_case("power"))
+        .cloned()
+        .collect()
+}
+
+/// Filter search hits by Flatpak / RPM source-mask toggles and apply the display cap.
+pub fn apply_source_mask_filters(
+    hits: &mut Vec<SearchHit>,
+    flatpak_only: bool,
+    rpm_only: bool,
+    max_results: usize,
+) {
+    if flatpak_only || rpm_only {
+        let mut allowed_mask = 0i64;
+        if flatpak_only {
+            allowed_mask |= FLATPAK_SOURCE_MASK;
+        }
+        if rpm_only {
+            allowed_mask |= RPM_SOURCE_MASK;
+        }
+        hits.retain(|hit| (hit.source_mask & allowed_mask) != 0);
+    }
+    hits.truncate(max_results);
+}
 
 /// Build the primary Explore page (rendered immediately on Frame-0 from `home_cache`).
 pub fn build_explore_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
@@ -32,8 +92,8 @@ pub fn build_explore_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
         .spacing(16)
         .margin_top(16)
         .margin_bottom(24)
-        .margin_start(18)
-        .margin_end(18)
+        .margin_start(20)
+        .margin_end(20)
         .build();
 
     let clamp = adw::Clamp::builder()
@@ -42,14 +102,7 @@ pub fn build_explore_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
         .child(&outer)
         .build();
 
-    // 1. Empty-catalog onboarding banner slot (only allocates adw::Banner when catalog is absent).
-    let onboarding_slot = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Vertical)
-        .build();
-    let onboarding_banner: Rc<RefCell<Option<adw::Banner>>> = Rc::new(RefCell::new(None));
-    outer.append(&onboarding_slot);
-
-    // 2. Curated Tab Strip (loaded from data/curated.d/*.yaml + ~/.config/boreal/curated.d/).
+    // 1. Curated Tab Strip (loaded from data/curated.d/*.yaml + ~/.config/boreal/curated.d/).
     let tab_scroller = gtk4::ScrolledWindow::builder()
         .hscrollbar_policy(gtk4::PolicyType::Automatic)
         .vscrollbar_policy(gtk4::PolicyType::Never)
@@ -61,7 +114,7 @@ pub fn build_explore_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
     tab_scroller.set_child(Some(&tab_bar));
     outer.append(&tab_scroller);
 
-    // 3. Multi-Facet Filter Pill Bar
+    // 2. Multi-Facet Filter Pill Bar
     let filter_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
         .spacing(8)
@@ -75,15 +128,20 @@ pub fn build_explore_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
 
     let f_verified = make_filter_chip("Verified", "Filter verified publishers only");
     let f_sandbox = make_filter_chip("Strict Sandbox", "Filter strict sandbox Flatpaks");
-    let f_wayland = make_filter_chip("Wayland", "Filter Wayland native applications");
+    let f_wayland = make_filter_chip("Wayland Native", "Filter Wayland native applications");
     let f_foss = make_filter_chip("FOSS", "Filter Free and Open Source software");
     let f_zero_af = make_filter_chip("Zero Anti-Features", "Hide apps with anti-features");
-    let f_cli = make_filter_chip("CLI Only", "Filter terminal and CLI tools");
+    let f_cli = make_filter_chip("CLI Tools", "Filter terminal and CLI tools");
+    let f_flatpak = make_filter_chip("Flatpak", "Filter Flatpak applications");
+    let f_rpm = make_filter_chip("RPM", "Filter native Fedora RPM packages");
     let clear_filters_btn = gtk4::Button::builder()
-        .label("Reset")
+        .label("Reset Filters")
         .css_classes(["flat", "caption"])
         .visible(false)
         .build();
+    clear_filters_btn.update_property(&[gtk4::accessible::Property::Label(
+        "Reset all active catalog filters",
+    )]);
 
     for chip in [
         &f_verified,
@@ -92,6 +150,8 @@ pub fn build_explore_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
         &f_foss,
         &f_zero_af,
         &f_cli,
+        &f_flatpak,
+        &f_rpm,
     ] {
         filter_box.append(chip);
     }
@@ -104,109 +164,154 @@ pub fn build_explore_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
         .build();
     outer.append(&filter_scroll);
 
-    // 4. Dynamic content container (either Curated Storefront OR Filtered Grid).
+    // 3. Dynamic content container (either Curated Storefront OR Filtered Catalog).
     let content_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(20)
         .build();
     outer.append(&content_box);
 
+    let initial_visible_tabs =
+        visible_curated_tabs(&ctx.curated_tabs.borrow(), ctx.is_power_mode());
     let active_tab_id: Rc<RefCell<String>> = Rc::new(RefCell::new(
-        ctx.curated_tabs
-            .borrow()
+        initial_visible_tabs
             .first()
             .map(|t| t.id.clone())
             .unwrap_or_else(|| "featured".to_string()),
     ));
     let render_epoch: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+    // Explore-local generation counter so filter chips never collide with HeaderBar search!
+    let filter_gen: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+    let batching_filters: Rc<Cell<bool>> = Rc::new(Cell::new(false));
 
-    let read_filters = {
-        let f_verified = f_verified.clone();
-        let f_sandbox = f_sandbox.clone();
-        let f_wayland = f_wayland.clone();
-        let f_foss = f_foss.clone();
-        let f_zero_af = f_zero_af.clone();
-        let f_cli = f_cli.clone();
-        move || SearchFilters {
-            verified_only: f_verified.is_active(),
-            strict_sandbox_only: f_sandbox.is_active(),
-            wayland_only: f_wayland.is_active(),
-            foss_only: f_foss.is_active(),
-            zero_anti_features: f_zero_af.is_active(),
-            cli_only: f_cli.is_active(),
-            limit: 60,
-            ..SearchFilters::default()
-        }
+    let chip_weaks = [
+        f_verified.downgrade(),
+        f_sandbox.downgrade(),
+        f_wayland.downgrade(),
+        f_foss.downgrade(),
+        f_zero_af.downgrade(),
+        f_cli.downgrade(),
+        f_flatpak.downgrade(),
+        f_rpm.downgrade(),
+    ];
+
+    let read_filters: Rc<dyn Fn() -> ExploreFilterSelection> = {
+        let chips = chip_weaks.clone();
+        Rc::new(move || {
+            let active = |idx: usize| chips[idx].upgrade().is_some_and(|b| b.is_active());
+            let flatpak_only = active(6);
+            let rpm_only = active(7);
+            ExploreFilterSelection {
+                search_filters: SearchFilters {
+                    verified_only: active(0),
+                    strict_sandbox_only: active(1),
+                    wayland_only: active(2),
+                    foss_only: active(3),
+                    zero_anti_features: active(4),
+                    cli_only: active(5),
+                    limit: if flatpak_only || rpm_only { 200 } else { 60 },
+                    ..SearchFilters::default()
+                },
+                flatpak_only,
+                rpm_only,
+            }
+        })
     };
 
+    let clear_filters_silent: Rc<dyn Fn()> = {
+        let chips = chip_weaks.clone();
+        let batching = Rc::clone(&batching_filters);
+        Rc::new(move || {
+            batching.set(true);
+            for weak in &chips {
+                if let Some(btn) = weak.upgrade()
+                    && btn.is_active()
+                {
+                    btn.set_active(false);
+                }
+            }
+            batching.set(false);
+        })
+    };
+
+    // Slot enabling filtered-view "Reset Filters" buttons to trigger a single batched reset + render.
+    type CallbackSlot = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
+    let reset_and_render_slot: CallbackSlot = Rc::new(RefCell::new(None));
+
     let render_explore: Rc<dyn Fn()> = {
-        let ctx = Rc::clone(ctx);
-        let onboarding_slot = onboarding_slot.clone();
-        let onboarding_banner = Rc::clone(&onboarding_banner);
-        let content_box = content_box.clone();
+        let ctx_weak = Rc::downgrade(ctx);
+        let content_weak = content_box.downgrade();
+        let clear_btn_weak = clear_filters_btn.downgrade();
         let active_tab_id = Rc::clone(&active_tab_id);
         let render_epoch = Rc::clone(&render_epoch);
-        let clear_filters_btn = clear_filters_btn.clone();
-        let read_filters = read_filters.clone();
+        let filter_gen = Rc::clone(&filter_gen);
+        let read_filters = Rc::clone(&read_filters);
+        let reset_slot = Rc::clone(&reset_and_render_slot);
 
         Rc::new(move || {
+            let (Some(ctx), Some(content_box)) = (ctx_weak.upgrade(), content_weak.upgrade())
+            else {
+                return;
+            };
+
             let epoch = render_epoch.get().wrapping_add(1);
             render_epoch.set(epoch);
 
-            let has_catalog = ctx.catalog.borrow().is_some();
-            if has_catalog {
-                if let Some(banner) = onboarding_banner.borrow().as_ref() {
-                    banner.set_revealed(false);
-                }
-            } else {
-                let mut slot_ref = onboarding_banner.borrow_mut();
-                let banner = slot_ref.get_or_insert_with(|| {
-                    let b = adw::Banner::builder()
-                        .title("Software catalog is not built yet — run boreal-sync to index Fedora RPMs, Flathub & Flatpak apps.")
-                        .button_label("Build Catalog Now")
-                        .build();
-                    let ctx_sync = Rc::clone(&ctx);
-                    b.connect_button_clicked(move |_| {
-                        ctx_sync.trigger_catalog_sync();
-                    });
-                    onboarding_slot.append(&b);
-                    b
-                });
-                banner.set_revealed(true);
+            let selection = read_filters();
+            let any_filter = selection.is_any_active();
+            if let Some(btn) = clear_btn_weak.upgrade() {
+                btn.set_visible(any_filter);
             }
 
-            let filters = read_filters();
-            let any_filter = filters.verified_only
-                || filters.strict_sandbox_only
-                || filters.wayland_only
-                || filters.foss_only
-                || filters.zero_anti_features
-                || filters.cli_only;
-            clear_filters_btn.set_visible(any_filter);
-
             if any_filter {
-                render_filtered_results(&ctx, &content_box, filters);
+                let reset_cb = reset_slot.borrow().clone();
+                render_filtered_results(
+                    &ctx,
+                    &content_box,
+                    selection,
+                    &filter_gen,
+                    &render_epoch,
+                    epoch,
+                    reset_cb,
+                );
             } else {
+                // Invalidate any in-flight filtered query so stale results never overwrite curated view.
+                filter_gen.set(filter_gen.get().wrapping_add(1));
                 let tab_id = active_tab_id.borrow().clone();
                 render_curated_tab(&ctx, &content_box, &tab_id, &render_epoch, epoch);
             }
         })
     };
 
-    // Reusable tab strip builder (used on Frame-0 AND live YAML hot-reloads!)
+    let reset_and_render: Rc<dyn Fn()> = {
+        let clear_silent = Rc::clone(&clear_filters_silent);
+        let render_exp = Rc::clone(&render_explore);
+        Rc::new(move || {
+            clear_silent();
+            render_exp();
+        })
+    };
+    *reset_and_render_slot.borrow_mut() = Some(Rc::clone(&reset_and_render));
+
+    // Reusable tab strip builder (used on Frame-0 AND live YAML hot-reloads; respects `audience`).
     let rebuilding_tabs = Rc::new(Cell::new(false));
     let rebuild_tab_bar: Rc<dyn Fn()> = {
-        let ctx = Rc::clone(ctx);
-        let tab_bar = tab_bar.clone();
+        let ctx_weak = Rc::downgrade(ctx);
+        let tab_bar_weak = tab_bar.downgrade();
         let active_tab_id = Rc::clone(&active_tab_id);
         let render_explore = Rc::clone(&render_explore);
+        let read_filters = Rc::clone(&read_filters);
+        let clear_silent = Rc::clone(&clear_filters_silent);
         let rebuilding_tabs = Rc::clone(&rebuilding_tabs);
 
         Rc::new(move || {
+            let (Some(ctx), Some(tab_bar)) = (ctx_weak.upgrade(), tab_bar_weak.upgrade()) else {
+                return;
+            };
             rebuilding_tabs.set(true);
             clear_box(&tab_bar);
 
-            let tabs = ctx.curated_tabs.borrow().clone();
+            let tabs = visible_curated_tabs(&ctx.curated_tabs.borrow(), ctx.is_power_mode());
             let current = active_tab_id.borrow().clone();
             let selected_id = if tabs.iter().any(|t| t.id == current) {
                 current
@@ -238,19 +343,45 @@ pub fn build_explore_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
                     btn.set_active(true);
                 }
 
-                let tid = tab.id.clone();
-                let active_tab_id = Rc::clone(&active_tab_id);
-                let render_explore = Rc::clone(&render_explore);
-                let rebuilding = Rc::clone(&rebuilding_tabs);
-                btn.connect_toggled(move |b| {
-                    if rebuilding.get() {
-                        return;
-                    }
-                    if b.is_active() {
-                        *active_tab_id.borrow_mut() = tid.clone();
-                        render_explore();
-                    }
-                });
+                // Selecting a different tab clears active filters and switches cleanly to that tab.
+                {
+                    let tid = tab.id.clone();
+                    let active_tab_id = Rc::clone(&active_tab_id);
+                    let render_explore = Rc::clone(&render_explore);
+                    let clear_silent = Rc::clone(&clear_silent);
+                    let rebuilding = Rc::clone(&rebuilding_tabs);
+                    btn.connect_toggled(move |b| {
+                        if rebuilding.get() {
+                            return;
+                        }
+                        if b.is_active() {
+                            *active_tab_id.borrow_mut() = tid.clone();
+                            clear_silent();
+                            render_explore();
+                        }
+                    });
+                }
+
+                // Clicking the already-selected tab while filters are active also exits filtered view!
+                {
+                    let tid = tab.id.clone();
+                    let active_tab_id = Rc::clone(&active_tab_id);
+                    let render_explore = Rc::clone(&render_explore);
+                    let read_filters = Rc::clone(&read_filters);
+                    let clear_silent = Rc::clone(&clear_silent);
+                    let rebuilding = Rc::clone(&rebuilding_tabs);
+                    btn.connect_clicked(move |b| {
+                        if rebuilding.get() {
+                            return;
+                        }
+                        if b.is_active() && read_filters().is_any_active() {
+                            *active_tab_id.borrow_mut() = tid.clone();
+                            clear_silent();
+                            render_explore();
+                        }
+                    });
+                }
+
                 tab_bar.append(&btn);
             }
             rebuilding_tabs.set(false);
@@ -259,7 +390,7 @@ pub fn build_explore_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
 
     rebuild_tab_bar();
 
-    // Wire filter chips
+    // Wire filter chips (guarded by `batching_filters` so Reset triggers only ONE query)
     for chip in [
         &f_verified,
         &f_sandbox,
@@ -267,45 +398,45 @@ pub fn build_explore_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
         &f_foss,
         &f_zero_af,
         &f_cli,
+        &f_flatpak,
+        &f_rpm,
     ] {
         let render_explore = Rc::clone(&render_explore);
-        chip.connect_toggled(move |_| render_explore());
+        let batching = Rc::clone(&batching_filters);
+        chip.connect_toggled(move |_| {
+            if batching.get() {
+                return;
+            }
+            render_explore();
+        });
     }
 
     {
-        let f_verified = f_verified.clone();
-        let f_sandbox = f_sandbox.clone();
-        let f_wayland = f_wayland.clone();
-        let f_foss = f_foss.clone();
-        let f_zero_af = f_zero_af.clone();
-        let f_cli = f_cli.clone();
-        clear_filters_btn.connect_clicked(move |_| {
-            f_verified.set_active(false);
-            f_sandbox.set_active(false);
-            f_wayland.set_active(false);
-            f_foss.set_active(false);
-            f_zero_af.set_active(false);
-            f_cli.set_active(false);
-        });
+        let reset_fn = Rc::clone(&reset_and_render);
+        clear_filters_btn.connect_clicked(move |_| reset_fn());
     }
 
     // Initial Frame-0 render (instant from home_cache — ZERO raster I/O!)
     render_explore();
 
-    // Hot-reload Explore when `boreal-sync` swaps a fresh catalog generation
+    // Keyed hot-reload hook replaces any previous Explore closure cleanly on remount.
     {
-        let render_explore = Rc::clone(&render_explore);
-        ctx.register_reload_hook(move || render_explore());
+        let rebuild_hook = Rc::clone(&rebuild_tab_bar);
+        let render_hook = Rc::clone(&render_explore);
+        ctx.register_reload_hook_keyed("explore", move || {
+            rebuild_hook();
+            render_hook();
+        });
     }
 
-    // Install zero-dependency `gio::File::monitor_directory` live YAML watchers strictly AFTER Frame-1!
+    // Install zero-leak `gio::File::monitor_directory` live YAML watchers strictly AFTER Frame-1!
     {
         let ctx_w = Rc::clone(ctx);
         let tab_bar_weak = tab_bar.downgrade();
-        let rebuild_tabs = Rc::clone(&rebuild_tab_bar);
-        let render_exp = Rc::clone(&render_explore);
+        let rebuild_weak = Rc::downgrade(&rebuild_tab_bar);
+        let render_weak = Rc::downgrade(&render_explore);
         ctx.schedule_after_frame1(move || {
-            install_curated_yaml_watchers(&ctx_w, tab_bar_weak, rebuild_tabs, render_exp);
+            install_curated_yaml_watchers(&ctx_w, tab_bar_weak, rebuild_weak, render_weak);
         });
     }
 
@@ -318,20 +449,27 @@ pub fn build_explore_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
 
 /// Attach GLib-native `gio::File::monitor_directory` inotify watchers to `data/curated.d/`
 /// and `~/.config/boreal/curated.d/` so YAML edits refresh Explore tabs live without restarting.
+/// Explicitly cancels old monitors before clearing and holds ONLY weak references to widgets/state.
 fn install_curated_yaml_watchers(
     ctx: &Rc<AppContext>,
     tab_bar_weak: glib::WeakRef<gtk4::Box>,
-    rebuild_tab_bar: Rc<dyn Fn()>,
-    render_explore: Rc<dyn Fn()>,
+    rebuild_weak: Weak<dyn Fn()>,
+    render_weak: Weak<dyn Fn()>,
 ) {
     let mut monitors = ctx.curated_monitors.borrow_mut();
-    monitors.clear();
+    for old in monitors.drain(..) {
+        old.cancel();
+    }
 
     let mut watch_dirs = curated_watch_dirs(&ctx.paths);
-    // Also watch `~/.config/boreal` (or `--root/config`) if `curated.d` does not exist yet
-    // so creating `curated.d/` at runtime triggers a live reload cleanly.
     let user_curated = ctx.paths.config_dir.join("curated.d");
-    if !user_curated.is_dir() && ctx.paths.config_dir.is_dir() {
+    let watching_user_curated = user_curated.is_dir();
+    // Watch the parent config dir (`paths.config_dir`) if `curated.d` does not exist yet
+    // so creating `curated.d/` at runtime triggers a live reload and starts watching inside it.
+    if !watching_user_curated
+        && ctx.paths.config_dir.is_dir()
+        && !watch_dirs.contains(&ctx.paths.config_dir)
+    {
         watch_dirs.push(ctx.paths.config_dir.clone());
     }
 
@@ -347,11 +485,15 @@ fn install_curated_yaml_watchers(
 
         let ctx_weak = Rc::downgrade(ctx);
         let tab_bar_w = tab_bar_weak.clone();
-        let rebuild_c = Rc::clone(&rebuild_tab_bar);
-        let render_c = Rc::clone(&render_explore);
+        let rebuild_w = rebuild_weak.clone();
+        let render_w = render_weak.clone();
         let debounce_slot = Rc::clone(&pending_reload);
 
-        monitor.connect_changed(move |_, file, other_file, event| {
+        monitor.connect_changed(move |mon, file, other_file, event| {
+            if tab_bar_w.upgrade().is_none() {
+                mon.cancel();
+                return;
+            }
             if !is_relevant_curated_event(file, other_file, event) {
                 return;
             }
@@ -360,20 +502,32 @@ fn install_curated_yaml_watchers(
             }
             let ctx_w = ctx_weak.clone();
             let tb_w = tab_bar_w.clone();
-            let reb = Rc::clone(&rebuild_c);
-            let ren = Rc::clone(&render_c);
+            let reb_w = rebuild_w.clone();
+            let ren_w = render_w.clone();
             let slot = Rc::clone(&debounce_slot);
             let src_id = glib::timeout_add_local_once(Duration::from_millis(150), move || {
                 *slot.borrow_mut() = None;
-                let (Some(ctx), Some(_tb)) = (ctx_w.upgrade(), tb_w.upgrade()) else {
+                let (Some(ctx), Some(_tb), Some(reb), Some(ren)) = (
+                    ctx_w.upgrade(),
+                    tb_w.upgrade(),
+                    reb_w.upgrade(),
+                    ren_w.upgrade(),
+                ) else {
                     return;
                 };
+
                 let fresh = load_curated_tabs_for_paths(&ctx.paths);
                 if fresh != *ctx.curated_tabs.borrow() {
                     *ctx.curated_tabs.borrow_mut() = fresh;
                     reb();
                     ren();
                     ctx.toast("Curated Explore tabs reloaded");
+                }
+
+                // If `curated.d` was just created under `config_dir`, re-arm directory monitors
+                // so subsequent YAML edits inside the new `curated.d/` are watched immediately.
+                if !watching_user_curated && ctx.paths.config_dir.join("curated.d").is_dir() {
+                    install_curated_yaml_watchers(&ctx, tb_w, reb_w, ren_w);
                 }
             });
             *debounce_slot.borrow_mut() = Some(src_id);
@@ -448,62 +602,57 @@ fn render_curated_tab(
 ) {
     clear_box(container);
 
-    let tab: Option<CuratedTab> = ctx
-        .curated_tabs
-        .borrow()
+    let visible_tabs = visible_curated_tabs(&ctx.curated_tabs.borrow(), ctx.is_power_mode());
+    let tab: Option<CuratedTab> = visible_tabs
         .iter()
         .find(|t| t.id == tab_id)
         .cloned()
-        .or_else(|| ctx.curated_tabs.borrow().first().cloned());
+        .or_else(|| visible_tabs.into_iter().next());
 
     let Some(tab) = tab else {
         return;
     };
 
-    // Hero Pick Banner
+    // Responsive Hero Pick Banner (vertical-safe layout prevents clipping on 360px–600px widths)
     if let Some(ref hero) = tab.hero {
         let hero_box = gtk4::Box::builder()
-            .orientation(gtk4::Orientation::Horizontal)
-            .spacing(16)
+            .orientation(gtk4::Orientation::Vertical)
+            .spacing(12)
             .css_classes(["boreal-hero"])
             .build();
 
-        let text_col = gtk4::Box::builder()
-            .orientation(gtk4::Orientation::Vertical)
-            .spacing(6)
-            .hexpand(true)
-            .build();
-
-        let eyebrow = gtk4::Label::builder()
-            .label(format!("FEATURED · {}", tab.title.to_uppercase()))
-            .xalign(0.0)
-            .css_classes(["caption", "accent"])
-            .build();
-        text_col.append(&eyebrow);
+        let eyebrow = jx_section_overline(&format!("FEATURED · {}", tab.title.to_uppercase()));
+        hero_box.append(&eyebrow);
 
         let headline = gtk4::Label::builder()
             .label(&hero.headline)
             .xalign(0.0)
             .wrap(true)
+            .wrap_mode(gtk4::pango::WrapMode::WordChar)
             .css_classes(["title-1"])
             .build();
-        text_col.append(&headline);
+        hero_box.append(&headline);
 
         if !hero.tagline.is_empty() {
             let tag = gtk4::Label::builder()
                 .label(&hero.tagline)
                 .xalign(0.0)
                 .wrap(true)
-                .css_classes(["dim-label"])
+                .wrap_mode(gtk4::pango::WrapMode::WordChar)
+                .css_classes(["jx-editorial"])
                 .build();
-            text_col.append(&tag);
+            hero_box.append(&tag);
         }
 
-        hero_box.append(&text_col);
+        let action_row = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Horizontal)
+            .spacing(12)
+            .margin_top(4)
+            .halign(gtk4::Align::Start)
+            .build();
 
         let open_btn = gtk4::Button::builder()
             .label("Explore Pick")
-            .valign(gtk4::Align::Center)
             .css_classes(["suggested-action", "pill"])
             .build();
         open_btn.update_property(&[gtk4::accessible::Property::Label(&format!(
@@ -515,84 +664,160 @@ fn render_curated_tab(
             let app_id = hero.app_id.clone();
             open_btn.connect_clicked(move |_| open_app_detail(&ctx, &app_id));
         }
-        hero_box.append(&open_btn);
+        action_row.append(&open_btn);
+        hero_box.append(&action_row);
         container.append(&hero_box);
     }
 
-    // Frame-0 `home_cache` section when viewing Featured tab & pre-populated cards exist.
-    let cached_home_cards = ctx.home_cards.borrow().clone();
-    if tab.id == "featured" && !cached_home_cards.is_empty() {
-        let initial_slice = if ctx.is_frame1_painted() {
-            &cached_home_cards[..]
-        } else {
-            // Paint the above-the-fold grid immediately on Frame-0 (zero extra SQLite lookups!)
-            let limit = cached_home_cards.len().min(6);
-            &cached_home_cards[..limit]
-        };
-        append_cards_section(
-            ctx,
-            container,
-            "Ready on Fedora",
-            "Loaded instantaneously from Boreal's Frame-1 home cache",
-            Some("Frame-1 Cached"),
-            initial_slice,
-        );
-    }
-
-    // Empty catalog prominent onboarding card when DB isn't synced yet
+    // Single unified empty-catalog onboarding state when local catalog DB isn't synced yet.
     if ctx.catalog.borrow().is_none() {
-        let status = adw::StatusPage::builder()
-            .icon_name("system-software-install-symbolic")
-            .title("Welcome to Boreal")
-            .description("Build your local Fedora RPM, Flatpak, and CLI catalog in ~2 seconds with zero background daemon bloat.")
-            .build();
-
-        let sync_btn = gtk4::Button::builder()
-            .label("Build Catalog Now")
-            .halign(gtk4::Align::Center)
-            .css_classes(["suggested-action", "pill"])
-            .build();
-        {
-            let ctx = Rc::clone(ctx);
-            sync_btn.connect_clicked(move |_| ctx.trigger_catalog_sync());
-        }
-        status.set_child(Some(&sync_btn));
-        container.append(&status);
-    }
-
-    // On Frame-0 with a populated `home_cache`, defer remaining `home_cache` cards and
-    // below-the-fold YAML sections (and their SQLite lookups) strictly until AFTER Frame-1 paint
-    // so cold start stays <115 ms & low RSS!
-    if !ctx.is_frame1_painted() && tab.id == "featured" && !cached_home_cards.is_empty() {
-        let ctx_post = Rc::clone(ctx);
-        let container_weak = container.downgrade();
-        let sections = tab.sections.clone();
-        let epoch_cell = Rc::clone(render_epoch);
-        ctx.schedule_after_frame1(move || {
-            let Some(container) = container_weak.upgrade() else {
-                return;
-            };
-            if epoch_cell.get() != expected_epoch {
-                return;
-            }
-            let cached = ctx_post.home_cards.borrow().clone();
-            if cached.len() > 6 {
-                append_cards_section(
-                    &ctx_post,
-                    &container,
-                    "More Ready on Fedora",
-                    "Additional verified Fedora & Flathub picks",
-                    None,
-                    &cached[6..],
-                );
-            }
-            render_yaml_sections(&ctx_post, &container, &sections, &cached);
-            ctx_post.schedule_deferred_icon_decode();
-        });
+        let ctx_sync = Rc::clone(ctx);
+        let empty = jx_empty_state(
+            "system-software-install-symbolic",
+            "Welcome to Boreal",
+            "Sync your local Fedora RPM, Flatpak, and CLI catalog to browse verified applications, sandbox ratings, and updates.",
+            Some((
+                "Sync Software Catalog",
+                Box::new(move || ctx_sync.trigger_catalog_sync()),
+            )),
+        );
+        container.append(&empty);
         return;
     }
 
-    render_yaml_sections(ctx, container, &tab.sections, &cached_home_cards);
+    // Track rendered canonical IDs to avoid duplicating apps/sections (e.g., Editor's Picks overlap).
+    let mut rendered_ids: HashSet<String> = HashSet::new();
+    let cached_home_cards = ctx.home_cards.borrow().clone();
+    let mut overline_shown = false;
+
+    // Frame-0 `home_cache` section when viewing Featured tab & pre-populated cards exist.
+    if tab.id == "featured" && !cached_home_cards.is_empty() {
+        if !ctx.is_frame1_painted() {
+            // Paint the above-the-fold grid immediately on Frame-0 (zero extra SQLite lookups!)
+            let limit = cached_home_cards.len().min(6);
+            let mut initial_cards = Vec::with_capacity(limit);
+            for card in &cached_home_cards[..limit] {
+                if rendered_ids.insert(card.canonical_id.clone()) {
+                    initial_cards.push(card.clone());
+                }
+            }
+            let flow = append_cards_section(
+                ctx,
+                container,
+                Some("CURATED"),
+                "Recommended Applications",
+                "Curated Fedora & Flathub Essentials",
+                None,
+                &initial_cards,
+            );
+            overline_shown = true;
+
+            // Defer remaining home_cache cards and below-the-fold YAML sections (plus SQLite lookups)
+            // strictly until AFTER Frame-1 paint so cold start stays fast & low RSS.
+            let ctx_post = Rc::clone(ctx);
+            let container_weak = container.downgrade();
+            let flow_weak = flow.downgrade();
+            let sections = tab.sections.clone();
+            let epoch_cell = Rc::clone(render_epoch);
+            ctx.schedule_after_frame1(move || {
+                let Some(container) = container_weak.upgrade() else {
+                    return;
+                };
+                if epoch_cell.get() != expected_epoch {
+                    return;
+                }
+                let cached = ctx_post.home_cards.borrow().clone();
+                if let Some(flow) = flow_weak.upgrade() {
+                    for card in cached.iter().skip(limit) {
+                        if rendered_ids.insert(card.canonical_id.clone()) {
+                            let ctx_click = Rc::clone(&ctx_post);
+                            let btn = build_home_card(&ctx_post, card, move |canonical_id| {
+                                open_app_detail(&ctx_click, &canonical_id);
+                            });
+                            flow.insert(&btn, -1);
+                        }
+                    }
+                }
+                render_yaml_sections(
+                    &ctx_post,
+                    &container,
+                    &sections,
+                    &cached,
+                    &mut rendered_ids,
+                    overline_shown,
+                );
+                ctx_post.schedule_deferred_icon_decode();
+            });
+            return;
+        }
+
+        let mut unique_cached = Vec::with_capacity(cached_home_cards.len());
+        for card in &cached_home_cards {
+            if rendered_ids.insert(card.canonical_id.clone()) {
+                unique_cached.push(card.clone());
+            }
+        }
+        if !unique_cached.is_empty() {
+            append_cards_section(
+                ctx,
+                container,
+                Some("CURATED"),
+                "Recommended Applications",
+                "Curated Fedora & Flathub Essentials",
+                None,
+                &unique_cached,
+            );
+            overline_shown = true;
+        }
+    }
+
+    let yaml_sections_rendered = render_yaml_sections(
+        ctx,
+        container,
+        &tab.sections,
+        &cached_home_cards,
+        &mut rendered_ids,
+        overline_shown,
+    );
+
+    if rendered_ids.is_empty() && yaml_sections_rendered == 0 {
+        let ctx_sync = Rc::clone(ctx);
+        let empty = jx_empty_state(
+            "folder-saved-search-symbolic",
+            "No Indexed Apps in This Category",
+            "None of the curated applications in this category are present in your local catalog yet. Sync the catalog to refresh repository metadata.",
+            Some((
+                "Sync Software Catalog",
+                Box::new(move || ctx_sync.trigger_catalog_sync()),
+            )),
+        );
+        container.append(&empty);
+    }
+}
+
+fn app_record_to_home_card(app: boreal_core::AppRecord) -> HomeCardDto {
+    let sources = source_mask_labels(app.source_mask);
+    let primary = sources
+        .first()
+        .copied()
+        .unwrap_or("Local Package")
+        .to_string();
+    HomeCardDto {
+        app_id: app.app_id,
+        canonical_id: app.canonical_id,
+        app_kind: app.app_kind,
+        display_name: app.display_name,
+        summary: app.summary,
+        icon_local_path: app.icon_local_path,
+        icon_remote_url: app.icon_remote_url,
+        accent_color_hex: app.accent_color_hex,
+        trust_tier: app.trust_tier,
+        is_verified: app.is_verified,
+        is_foss: app.is_foss,
+        primary_source: primary,
+        source_count: sources.len().max(1),
+        installed: app.installed_mask != 0,
+    }
 }
 
 fn render_yaml_sections(
@@ -600,132 +825,118 @@ fn render_yaml_sections(
     container: &gtk4::Box,
     sections: &[CuratedSection],
     cached_home_cards: &[HomeCardDto],
-) {
+    rendered_ids: &mut HashSet<String>,
+    mut overline_shown: bool,
+) -> usize {
     let cached_by_id: HashMap<&str, &HomeCardDto> = cached_home_cards
         .iter()
         .map(|c| (c.canonical_id.as_str(), c))
         .collect();
 
+    let mut sections_rendered = 0usize;
+
     for section in sections {
         let mut cards = Vec::new();
         {
             let cat_ref = ctx.catalog.borrow();
-            for app_id in &section.apps {
-                if let Some(cached) = cached_by_id.get(app_id.as_str()) {
-                    cards.push((*cached).clone());
-                    continue;
-                }
-                if let Some(db) = cat_ref.as_ref()
-                    && let Ok(Some(app)) = db.get_app_by_canonical_id(app_id)
-                {
-                    let sources = source_mask_labels(app.source_mask);
-                    let primary = sources.first().copied().unwrap_or("Flathub").to_string();
-                    cards.push(HomeCardDto {
-                        app_id: app.app_id,
-                        canonical_id: app.canonical_id,
-                        app_kind: app.app_kind,
-                        display_name: app.display_name,
-                        summary: app.summary,
-                        icon_local_path: app.icon_local_path,
-                        icon_remote_url: app.icon_remote_url,
-                        accent_color_hex: app.accent_color_hex,
-                        trust_tier: app.trust_tier,
-                        is_verified: app.is_verified,
-                        is_foss: app.is_foss,
-                        primary_source: primary,
-                        source_count: sources.len().max(1),
-                        installed: app.installed_mask != 0,
-                    });
-                    continue;
-                }
+            let Some(db) = cat_ref.as_ref() else {
+                // Honest metadata contract: never fabricate Tier 1 / Flathub cards without CatalogDb.
+                continue;
+            };
 
-                // Graceful curated showcase card even before initial sync completes
-                let nice_name = app_id
-                    .rsplit('.')
-                    .next()
-                    .unwrap_or(app_id)
-                    .replace('_', " ");
-                cards.push(HomeCardDto {
-                    app_id: 0,
-                    canonical_id: app_id.clone(),
-                    app_kind: AppKind::Desktop,
-                    display_name: nice_name,
-                    summary: section.subtitle.clone(),
-                    icon_local_path: None,
-                    icon_remote_url: None,
-                    accent_color_hex: None,
-                    trust_tier: TrustTier::Tier1OfficialOrVerifiedFoss,
-                    is_verified: true,
-                    is_foss: true,
-                    primary_source: "Flathub".to_string(),
-                    source_count: 1,
-                    installed: false,
-                });
+            for app_id in &section.apps {
+                if rendered_ids.contains(app_id.as_str()) {
+                    continue;
+                }
+                if let Some(cached) = cached_by_id.get(app_id.as_str()) {
+                    if rendered_ids.insert(cached.canonical_id.clone()) {
+                        cards.push((*cached).clone());
+                    }
+                    continue;
+                }
+                if let Ok(Some(app)) = db.get_app_by_canonical_id(app_id)
+                    && rendered_ids.insert(app.canonical_id.clone())
+                {
+                    cards.push(app_record_to_home_card(app));
+                }
             }
 
-            // Include curated CLI starter stack items (only load overlay if section lists CLI tools)
+            // Resolve curated CLI starter stack items strictly against CatalogDb for honest badges.
             if !section.cli_tools.is_empty() {
                 let overlay = ctx.cli_overlay();
                 for cli_name in &section.cli_tools {
-                    if let Some(entry) = overlay
+                    let rpm_name = overlay
                         .iter()
                         .find(|e| e.rpm == *cli_name || e.name == *cli_name)
+                        .map(|e| e.rpm.as_str())
+                        .unwrap_or(cli_name.as_str());
+                    let cli_canonical = format!("cli:{rpm_name}");
+                    if rendered_ids.contains(&cli_canonical) || rendered_ids.contains(rpm_name) {
+                        continue;
+                    }
+                    let app_opt = db
+                        .get_app_by_canonical_id(&cli_canonical)
+                        .ok()
+                        .flatten()
+                        .or_else(|| db.get_app_by_canonical_id(rpm_name).ok().flatten());
+                    if let Some(app) = app_opt
+                        && rendered_ids.insert(app.canonical_id.clone())
                     {
-                        cards.push(HomeCardDto {
-                            app_id: 0,
-                            canonical_id: format!("cli:{}", entry.rpm),
-                            app_kind: AppKind::CliCurated,
-                            display_name: entry.name.clone(),
-                            summary: entry.summary.clone(),
-                            icon_local_path: None,
-                            icon_remote_url: None,
-                            accent_color_hex: None,
-                            trust_tier: TrustTier::Tier1OfficialOrVerifiedFoss,
-                            is_verified: true,
-                            is_foss: true,
-                            primary_source: "Fedora RPM".to_string(),
-                            source_count: if entry.homebrew.is_some() { 2 } else { 1 },
-                            installed: false,
-                        });
+                        cards.push(app_record_to_home_card(app));
                     }
                 }
             }
         }
 
         if !cards.is_empty() {
+            let overline = if !overline_shown {
+                overline_shown = true;
+                Some("CURATED")
+            } else {
+                None
+            };
             append_cards_section(
                 ctx,
                 container,
+                overline,
                 &section.title,
                 &section.subtitle,
                 section.badge.as_deref(),
                 &cards,
             );
+            sections_rendered += 1;
         }
     }
+
+    sections_rendered
 }
 
 fn append_cards_section(
     ctx: &Rc<AppContext>,
     container: &gtk4::Box,
+    overline: Option<&str>,
     title: &str,
     subtitle: &str,
     badge: Option<&str>,
     cards: &[HomeCardDto],
-) {
+) -> gtk4::FlowBox {
     let section_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(10)
+        .spacing(12)
         .build();
+
+    if let Some(eyebrow) = overline {
+        section_box.append(&jx_section_overline(eyebrow));
+    }
 
     let hdr = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
-        .spacing(10)
+        .spacing(12)
         .build();
 
     let title_col = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(2)
+        .spacing(4)
         .hexpand(true)
         .build();
 
@@ -733,6 +944,8 @@ fn append_cards_section(
         &gtk4::Label::builder()
             .label(title)
             .xalign(0.0)
+            .wrap(true)
+            .wrap_mode(gtk4::pango::WrapMode::WordChar)
             .css_classes(["title-3"])
             .build(),
     );
@@ -741,7 +954,9 @@ fn append_cards_section(
             &gtk4::Label::builder()
                 .label(subtitle)
                 .xalign(0.0)
-                .css_classes(["dim-label", "caption"])
+                .wrap(true)
+                .wrap_mode(gtk4::pango::WrapMode::WordChar)
+                .css_classes(["jx-editorial"])
                 .build(),
         );
     }
@@ -771,22 +986,107 @@ fn append_cards_section(
 
     section_box.append(&flow);
     container.append(&section_box);
+    flow
 }
 
-fn render_filtered_results(ctx: &Rc<AppContext>, container: &gtk4::Box, filters: SearchFilters) {
-    clear_box(container);
+fn build_filtered_header(count: Option<usize>, on_reset: &Option<Rc<dyn Fn()>>) -> gtk4::Box {
+    let header_wrap = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(8)
+        .build();
 
-    let loading = gtk4::Label::builder()
+    header_wrap.append(&jx_section_overline("FILTERED CATALOG"));
+
+    let hdr_row = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(12)
+        .build();
+
+    let title_lbl = gtk4::Label::builder()
+        .label("Filtered Catalog")
+        .xalign(0.0)
+        .hexpand(true)
+        .wrap(true)
+        .wrap_mode(gtk4::pango::WrapMode::WordChar)
+        .css_classes(["title-2"])
+        .build();
+    hdr_row.append(&title_lbl);
+
+    if let Some(n) = count {
+        let pill_text = if n == 1 {
+            "1 result".to_string()
+        } else {
+            format!("{n} results")
+        };
+        hdr_row.append(&build_pill(&pill_text, "pill-accent", None));
+    }
+
+    if let Some(reset_cb) = on_reset {
+        let reset_btn = gtk4::Button::builder()
+            .label("Reset Filters")
+            .valign(gtk4::Align::Center)
+            .css_classes(["flat"])
+            .build();
+        reset_btn.update_property(&[gtk4::accessible::Property::Label(
+            "Clear all catalog filters and return to curated view",
+        )]);
+        let cb = Rc::clone(reset_cb);
+        reset_btn.connect_clicked(move |_| cb());
+        hdr_row.append(&reset_btn);
+    }
+
+    header_wrap.append(&hdr_row);
+    header_wrap
+}
+
+fn render_filtered_results(
+    ctx: &Rc<AppContext>,
+    container: &gtk4::Box,
+    selection: ExploreFilterSelection,
+    filter_gen: &Rc<Cell<u64>>,
+    render_epoch: &Rc<Cell<u64>>,
+    expected_epoch: u64,
+    on_reset: Option<Rc<dyn Fn()>>,
+) {
+    clear_box(container);
+    container.append(&build_filtered_header(None, &on_reset));
+
+    let loading_row = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(12)
+        .halign(gtk4::Align::Start)
+        .valign(gtk4::Align::Center)
+        .margin_top(8)
+        .margin_bottom(8)
+        .build();
+    let spinner = gtk4::Spinner::builder()
+        .spinning(true)
+        .width_request(20)
+        .height_request(20)
+        .build();
+    let loading_lbl = gtk4::Label::builder()
         .label("Filtering catalog…")
         .xalign(0.0)
-        .css_classes(["dim-label"])
+        .css_classes(["jx-editorial"])
         .build();
-    container.append(&loading);
+    loading_row.append(&spinner);
+    loading_row.append(&loading_lbl);
+    container.append(&loading_row);
 
-    let gen_id = ctx.search_debounce.bump("");
-    let rx = ctx.search_client().query(gen_id, String::new(), filters);
+    // Use Explore-local generation counter instead of `ctx.search_debounce`.
+    let gen_id = filter_gen.get().wrapping_add(1);
+    filter_gen.set(gen_id);
+
+    let flatpak_only = selection.flatpak_only;
+    let rpm_only = selection.rpm_only;
+    let rx = ctx
+        .search_client()
+        .query(gen_id, String::new(), selection.search_filters);
+
     let container_weak = container.downgrade();
     let ctx_weak = Rc::downgrade(ctx);
+    let filter_gen_c = Rc::clone(filter_gen);
+    let epoch_c = Rc::clone(render_epoch);
 
     glib::MainContext::default().spawn_local(async move {
         let Ok((resp_gen, result)) = rx.await else {
@@ -795,53 +1095,71 @@ fn render_filtered_results(ctx: &Rc<AppContext>, container: &gtk4::Box, filters:
         let (Some(container), Some(ctx)) = (container_weak.upgrade(), ctx_weak.upgrade()) else {
             return;
         };
-        if !ctx.search_debounce.is_current(resp_gen) {
+        if filter_gen_c.get() != resp_gen || epoch_c.get() != expected_epoch {
             return;
         }
         clear_box(&container);
 
         match result {
-            Ok(hits) if !hits.is_empty() => {
-                let hdr = gtk4::Label::builder()
-                    .label(format!("{} matching applications", hits.len()))
-                    .xalign(0.0)
-                    .css_classes(["title-3"])
-                    .build();
-                container.append(&hdr);
+            Ok(mut hits) => {
+                apply_source_mask_filters(&mut hits, flatpak_only, rpm_only, 60);
+                container.append(&build_filtered_header(Some(hits.len()), &on_reset));
 
-                let flow = gtk4::FlowBox::builder()
-                    .selection_mode(gtk4::SelectionMode::None)
-                    .column_spacing(12)
-                    .row_spacing(12)
-                    .homogeneous(true)
-                    .max_children_per_line(4)
-                    .min_children_per_line(1)
-                    .build();
+                if !hits.is_empty() {
+                    let flow = gtk4::FlowBox::builder()
+                        .selection_mode(gtk4::SelectionMode::None)
+                        .column_spacing(12)
+                        .row_spacing(12)
+                        .homogeneous(true)
+                        .max_children_per_line(4)
+                        .min_children_per_line(1)
+                        .build();
 
-                for hit in &hits {
-                    let ctx_c = Rc::clone(&ctx);
-                    let card = build_search_hit_card(&ctx, hit, move |id| {
-                        open_app_detail(&ctx_c, &id);
+                    for hit in &hits {
+                        let ctx_c = Rc::clone(&ctx);
+                        let card = build_search_hit_card(&ctx, hit, move |id| {
+                            open_app_detail(&ctx_c, &id);
+                        });
+                        flow.insert(&card, -1);
+                    }
+                    container.append(&flow);
+                } else if ctx.catalog.borrow().is_none() {
+                    let ctx_sync = Rc::clone(&ctx);
+                    let empty = jx_empty_state(
+                        "system-software-install-symbolic",
+                        "Catalog Not Synced",
+                        "Sync your local Fedora RPM, Flatpak, and CLI catalog to browse filtered applications.",
+                        Some((
+                            "Sync Software Catalog",
+                            Box::new(move || ctx_sync.trigger_catalog_sync()),
+                        )),
+                    );
+                    container.append(&empty);
+                } else {
+                    let action = on_reset.as_ref().map(|cb| {
+                        let cb_c = Rc::clone(cb);
+                        (
+                            "Reset Filters",
+                            Box::new(move || cb_c()) as Box<dyn Fn()>,
+                        )
                     });
-                    flow.insert(&card, -1);
+                    let empty = jx_empty_state(
+                        "system-search-symbolic",
+                        "No Matching Applications",
+                        "Try relaxing one or more trust, sandbox, or source filters to broaden results.",
+                        action,
+                    );
+                    container.append(&empty);
                 }
-                container.append(&flow);
-            }
-            Ok(_) => {
-                let empty = adw::StatusPage::builder()
-                    .icon_name("system-search-symbolic")
-                    .title("No Matching Applications")
-                    .description("Try relaxing one or more trust/sandbox filters or run boreal-sync to populate the full catalog.")
-                    .build();
-                container.append(&empty);
             }
             Err(err) => {
-                let empty = adw::StatusPage::builder()
-                    .icon_name("dialog-error-symbolic")
-                    .title("Filter Query Failed")
-                    .description(&err)
-                    .build();
-                container.append(&empty);
+                container.append(&build_filtered_header(None, &on_reset));
+                container.append(&jx_alert(
+                    "danger",
+                    "dialog-error-symbolic",
+                    "Filter Query Failed",
+                    Some(&err),
+                ));
             }
         }
     });
@@ -851,49 +1169,93 @@ fn render_filtered_results(ctx: &Rc<AppContext>, container: &gtk4::Box, filters:
 pub fn build_search_results_page(
     ctx: &Rc<AppContext>,
     query: &str,
-    hits: &[SearchHit],
+    result: Result<&[SearchHit], &str>,
 ) -> gtk4::ScrolledWindow {
     let outer = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(14)
+        .spacing(16)
         .margin_top(16)
         .margin_bottom(24)
-        .margin_start(18)
-        .margin_end(18)
+        .margin_start(20)
+        .margin_end(20)
+        .build();
+
+    outer.append(&jx_section_overline("SEARCH"));
+
+    let hdr_row = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(12)
         .build();
 
     let hdr = gtk4::Label::builder()
-        .label(format!("Search results for \"{query}\" ({})", hits.len()))
+        .label(format!("Search results for \"{query}\""))
         .xalign(0.0)
+        .hexpand(true)
+        .wrap(true)
+        .wrap_mode(gtk4::pango::WrapMode::WordChar)
         .css_classes(["title-2"])
         .build();
-    outer.append(&hdr);
+    hdr_row.append(&hdr);
 
-    if hits.is_empty() {
-        let status = adw::StatusPage::builder()
-            .icon_name("system-search-symbolic")
-            .title("No Results Found")
-            .description("Try operators like bin:rg, rpm:ripgrep, flatpak:firefox, verified:yes, or sync the catalog.")
-            .build();
-        outer.append(&status);
-    } else {
-        let flow = gtk4::FlowBox::builder()
-            .selection_mode(gtk4::SelectionMode::None)
-            .column_spacing(12)
-            .row_spacing(12)
-            .homogeneous(true)
-            .max_children_per_line(3)
-            .min_children_per_line(1)
-            .build();
+    if let Ok(hits) = result {
+        let count_txt = if hits.len() == 1 {
+            "1 match".to_string()
+        } else {
+            format!("{} matches", hits.len())
+        };
+        hdr_row.append(&build_pill(&count_txt, "pill-accent", None));
+    }
+    outer.append(&hdr_row);
 
-        for hit in hits {
-            let ctx_c = Rc::clone(ctx);
-            let card = build_search_hit_card(ctx, hit, move |id| {
-                open_app_detail(&ctx_c, &id);
-            });
-            flow.insert(&card, -1);
+    match result {
+        Err(err) => {
+            outer.append(&jx_alert(
+                "danger",
+                "dialog-error-symbolic",
+                "Search Query Failed",
+                Some(err),
+            ));
         }
-        outer.append(&flow);
+        Ok([]) => {
+            if ctx.catalog.borrow().is_none() {
+                let ctx_sync = Rc::clone(ctx);
+                outer.append(&jx_empty_state(
+                    "system-software-install-symbolic",
+                    "Catalog Not Synced",
+                    "Sync your local Fedora RPM, Flatpak, and CLI catalog before searching.",
+                    Some((
+                        "Sync Software Catalog",
+                        Box::new(move || ctx_sync.trigger_catalog_sync()),
+                    )),
+                ));
+            } else {
+                outer.append(&jx_empty_state(
+                    "system-search-symbolic",
+                    "No Results Found",
+                    "Try operators like bin:rg, rpm:ripgrep, flatpak:firefox, verified:yes, or adjust your query.",
+                    None,
+                ));
+            }
+        }
+        Ok(hits) => {
+            let flow = gtk4::FlowBox::builder()
+                .selection_mode(gtk4::SelectionMode::None)
+                .column_spacing(12)
+                .row_spacing(12)
+                .homogeneous(true)
+                .max_children_per_line(3)
+                .min_children_per_line(1)
+                .build();
+
+            for hit in hits {
+                let ctx_c = Rc::clone(ctx);
+                let card = build_search_hit_card(ctx, hit, move |id| {
+                    open_app_detail(&ctx_c, &id);
+                });
+                flow.insert(&card, -1);
+            }
+            outer.append(&flow);
+        }
     }
 
     let clamp = adw::Clamp::builder()
@@ -911,6 +1273,43 @@ pub fn build_search_results_page(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use boreal_core::{AppKind, TrustTier};
+
+    fn dummy_tab(id: &str, audience: &str) -> CuratedTab {
+        CuratedTab {
+            schema_version: 1,
+            id: id.to_string(),
+            title: id.to_string(),
+            subtitle: String::new(),
+            icon: None,
+            order: 10,
+            audience: audience.to_string(),
+            hero: None,
+            sections: Vec::new(),
+        }
+    }
+
+    fn dummy_hit(id: &str, source_mask: i64) -> SearchHit {
+        SearchHit {
+            app_id: 1,
+            canonical_id: id.to_string(),
+            app_kind: AppKind::Desktop,
+            display_name: id.to_string(),
+            summary: String::new(),
+            trust_tier: TrustTier::Tier1OfficialOrVerifiedFoss,
+            is_verified: true,
+            is_foss: true,
+            source_mask,
+            installed_mask: 0,
+            has_update: false,
+            has_security_update: false,
+            icon_local_path: None,
+            icon_remote_url: None,
+            accent_color_hex: None,
+            matched_binary: None,
+            score: 1.0,
+        }
+    }
 
     #[test]
     fn curated_yaml_path_filter_accepts_yaml_and_ignores_temp_files() {
@@ -928,5 +1327,54 @@ mod tests {
             "/tmp/curated.d/10-gaming.yaml~"
         )));
         assert!(!is_curated_yaml_path(Path::new("/tmp/curated.d/README.md")));
+    }
+
+    #[test]
+    fn visible_curated_tabs_hides_power_audience_in_standard_mode() {
+        let tabs = vec![
+            dummy_tab("featured", "all"),
+            dummy_tab("dev-systems", "power"),
+            dummy_tab("ops-lab", "Power"),
+            dummy_tab("privacy", "all"),
+        ];
+
+        let std_tabs = visible_curated_tabs(&tabs, false);
+        let std_ids: Vec<&str> = std_tabs.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(std_ids, vec!["featured", "privacy"]);
+
+        let power_tabs = visible_curated_tabs(&tabs, true);
+        let power_ids: Vec<&str> = power_tabs.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(
+            power_ids,
+            vec!["featured", "dev-systems", "ops-lab", "privacy"]
+        );
+    }
+
+    #[test]
+    fn source_mask_filter_handles_flatpak_rpm_and_union_cleanly() {
+        let base = vec![
+            dummy_hit("org.example.Flatpak", source_bits::FLATPAK_FLATHUB),
+            dummy_hit("org.example.Rpm", source_bits::RPM_FEDORA),
+            dummy_hit(
+                "org.example.Both",
+                source_bits::FLATPAK_FEDORA_OCI | source_bits::RPM_FEDORA,
+            ),
+            dummy_hit("org.example.Brew", source_bits::HOMEBREW),
+        ];
+
+        let mut fp = base.clone();
+        apply_source_mask_filters(&mut fp, true, false, 60);
+        let fp_ids: Vec<&str> = fp.iter().map(|h| h.canonical_id.as_str()).collect();
+        assert_eq!(fp_ids, vec!["org.example.Flatpak", "org.example.Both"]);
+
+        let mut rpm = base.clone();
+        apply_source_mask_filters(&mut rpm, false, true, 60);
+        let rpm_ids: Vec<&str> = rpm.iter().map(|h| h.canonical_id.as_str()).collect();
+        assert_eq!(rpm_ids, vec!["org.example.Rpm", "org.example.Both"]);
+
+        let mut both = base.clone();
+        apply_source_mask_filters(&mut both, true, true, 2);
+        let both_ids: Vec<&str> = both.iter().map(|h| h.canonical_id.as_str()).collect();
+        assert_eq!(both_ids, vec!["org.example.Flatpak", "org.example.Rpm"]);
     }
 }

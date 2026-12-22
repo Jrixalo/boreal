@@ -2,8 +2,10 @@
 //!
 //! Cold-Start & Zero-Idle-RAM Contract:
 //! - NEVER called before Frame-1 paint.
-//! - Always probes `org.freedesktop.DBus.NameHasOwner("dev.boreal.Store1")` FIRST so calling
-//!   any method on [`DaemonClient`] NEVER D-Bus-activates or wakes `boreald` eagerly!
+//! - Reuses a cached Session D-Bus connection (`tokio::sync::Mutex`) instead of re-handshaking on
+//!   every call, probes `org.freedesktop.DBus.NameHasOwner("dev.boreal.Store1")` FIRST, AND passes
+//!   `MethodFlags::NoAutoStart` on every D-Bus method call so `boreald` is NEVER auto-activated
+//!   even across a TOCTOU daemon exit window!
 //! - When `boreald` is not running (or any D-Bus call fails/times out), every method returns
 //!   `None` so callers fall back transparently to local `CatalogDb` / `boreal-backends`.
 
@@ -11,15 +13,50 @@ use boreal_backends::{CoexistenceStatus, TwoLanePlan};
 use boreal_core::paths::{SESSION_BUS_NAME, SESSION_BUS_PATH};
 use boreal_core::{CatalogStats, HostProfile, TxRecord};
 use serde::de::DeserializeOwned;
+use std::sync::OnceLock;
 use std::time::Duration;
+use zbus::proxy::MethodFlags;
 
 const IFACE_CATALOG: &str = "dev.boreal.Store1.Catalog";
 const IFACE_UPDATES: &str = "dev.boreal.Store1.Updates";
 const IFACE_TRANSACTIONS: &str = "dev.boreal.Store1.Transactions";
 
 const PROBE_TIMEOUT: Duration = Duration::from_millis(250);
-const CALL_TIMEOUT: Duration = Duration::from_millis(1200);
+const CALL_TIMEOUT: Duration = Duration::from_millis(1500);
 const LONG_CALL_TIMEOUT: Duration = Duration::from_secs(15);
+const SYNC_CALL_TIMEOUT: Duration = Duration::from_secs(120);
+
+static SESSION_CONN: OnceLock<tokio::sync::Mutex<Option<zbus::Connection>>> = OnceLock::new();
+
+fn session_conn_cell() -> &'static tokio::sync::Mutex<Option<zbus::Connection>> {
+    SESSION_CONN.get_or_init(|| tokio::sync::Mutex::new(None))
+}
+
+async fn get_or_connect_session() -> Option<zbus::Connection> {
+    let mut guard = session_conn_cell().lock().await;
+    if let Some(ref conn) = *guard {
+        return Some(conn.clone());
+    }
+    match tokio::time::timeout(PROBE_TIMEOUT, zbus::Connection::session()).await {
+        Ok(Ok(conn)) => {
+            *guard = Some(conn.clone());
+            Some(conn)
+        }
+        Ok(Err(err)) => {
+            tracing::debug!(error = %err, "session D-Bus unavailable");
+            None
+        }
+        Err(_) => {
+            tracing::debug!("session D-Bus connection timed out");
+            None
+        }
+    }
+}
+
+async fn clear_cached_session() {
+    let mut guard = session_conn_cell().lock().await;
+    *guard = None;
+}
 
 /// Stateless helper querying an already-running `boreald` session daemon without auto-starting it.
 #[derive(Debug, Default, Clone, Copy)]
@@ -45,11 +82,33 @@ impl DaemonClient {
     /// Trigger a catalog sync via `dev.boreal.Store1.Catalog.TriggerSync(force)` if `boreald` is running.
     pub async fn trigger_sync_if_running(force: bool) -> Option<Result<String, String>> {
         let conn = Self::connect_if_running().await?;
-        let proxy = zbus::Proxy::new(&conn, SESSION_BUS_NAME, SESSION_BUS_PATH, IFACE_CATALOG)
+        let proxy = match zbus::Proxy::new(&conn, SESSION_BUS_NAME, SESSION_BUS_PATH, IFACE_CATALOG)
             .await
-            .ok()?;
-        let res = proxy.call::<_, _, String>("TriggerSync", &(force,)).await;
-        Some(res.map_err(|e| e.to_string()))
+        {
+            Ok(p) => p,
+            Err(err) => {
+                tracing::warn!(error = %err, "failed to create Catalog proxy");
+                return None;
+            }
+        };
+        let args = (force,);
+        let call = proxy.call_with_flags::<_, _, String>(
+            "TriggerSync",
+            MethodFlags::NoAutoStart.into(),
+            &args,
+        );
+        match tokio::time::timeout(SYNC_CALL_TIMEOUT, call).await {
+            Ok(Ok(Some(summary))) => Some(Ok(summary)),
+            Ok(Ok(None)) => Some(Ok("Catalog sync finished".to_string())),
+            Ok(Err(err)) => {
+                tracing::warn!(error = %err, "boreald TriggerSync call failed");
+                Some(Err(err.to_string()))
+            }
+            Err(_) => {
+                tracing::warn!("boreald TriggerSync timed out after 120s");
+                Some(Err("boreald TriggerSync timed out after 120s".to_string()))
+            }
+        }
     }
 
     /// Fetch the reconciled Two-Lane update plan from `dev.boreal.Store1.Updates.GetUpdatePlan`
@@ -69,51 +128,59 @@ impl DaemonClient {
         call_json_if_running(IFACE_TRANSACTIONS, "ListQueue", &(), CALL_TIMEOUT).await
     }
 
-    /// Enqueue a transaction record on `dev.boreal.Store1.Transactions.EnqueuePlan` if `boreald` is running.
-    pub async fn enqueue_plan_if_running(
-        backend: &str,
-        op: &str,
-        targets_json: &str,
-    ) -> Option<String> {
-        let conn = Self::connect_if_running().await?;
-        let proxy = zbus::Proxy::new(
-            &conn,
-            SESSION_BUS_NAME,
-            SESSION_BUS_PATH,
-            IFACE_TRANSACTIONS,
-        )
-        .await
-        .ok()?;
-        let args = (backend, op, targets_json);
-        let call = proxy.call::<_, _, String>("EnqueuePlan", &args);
-        tokio::time::timeout(CALL_TIMEOUT, call).await.ok()?.ok()
-    }
-
     /// Cancel an active transaction via `dev.boreal.Store1.Transactions.CancelTx` if `boreald` is running.
-    #[allow(dead_code)]
     pub async fn cancel_tx_if_running(tx_id: &str) -> Option<(bool, String)> {
         let conn = Self::connect_if_running().await?;
-        let proxy = zbus::Proxy::new(
+        let proxy = match zbus::Proxy::new(
             &conn,
             SESSION_BUS_NAME,
             SESSION_BUS_PATH,
             IFACE_TRANSACTIONS,
         )
         .await
-        .ok()?;
+        {
+            Ok(p) => p,
+            Err(err) => {
+                tracing::warn!(error = %err, "failed to create Transactions proxy for CancelTx");
+                return None;
+            }
+        };
         let args = (tx_id,);
-        let call = proxy.call::<_, _, (bool, String)>("CancelTx", &args);
-        tokio::time::timeout(CALL_TIMEOUT, call).await.ok()?.ok()
+        let call = proxy.call_with_flags::<_, _, (bool, String)>(
+            "CancelTx",
+            MethodFlags::NoAutoStart.into(),
+            &args,
+        );
+        match tokio::time::timeout(CALL_TIMEOUT, call).await {
+            Ok(Ok(Some(res))) => Some(res),
+            Ok(Ok(None)) => None,
+            Ok(Err(err)) => {
+                tracing::warn!(error = %err, tx_id, "boreald CancelTx failed");
+                None
+            }
+            Err(_) => {
+                tracing::warn!(tx_id, "boreald CancelTx timed out");
+                None
+            }
+        }
     }
 
-    /// Connect to the Session D-Bus and verify `dev.boreal.Store1` already has an owner.
+    /// Connect to the Session D-Bus (reusing cached connection) and verify `dev.boreal.Store1`
+    /// already has an owner.
     async fn connect_if_running() -> Option<zbus::Connection> {
+        let conn = get_or_connect_session().await?;
         let probe = async {
-            let conn = zbus::Connection::session().await.ok()?;
             let dbus = zbus::fdo::DBusProxy::new(&conn).await.ok()?;
             let bus_name = SESSION_BUS_NAME.try_into().ok()?;
-            let owned = dbus.name_has_owner(bus_name).await.ok()?;
-            if owned { Some(conn) } else { None }
+            match dbus.name_has_owner(bus_name).await {
+                Ok(true) => Some(conn.clone()),
+                Ok(false) => None,
+                Err(err) => {
+                    tracing::debug!(error = %err, "NameHasOwner probe failed; clearing cached bus");
+                    clear_cached_session().await;
+                    None
+                }
+            }
         };
         tokio::time::timeout(PROBE_TIMEOUT, probe)
             .await
@@ -133,14 +200,33 @@ where
     B: serde::ser::Serialize + zbus::zvariant::DynamicType,
 {
     let conn = DaemonClient::connect_if_running().await?;
-    let proxy = zbus::Proxy::new(&conn, SESSION_BUS_NAME, SESSION_BUS_PATH, interface)
-        .await
-        .ok()?;
-    let raw: String = tokio::time::timeout(timeout, proxy.call(method, body))
-        .await
-        .ok()?
-        .ok()?;
-    serde_json::from_str(&raw).ok()
+    let proxy = match zbus::Proxy::new(&conn, SESSION_BUS_NAME, SESSION_BUS_PATH, interface).await {
+        Ok(p) => p,
+        Err(err) => {
+            tracing::warn!(interface, method, error = %err, "failed to create D-Bus proxy");
+            return None;
+        }
+    };
+    let call = proxy.call_with_flags::<_, _, String>(method, MethodFlags::NoAutoStart.into(), body);
+    let raw = match tokio::time::timeout(timeout, call).await {
+        Ok(Ok(Some(raw))) => raw,
+        Ok(Ok(None)) => return None,
+        Ok(Err(err)) => {
+            tracing::debug!(interface, method, error = %err, "D-Bus method call failed");
+            return None;
+        }
+        Err(_) => {
+            tracing::warn!(interface, method, "D-Bus method call timed out");
+            return None;
+        }
+    };
+    match serde_json::from_str(&raw) {
+        Ok(parsed) => Some(parsed),
+        Err(err) => {
+            tracing::warn!(interface, method, error = %err, "failed to deserialize D-Bus JSON payload");
+            None
+        }
+    }
 }
 
 #[cfg(test)]

@@ -23,6 +23,10 @@ pub struct CliArgs {
     #[arg(long)]
     pub smoke_exit_after_paint: bool,
 
+    /// Internal QA hook: exercise every screen, dialog, and theme mode under fatal-warnings, then exit.
+    #[arg(long, hide = true)]
+    pub smoke_audit_views: bool,
+
     /// Override XDG storage root directory (useful for isolated tests and benchmarks).
     #[arg(long, value_name = "PATH")]
     pub root: Option<PathBuf>,
@@ -80,6 +84,7 @@ pub enum LaunchTarget {
 pub struct LaunchConfig {
     pub perf_trace: bool,
     pub smoke_exit_after_paint: bool,
+    pub smoke_audit_views: bool,
     pub root_override: Option<PathBuf>,
     pub target: LaunchTarget,
 }
@@ -100,10 +105,55 @@ impl LaunchConfig {
         Ok(Self {
             perf_trace: parsed.perf_trace,
             smoke_exit_after_paint: parsed.smoke_exit_after_paint,
+            smoke_audit_views: parsed.smoke_audit_views,
             root_override: parsed.root,
             target,
         })
     }
+}
+
+/// Percent-decode a URI path/query segment losslessly into UTF-8.
+pub fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn strip_ascii_prefix_ignore_case<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    if s.len() < prefix.len() || !s.is_char_boundary(prefix.len()) {
+        return None;
+    }
+    if s[..prefix.len()].eq_ignore_ascii_case(prefix) {
+        Some(&s[prefix.len()..])
+    } else {
+        None
+    }
+}
+
+fn strip_query_and_fragment(s: &str) -> &str {
+    s.split(['?', '#']).next().unwrap_or(s)
 }
 
 /// Classify a `boreal://` URI or local filesystem path into a [`LaunchTarget`].
@@ -113,41 +163,49 @@ pub fn classify_launch_target(raw: &str) -> LaunchTarget {
         return LaunchTarget::None;
     }
 
-    if let Some(rest) = trimmed
-        .strip_prefix("boreal://")
-        .or_else(|| trimmed.strip_prefix("BOREAL://"))
-    {
-        let cleaned = rest.trim_start_matches('/');
-        if let Some(app_id) = cleaned
-            .strip_prefix("app/")
-            .or_else(|| cleaned.strip_prefix("details/"))
+    if let Some(rest) = strip_ascii_prefix_ignore_case(trimmed, "boreal://") {
+        let cleaned = strip_query_and_fragment(rest).trim_start_matches('/');
+        if let Some(app_id) = strip_ascii_prefix_ignore_case(cleaned, "app/")
+            .or_else(|| strip_ascii_prefix_ignore_case(cleaned, "details/"))
         {
-            let id = app_id.trim_matches('/').trim();
+            let id = percent_decode(app_id.trim_matches('/').trim());
+            let id = id.trim();
             if !id.is_empty() {
                 return LaunchTarget::AppDetail(id.to_string());
             }
         }
-        if let Some(query) = cleaned.strip_prefix("search/") {
-            let q = query.trim_matches('/').trim();
+        if let Some(query) = strip_ascii_prefix_ignore_case(cleaned, "search/") {
+            let q = percent_decode(query.trim_matches('/').trim());
+            let q = q.trim();
             if !q.is_empty() {
                 return LaunchTarget::Search(q.to_string());
             }
         }
-        if let Some(bp) = cleaned.strip_prefix("blueprint/") {
-            let target = bp.trim();
+        if let Some(bp) = strip_ascii_prefix_ignore_case(cleaned, "blueprint/") {
+            let target = percent_decode(bp.trim());
+            let target = target.trim();
             if !target.is_empty() {
                 return LaunchTarget::Blueprint(target.to_string());
             }
         }
         // Bare `boreal://org.mozilla.firefox` shorthand.
         if !cleaned.is_empty() && !cleaned.contains('/') {
-            return LaunchTarget::AppDetail(cleaned.to_string());
+            let decoded = percent_decode(cleaned);
+            if !decoded.trim().is_empty() {
+                return LaunchTarget::AppDetail(decoded.trim().to_string());
+            }
         }
         return LaunchTarget::None;
     }
 
-    // Handle `file://` URI if passed by a desktop launcher or file manager.
-    let path_str = trimmed.strip_prefix("file://").unwrap_or(trimmed);
+    // Handle `file://` and `file://localhost/` URIs passed by desktop launchers or file managers.
+    let path_str = if let Some(after_scheme) = strip_ascii_prefix_ignore_case(trimmed, "file://") {
+        let no_qf = strip_query_and_fragment(after_scheme);
+        let without_host = strip_ascii_prefix_ignore_case(no_qf, "localhost").unwrap_or(no_qf);
+        percent_decode(without_host)
+    } else {
+        trimmed.to_string()
+    };
     let path = PathBuf::from(path_str);
 
     if let Some(kind) = detect_sideload_kind(&path) {
@@ -335,12 +393,12 @@ mod tests {
             LaunchTarget::AppDetail("org.mozilla.firefox".to_string())
         );
         assert_eq!(
-            classify_launch_target("boreal://search/ripgrep"),
-            LaunchTarget::Search("ripgrep".to_string())
+            classify_launch_target("Boreal://search/hello%20world?ref=menu#top"),
+            LaunchTarget::Search("hello world".to_string())
         );
         assert_eq!(
-            classify_launch_target("boreal://blueprint/workstation.yaml"),
-            LaunchTarget::Blueprint("workstation.yaml".to_string())
+            classify_launch_target("boreal://blueprint/my%20workstation.yaml?v=1"),
+            LaunchTarget::Blueprint("my workstation.yaml".to_string())
         );
         assert_eq!(
             classify_launch_target("/home/user/Downloads/BambuStudio.AppImage"),
@@ -350,8 +408,15 @@ mod tests {
             )
         );
         assert_eq!(
-            classify_launch_target("file:///tmp/demo.rpm"),
-            LaunchTarget::Sideload(PathBuf::from("/tmp/demo.rpm"), SideloadKind::Rpm)
+            classify_launch_target("file://localhost/tmp/my%20demo.rpm"),
+            LaunchTarget::Sideload(PathBuf::from("/tmp/my demo.rpm"), SideloadKind::Rpm)
+        );
+        assert_eq!(
+            classify_launch_target("FILE:///tmp/My%20App%20%26%20Tool.AppImage"),
+            LaunchTarget::Sideload(
+                PathBuf::from("/tmp/My App & Tool.AppImage"),
+                SideloadKind::AppImage
+            )
         );
         assert_eq!(
             classify_launch_target("/tmp/org.gimp.GIMP.flatpakref"),

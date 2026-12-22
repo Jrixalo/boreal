@@ -1,16 +1,23 @@
-//! Live Storage & System Health + System Doctor View:
+//! Live Storage & System Health + System Doctor View (Jrixalo Design System v2.0.1):
 //! - Real Fedora host profile (`HostProbe`) + honest `UnsafeSplitBoot` explanation
-//! - Live orphaned `~/.var/app` residual directories (`FlatpakBackend::scan_orphaned_var_app`) + `[Clean Selected]`
+//! - `.jx-stat` summary cards (Reclaimable Space, Flatpak Runtimes, Orphan Folders, Host Health)
+//! - `.jx-alert` callouts for locked RPM DB, missing GPG keys, PackageKit conflicts, low disk space
+//! - Live orphaned `~/.var/app` residual directories (`FlatpakBackend::scan_orphaned_var_app`)
+//!   with explicit `plain_alert_dialog` confirmation, off-main-thread deletion, and live row/stat updates
 //! - Cross-scope duplicate Flatpak runtime waste (`calculate_cross_scope_runtime_cost`)
-//! - GPG keyring health (`Dnf5Backend::scan_gpg_keyrings`), `/system-update` symlink check, active DNF5 locks
-//! - Strictly user-scoped, 1-click reversible Coexistence Handoff switches for GNOME Software 51 & KDE Discover 6.8.
+//! - GPG keyring health, `/system-update` symlink check, active DNF5 locks
+//! - Strictly user-scoped, 1-click reversible Coexistence Handoff switches running off-main-thread
+//!   with accurate initial state and clean revert on failure.
 
 use crate::daemon_client::DaemonClient;
 use crate::state::{AppContext, StateDbBackupStore, format_bytes};
 use crate::views::fixit::{
     FixItCallbacks, FixItScenario, open_fixit_dialog, open_fixit_hub_dialog,
 };
-use crate::views::widgets::build_pill;
+use crate::views::widgets::{
+    build_pill, jx_alert, jx_section_overline, jx_stat_card, plain_action_row, plain_alert_dialog,
+    plain_pref_group, plain_switch_row,
+};
 use boreal_backends::{
     CoexistenceManager, CoexistenceStatus, CrossScopeRuntimeReport, Dnf5Backend, FlatpakBackend,
     GpgKeyringInfo, HostProbe, LockHolder, NeedsRestartingStatus, OrphanedAppData,
@@ -24,6 +31,14 @@ use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 
+const LOW_BOOT_BYTES: u64 = 256 * 1024 * 1024; // 256 MiB
+const LOW_VAR_BYTES: u64 = 2 * 1024 * 1024 * 1024; // 2 GiB
+
+struct DiskFreeProbe {
+    mount_point: String,
+    avail_bytes: u64,
+}
+
 struct DoctorSnapshot {
     host: HostProfile,
     orphans: Vec<OrphanedAppData>,
@@ -32,6 +47,16 @@ struct DoctorSnapshot {
     coexistence: CoexistenceStatus,
     locks: Vec<LockHolder>,
     needs_restarting: Option<NeedsRestartingStatus>,
+    enabled_copr_repos: Vec<String>,
+    low_disk_alerts: Vec<DiskFreeProbe>,
+}
+
+struct OrphanRowEntry {
+    check: gtk4::CheckButton,
+    row: adw::ActionRow,
+    path: PathBuf,
+    app_id: String,
+    bytes: u64,
 }
 
 /// Build the Storage & System Health / System Doctor page.
@@ -41,9 +66,18 @@ pub fn build_storage_doctor_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
         .spacing(16)
         .margin_top(16)
         .margin_bottom(24)
-        .margin_start(18)
-        .margin_end(18)
+        .margin_start(16)
+        .margin_end(16)
         .build();
+
+    // Responsive Header (wrapping actions cleanly on narrow viewports)
+    let hdr_panel = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(12)
+        .css_classes(["jx-panel"])
+        .build();
+
+    hdr_panel.append(&jx_section_overline("SYSTEM HEALTH & STORAGE"));
 
     let hdr_row = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
@@ -51,25 +85,37 @@ pub fn build_storage_doctor_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
         .build();
     let title_col = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(2)
+        .spacing(4)
         .hexpand(true)
         .build();
     title_col.append(
         &gtk4::Label::builder()
             .label("Storage, Health & System Doctor")
             .xalign(0.0)
+            .wrap(true)
+            .wrap_mode(gtk4::pango::WrapMode::WordChar)
             .css_classes(["title-1"])
             .build(),
     );
     title_col.append(
         &gtk4::Label::builder()
-            .label("Live Fedora diagnostics, orphaned Flatpak data cleaner, runtime deduplication & reversible desktop handoff.")
+            .label("Live Fedora diagnostics, orphaned Flatpak data cleaner, runtime deduplication, and reversible desktop handoff.")
             .xalign(0.0)
             .wrap(true)
-            .css_classes(["dim-label", "caption"])
+            .wrap_mode(gtk4::pango::WrapMode::WordChar)
+            .css_classes(["jx-editorial"])
             .build(),
     );
     hdr_row.append(&title_col);
+
+    let actions_flow = gtk4::FlowBox::builder()
+        .selection_mode(gtk4::SelectionMode::None)
+        .homogeneous(false)
+        .row_spacing(8)
+        .column_spacing(8)
+        .max_children_per_line(2)
+        .valign(gtk4::Align::Center)
+        .build();
 
     let fixit_btn = gtk4::Button::builder()
         .label("Fix-It Assistant")
@@ -80,15 +126,19 @@ pub fn build_storage_doctor_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
         let ctx_f = Rc::clone(ctx);
         fixit_btn.connect_clicked(move |_| open_fixit_hub_dialog(&ctx_f));
     }
-    hdr_row.append(&fixit_btn);
+    actions_flow.insert(&fixit_btn, -1);
 
     let rescan_btn = gtk4::Button::builder()
         .label("Re-Scan System")
         .icon_name("view-refresh-symbolic")
+        .tooltip_text("Re-probe host layout, orphaned data, GPG keyrings, and locks")
         .valign(gtk4::Align::Center)
         .build();
-    hdr_row.append(&rescan_btn);
-    outer.append(&hdr_row);
+    actions_flow.insert(&rescan_btn, -1);
+
+    hdr_row.append(&actions_flow);
+    hdr_panel.append(&hdr_row);
+    outer.append(&hdr_panel);
 
     let body = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
@@ -107,9 +157,10 @@ pub fn build_storage_doctor_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
             }
             let sp_box = gtk4::Box::builder()
                 .orientation(gtk4::Orientation::Horizontal)
-                .spacing(10)
+                .spacing(12)
                 .halign(gtk4::Align::Center)
                 .margin_top(24)
+                .margin_bottom(24)
                 .build();
             sp_box.append(&gtk4::Spinner::builder().spinning(true).build());
             sp_box.append(&gtk4::Label::new(Some(
@@ -145,6 +196,29 @@ pub fn build_storage_doctor_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
                     let dnf = Dnf5Backend::new();
                     let locks = dnf.check_locks();
                     let needs_restarting = dnf.needs_restarting().await.ok();
+                    let enabled_copr_repos = Dnf5Backend::scan_repo_files()
+                        .into_iter()
+                        .filter(|r| r.enabled && r.id.to_ascii_lowercase().contains("copr"))
+                        .map(|r| r.id)
+                        .collect();
+
+                    let mut low_disk_alerts = Vec::new();
+                    if let Some(avail) = probe_free_bytes("/boot").await
+                        && avail < LOW_BOOT_BYTES
+                    {
+                        low_disk_alerts.push(DiskFreeProbe {
+                            mount_point: "/boot".to_string(),
+                            avail_bytes: avail,
+                        });
+                    }
+                    if let Some(avail) = probe_free_bytes("/var").await
+                        && avail < LOW_VAR_BYTES
+                    {
+                        low_disk_alerts.push(DiskFreeProbe {
+                            mount_point: "/var".to_string(),
+                            avail_bytes: avail,
+                        });
+                    }
 
                     DoctorSnapshot {
                         host,
@@ -154,6 +228,8 @@ pub fn build_storage_doctor_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
                         coexistence,
                         locks,
                         needs_restarting,
+                        enabled_copr_repos,
+                        low_disk_alerts,
                     }
                 },
                 move |snap| {
@@ -188,23 +264,237 @@ pub fn build_storage_doctor_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
         .build()
 }
 
+async fn probe_free_bytes(mount: &str) -> Option<u64> {
+    if !std::path::Path::new(mount).exists() {
+        return None;
+    }
+    let out = tokio::process::Command::new("df")
+        .args(["-B1", "--output=avail", mount])
+        .output()
+        .await
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .nth(1)?
+        .trim()
+        .parse::<u64>()
+        .ok()
+}
+
+/// Helper to build a live-updatable `.jx-stat` card returning `(card, value_label, note_label)`.
+fn build_live_stat_card(
+    label: &str,
+    value: &str,
+    note: &str,
+) -> (gtk4::Box, gtk4::Label, gtk4::Label) {
+    let card = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(4)
+        .hexpand(true)
+        .css_classes(["jx-stat"])
+        .build();
+    card.append(&jx_section_overline(label));
+
+    let val_lbl = gtk4::Label::builder()
+        .label(value)
+        .xalign(0.0)
+        .ellipsize(gtk4::pango::EllipsizeMode::End)
+        .css_classes(["jx-stat-value"])
+        .build();
+    card.append(&val_lbl);
+
+    let note_lbl = gtk4::Label::builder()
+        .label(note)
+        .xalign(0.0)
+        .ellipsize(gtk4::pango::EllipsizeMode::End)
+        .css_classes(["caption", "dim-label"])
+        .build();
+    card.append(&note_lbl);
+
+    (card, val_lbl, note_lbl)
+}
+
 fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSnapshot) {
     while let Some(ch) = body.first_child() {
         body.remove(&ch);
     }
 
-    // 1. Live Fedora Host Profile & OS Snapshot Safety
-    let host_group = adw::PreferencesGroup::builder()
-        .title(gtk4::glib::markup_escape_text("Live Fedora Host Profile"))
+    let initial_orphan_bytes: u64 = snap.orphans.iter().map(|o| o.bytes).sum();
+    let dup_wasted_bytes = snap.dup_runtimes.total_wasted_bytes;
+    let total_reclaimable = initial_orphan_bytes.saturating_add(dup_wasted_bytes);
+
+    let mut issue_count = 0usize;
+    if !snap.locks.is_empty() {
+        issue_count += 1;
+    }
+    if snap.gpg.fedora_keys.is_empty() {
+        issue_count += 1;
+    }
+    if snap.coexistence.packagekit_collision_risk {
+        issue_count += 1;
+    }
+    issue_count += snap.low_disk_alerts.len();
+
+    // 0. Summary Stat Cards (`.jx-stat` with tabular-nums)
+    let stats_flow = gtk4::FlowBox::builder()
+        .selection_mode(gtk4::SelectionMode::None)
+        .homogeneous(true)
+        .min_children_per_line(2)
+        .max_children_per_line(4)
+        .column_spacing(12)
+        .row_spacing(12)
         .build();
 
-    let os_row = adw::ActionRow::builder()
-        .use_markup(false)
-        .title(format!(
+    let (reclaim_card, reclaim_val_lbl, reclaim_note_lbl) = build_live_stat_card(
+        "RECLAIMABLE SPACE",
+        &format_bytes(total_reclaimable),
+        &format!(
+            "{} orphans + {} dup runtimes",
+            format_bytes(initial_orphan_bytes),
+            format_bytes(dup_wasted_bytes)
+        ),
+    );
+    stats_flow.insert(&reclaim_card, -1);
+
+    stats_flow.insert(
+        &jx_stat_card(
+            "FLATPAK RUNTIMES",
+            &format!("{} dup", snap.dup_runtimes.duplicates.len()),
+            Some(&format!(
+                "{} cross-scope waste",
+                format_bytes(dup_wasted_bytes)
+            )),
+        ),
+        -1,
+    );
+
+    let (orphan_card, orphan_val_lbl, orphan_note_lbl) = build_live_stat_card(
+        "ORPHAN FOLDERS",
+        &snap.orphans.len().to_string(),
+        &format!("{} in ~/.var/app", format_bytes(initial_orphan_bytes)),
+    );
+    stats_flow.insert(&orphan_card, -1);
+
+    let health_value = if issue_count == 0 {
+        "Healthy".to_string()
+    } else {
+        format!("{issue_count} Alert(s)")
+    };
+    let health_note = if snap
+        .needs_restarting
+        .as_ref()
+        .is_some_and(|n| n.reboot_required)
+    {
+        "Reboot recommended"
+    } else if issue_count == 0 {
+        "All checks passing"
+    } else {
+        "See callouts below"
+    };
+    stats_flow.insert(
+        &jx_stat_card("HOST HEALTH", &health_value, Some(health_note)),
+        -1,
+    );
+    body.append(&stats_flow);
+
+    // 0b. Inline `.jx-alert` Callouts for Any Detected Issues
+    let alerts_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(8)
+        .build();
+    let mut has_alerts = false;
+
+    if !snap.locks.is_empty() {
+        has_alerts = true;
+        let detail = snap
+            .locks
+            .iter()
+            .map(|l| {
+                let cmd = if l.cmdline.is_empty() {
+                    "unknown"
+                } else {
+                    l.cmdline.as_str()
+                };
+                format!("{} held by PID {} ({cmd})", l.path.display(), l.pid)
+            })
+            .collect::<Vec<_>>()
+            .join("; ");
+        alerts_box.append(&jx_alert(
+            "warning",
+            "changes-prevent-symbolic",
+            "Active RPM / DNF5 Transaction Lock Detected",
+            Some(&detail),
+        ));
+    }
+
+    if snap.gpg.fedora_keys.is_empty() {
+        has_alerts = true;
+        alerts_box.append(&jx_alert(
+            "danger",
+            "security-low-symbolic",
+            "Missing Fedora RPM GPG Keys",
+            Some(&format!(
+                "No official Fedora GPG keys found in {}. RPM signature verification will fail until fedora-gpg-keys is restored.",
+                snap.gpg.primary_dir.display()
+            )),
+        ));
+    }
+
+    if snap.coexistence.packagekit_collision_risk {
+        has_alerts = true;
+        alerts_box.append(&jx_alert(
+            "danger",
+            "dialog-warning-symbolic",
+            "PackageKit /system-update Conflict Detected",
+            Some("Another store armed /system-update. Reboot or clear the PackageKit prepared update before staging a dnf5 offline update."),
+        ));
+    }
+
+    for disk in &snap.low_disk_alerts {
+        has_alerts = true;
+        alerts_box.append(&jx_alert(
+            "warning",
+            "drive-harddisk-symbolic",
+            &format!("Low Disk Space on {}", disk.mount_point),
+            Some(&format!(
+                "Only {} available on {}. Use the Fix-It Low Disk Space workflow or clean orphaned data below.",
+                format_bytes(disk.avail_bytes),
+                disk.mount_point
+            )),
+        ));
+    }
+
+    if let Some(ref nr) = snap.needs_restarting
+        && nr.reboot_required
+    {
+        has_alerts = true;
+        alerts_box.append(&jx_alert(
+            "info",
+            "system-reboot-symbolic",
+            "System Reboot Recommended",
+            Some(&format!(
+                "{} updated package(s)/service(s) require a reboot to finish applying.",
+                nr.packages.len() + nr.services.len()
+            )),
+        ));
+    }
+
+    if has_alerts {
+        body.append(&alerts_box);
+    }
+
+    // 1. Live Fedora Host Profile & OS Snapshot Safety
+    let host_group = plain_pref_group("Live Fedora Host Profile", None);
+
+    let os_row = plain_action_row(
+        &format!(
             "{} {} ({})",
             snap.host.os_name, snap.host.version_id, snap.host.arch
-        ))
-        .subtitle(format!(
+        ),
+        Some(&format!(
             "Mode: {:?} · Desktop: {} ({}) · Variant: {}",
             snap.host.mode,
             snap.host.desktop,
@@ -218,8 +508,8 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
             } else {
                 &snap.host.variant_id
             }
-        ))
-        .build();
+        )),
+    );
     os_row.add_suffix(&build_pill(
         if snap.host.is_wayland {
             "Wayland"
@@ -235,9 +525,9 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
     ));
     host_group.add(&os_row);
 
-    let backends_row = adw::ActionRow::builder().use_markup(false)
-        .title("Detected Package & Runtime Backends")
-        .subtitle(format!(
+    let backends_row = plain_action_row(
+        "Detected Package & Runtime Backends",
+        Some(&format!(
             "dnf5daemon: {} · Flatpak: {} · fwupd: {} · bootc: {} · Homebrew: {} · Distrobox: {} · mise: {}",
             yn(snap.host.has_dnf5daemon),
             yn(snap.host.has_flatpak),
@@ -246,11 +536,11 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
             yn(snap.host.has_homebrew),
             yn(snap.host.has_distrobox),
             yn(snap.host.has_mise),
-        ))
-        .build();
+        )),
+    );
     host_group.add(&backends_row);
 
-    // Honest Btrfs / Split-`/boot` Explanation!
+    // Honest Btrfs / Split-`/boot` Explanation
     let (snap_title, snap_sub, snap_badge, snap_css) = match &snap.host.snapshot_support {
         SystemSnapshotSupport::UnsafeSplitBoot {
             root_fstype,
@@ -286,43 +576,38 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
             "pill-muted",
         ),
     };
-    let snap_row = adw::ActionRow::builder()
-        .use_markup(false)
-        .title(&snap_title)
-        .subtitle(&snap_sub)
-        .build();
+    let snap_row = plain_action_row(&snap_title, Some(&snap_sub));
     snap_row.add_suffix(&build_pill(snap_badge, snap_css, None));
     host_group.add(&snap_row);
 
-    let gpu_row = adw::ActionRow::builder()
-        .use_markup(false)
-        .title("Hybrid GPU Wake-Prevention Policy")
-        .subtitle(format!("{:?}", ctx.gpu_decision))
-        .build();
+    let gpu_row = plain_action_row(
+        "Hybrid GPU Wake-Prevention Policy",
+        Some(&format!("{:?}", ctx.gpu_decision)),
+    );
     host_group.add(&gpu_row);
     body.append(&host_group);
 
-    // 2. Live Orphaned `~/.var/app` Residual Directories + `[Clean Selected]`
-    let orphan_group = adw::PreferencesGroup::builder()
-        .title(gtk4::glib::markup_escape_text("Orphaned Flatpak Data (~/.var/app)"))
-        .description(gtk4::glib::markup_escape_text("Residual user data directories belonging to Flatpak applications that are no longer installed."))
-        .build();
+    // 2. Live Orphaned `~/.var/app` Residual Directories + Confirmed Off-Thread `[Clean Selected]`
+    let orphan_group = plain_pref_group(
+        "Orphaned Flatpak Data (~/.var/app)",
+        Some(
+            "Residual user data directories belonging to Flatpak applications that are no longer installed.",
+        ),
+    );
 
-    let total_orphan_bytes: u64 = snap.orphans.iter().map(|o| o.bytes).sum();
-    let selected_paths: Rc<RefCell<Vec<(gtk4::CheckButton, PathBuf)>>> =
-        Rc::new(RefCell::new(Vec::new()));
+    let orphan_entries: Rc<RefCell<Vec<OrphanRowEntry>>> = Rc::new(RefCell::new(Vec::new()));
 
-    let orphan_hdr_row = adw::ActionRow::builder()
-        .use_markup(false)
-        .title(format!(
+    let orphan_hdr_row = plain_action_row(
+        &format!(
             "{} orphaned folder(s) found ({})",
             snap.orphans.len(),
-            format_bytes(total_orphan_bytes)
-        ))
-        .subtitle("Select residual folders below to reclaim disk space safely.")
-        .build();
+            format_bytes(initial_orphan_bytes)
+        ),
+        Some("Select residual folders below to reclaim disk space safely."),
+    );
     let clean_btn = gtk4::Button::builder()
         .label("Clean Selected")
+        .tooltip_text("Confirm and permanently delete selected orphaned ~/.var/app directories")
         .valign(gtk4::Align::Center)
         .css_classes(["destructive-action"])
         .sensitive(!snap.orphans.is_empty())
@@ -339,96 +624,273 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
             "Select orphaned data for {}",
             orphan.app_id
         ))]);
-        let row = adw::ActionRow::builder()
-            .use_markup(false)
-            .title(&orphan.app_id)
-            .subtitle(format!(
+        let row = plain_action_row(
+            &orphan.app_id,
+            Some(&format!(
                 "{} · {} files · {}",
                 format_bytes(orphan.bytes),
                 orphan.file_count,
                 orphan.path.display()
-            ))
-            .build();
+            )),
+        );
         row.add_prefix(&cb);
-        row.add_suffix(&build_pill(&format_bytes(orphan.bytes), "pill-warn", None));
+        let size_pill = build_pill(&format_bytes(orphan.bytes), "pill-warn", None);
+        size_pill.add_css_class("jx-mono");
+        row.add_suffix(&size_pill);
         orphan_group.add(&row);
-        selected_paths.borrow_mut().push((cb, orphan.path.clone()));
+        orphan_entries.borrow_mut().push(OrphanRowEntry {
+            check: cb,
+            row,
+            path: orphan.path.clone(),
+            app_id: orphan.app_id.clone(),
+            bytes: orphan.bytes,
+        });
     }
 
     {
         let ctx_c = Rc::clone(ctx);
-        let sel = Rc::clone(&selected_paths);
+        let entries_rc = Rc::clone(&orphan_entries);
+        let group_c = orphan_group.clone();
+        let hdr_c = orphan_hdr_row.clone();
+        let reclaim_val_c = reclaim_val_lbl.clone();
+        let reclaim_note_c = reclaim_note_lbl.clone();
+        let orphan_val_c = orphan_val_lbl.clone();
+        let orphan_note_c = orphan_note_lbl.clone();
         let var_app_root = FlatpakBackend::new().paths().var_app_dir.clone();
+
         clean_btn.connect_clicked(move |btn| {
-            let targets: Vec<PathBuf> = sel
+            let selected: Vec<(PathBuf, String, u64)> = entries_rc
                 .borrow()
                 .iter()
-                .filter(|(cb, _)| cb.is_active())
-                .map(|(_, p)| p.clone())
+                .filter(|e| e.check.is_active())
+                .map(|e| (e.path.clone(), e.app_id.clone(), e.bytes))
                 .collect();
-            if targets.is_empty() {
+            if selected.is_empty() {
                 ctx_c.toast("No orphaned directories selected.");
                 return;
             }
-            let mut removed = 0usize;
-            for p in targets {
-                // Strictly verify path stays directly inside ~/.var/app before removing
-                if p.parent() == Some(var_app_root.as_path()) && std::fs::remove_dir_all(&p).is_ok()
-                {
-                    removed += 1;
-                }
+
+            let sel_bytes: u64 = selected.iter().map(|(_, _, b)| *b).sum();
+            let mut list_lines: Vec<String> = selected
+                .iter()
+                .take(12)
+                .map(|(_, id, b)| format!("• {id} ({})", format_bytes(*b)))
+                .collect();
+            if selected.len() > 12 {
+                list_lines.push(format!("• … and {} more folder(s)", selected.len() - 12));
             }
-            btn.set_sensitive(false);
-            ctx_c.toast(&format!(
-                "Cleaned {removed} orphaned ~/.var/app director(ies)"
-            ));
+            let body_msg = format!(
+                "Permanently delete {} selected orphaned ~/.var/app folder(s) totaling {}?\n\n{}\n\nThis action cannot be undone.",
+                selected.len(),
+                format_bytes(sel_bytes),
+                list_lines.join("\n")
+            );
+
+            let confirm = plain_alert_dialog("Delete Orphaned Flatpak Data?", &body_msg);
+            confirm.add_responses(&[
+                ("cancel", "Cancel"),
+                ("delete", "Delete Permanently"),
+            ]);
+            confirm.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+            confirm.set_default_response(Some("cancel"));
+            confirm.set_close_response("cancel");
+
+            let ctx_del = Rc::clone(&ctx_c);
+            let entries_del = Rc::clone(&entries_rc);
+            let group_del = group_c.clone();
+            let hdr_del = hdr_c.clone();
+            let btn_del = btn.clone();
+            let root_del = var_app_root.clone();
+            let r_val = reclaim_val_c.clone();
+            let r_note = reclaim_note_c.clone();
+            let o_val = orphan_val_c.clone();
+            let o_note = orphan_note_c.clone();
+
+            confirm.connect_response(None, move |_, resp| {
+                if resp != "delete" {
+                    return;
+                }
+                btn_del.set_sensitive(false);
+                let paths_bg: Vec<(PathBuf, u64)> =
+                    selected.iter().map(|(p, _, b)| (p.clone(), *b)).collect();
+                let root_bg = root_del.clone();
+
+                let ctx_weak = Rc::downgrade(&ctx_del);
+                let entries_cb = Rc::clone(&entries_del);
+                let group_weak = group_del.downgrade();
+                let hdr_weak = hdr_del.downgrade();
+                let btn_weak = btn_del.downgrade();
+                let r_val_w = r_val.downgrade();
+                let r_note_w = r_note.downgrade();
+                let o_val_w = o_val.downgrade();
+                let o_note_w = o_note.downgrade();
+
+                // Run filesystem deletion strictly OFF the GTK main thread
+                ctx_del.spawn_bg(
+                    async move {
+                        let mut removed_paths = Vec::new();
+                        let mut reclaimed_bytes = 0u64;
+                        let mut failed_count = 0usize;
+                        for (p, bytes) in paths_bg {
+                            if p.parent() == Some(root_bg.as_path()) {
+                                match std::fs::remove_dir_all(&p) {
+                                    Ok(()) => {
+                                        removed_paths.push(p);
+                                        reclaimed_bytes = reclaimed_bytes.saturating_add(bytes);
+                                    }
+                                    Err(_) => failed_count += 1,
+                                }
+                            } else {
+                                failed_count += 1;
+                            }
+                        }
+                        (removed_paths, reclaimed_bytes, failed_count)
+                    },
+                    move |(removed_paths, reclaimed_bytes, failed_count)| {
+                        // Remove deleted rows immediately from UI & recalculate totals
+                        let mut list = entries_cb.borrow_mut();
+                        if let Some(group) = group_weak.upgrade() {
+                            for entry in list.iter() {
+                                if removed_paths.contains(&entry.path) {
+                                    group.remove(&entry.row);
+                                }
+                            }
+                        }
+                        list.retain(|e| !removed_paths.contains(&e.path));
+
+                        let rem_count = list.len();
+                        let rem_bytes: u64 = list.iter().map(|e| e.bytes).sum();
+                        let new_total_reclaimable =
+                            rem_bytes.saturating_add(dup_wasted_bytes);
+
+                        if let Some(hdr) = hdr_weak.upgrade() {
+                            hdr.set_title(&format!(
+                                "{rem_count} orphaned folder(s) found ({})",
+                                format_bytes(rem_bytes)
+                            ));
+                        }
+                        if let Some(b) = btn_weak.upgrade() {
+                            b.set_sensitive(rem_count > 0);
+                        }
+                        if let Some(v) = r_val_w.upgrade() {
+                            v.set_label(&format_bytes(new_total_reclaimable));
+                        }
+                        if let Some(n) = r_note_w.upgrade() {
+                            n.set_label(&format!(
+                                "{} orphans + {} dup runtimes",
+                                format_bytes(rem_bytes),
+                                format_bytes(dup_wasted_bytes)
+                            ));
+                        }
+                        if let Some(v) = o_val_w.upgrade() {
+                            v.set_label(&rem_count.to_string());
+                        }
+                        if let Some(n) = o_note_w.upgrade() {
+                            n.set_label(&format!(
+                                "{} in ~/.var/app",
+                                format_bytes(rem_bytes)
+                            ));
+                        }
+
+                        if let Some(ctx) = ctx_weak.upgrade() {
+                            if failed_count == 0 {
+                                ctx.toast(&format!(
+                                    "Cleaned {} orphaned ~/.var/app folder(s) ({} reclaimed)",
+                                    removed_paths.len(),
+                                    format_bytes(reclaimed_bytes)
+                                ));
+                            } else {
+                                ctx.toast(&format!(
+                                    "Cleaned {} folder(s) ({}); {} failed to delete",
+                                    removed_paths.len(),
+                                    format_bytes(reclaimed_bytes),
+                                    failed_count
+                                ));
+                            }
+                        }
+                    },
+                );
+            });
+
+            let parent = ctx_c.window_widget();
+            confirm.present(parent.as_ref());
         });
     }
     body.append(&orphan_group);
 
     // 3. Cross-Scope Duplicate Flatpak Runtime Waste
-    let rt_group = adw::PreferencesGroup::builder()
-        .title(gtk4::glib::markup_escape_text("Cross-Scope Duplicate Flatpak Runtimes"))
-        .description(gtk4::glib::markup_escape_text("Runtimes installed in BOTH system (/var/lib/flatpak) and user (~/.local/share/flatpak) scopes."))
-        .build();
+    let rt_group = plain_pref_group(
+        "Cross-Scope Duplicate Flatpak Runtimes",
+        Some(
+            "Runtimes installed in BOTH system (/var/lib/flatpak) and user (~/.local/share/flatpak) scopes.",
+        ),
+    );
 
-    let rt_hdr = adw::ActionRow::builder()
-        .use_markup(false)
-        .title(format!(
+    let rt_hdr = plain_action_row(
+        &format!(
             "{} duplicated runtime(s) · {} reclaimable",
             snap.dup_runtimes.duplicates.len(),
             format_bytes(snap.dup_runtimes.total_wasted_bytes)
-        ))
-        .subtitle("Run unused runtime cleanup across system and user installations.")
-        .build();
+        ),
+        Some("Run unused runtime cleanup across both user and system Flatpak installations."),
+    );
     let prune_btn = gtk4::Button::builder()
         .label("Clean Unused Runtimes")
+        .tooltip_text("Run flatpak uninstall --unused for both --user and --system scopes")
         .valign(gtk4::Align::Center)
         .build();
     {
         let ctx_p = Rc::clone(ctx);
-        prune_btn.connect_clicked(move |_| {
+        prune_btn.connect_clicked(move |btn| {
+            btn.set_sensitive(false);
             let job = ctx_p.start_activity("Clean unused Flatpak runtimes", "flatpak");
             let cw = Rc::downgrade(&ctx_p);
+            let btn_weak = btn.downgrade();
             ctx_p.spawn_bg(
                 async move {
                     let fp = FlatpakBackend::new();
-                    let _ = fp.uninstall_unused(InstallScope::User).await;
-                    fp.uninstall_unused(InstallScope::System)
+                    let user_res = fp
+                        .uninstall_unused(InstallScope::User)
                         .await
-                        .map_err(|e| e.to_string())
+                        .map_err(|e| e.to_string());
+                    let sys_res = fp
+                        .uninstall_unused(InstallScope::System)
+                        .await
+                        .map_err(|e| e.to_string());
+                    (user_res, sys_res)
                 },
-                move |res| {
-                    if let Some(ctx) = cw.upgrade() {
-                        match res {
-                            Ok(_) => {
-                                ctx.finish_activity(job, true, "Unused runtimes pruned");
-                                ctx.toast("Unused Flatpak runtimes cleaned");
-                            }
-                            Err(err) => {
-                                ctx.finish_activity(job, false, &err);
-                                ctx.toast(&format!("Cleanup failed: {err}"));
-                            }
+                move |(user_res, sys_res)| {
+                    if let Some(b) = btn_weak.upgrade() {
+                        b.set_sensitive(true);
+                    }
+                    let Some(ctx) = cw.upgrade() else {
+                        return;
+                    };
+                    match (user_res, sys_res) {
+                        (Ok(_), Ok(_)) => {
+                            ctx.finish_activity(
+                                job,
+                                true,
+                                "Unused runtimes pruned (user & system)",
+                            );
+                            ctx.toast(
+                                "Unused Flatpak runtimes cleaned across user and system scopes",
+                            );
+                        }
+                        (Err(eu), Ok(_)) => {
+                            let msg = format!("--user cleanup failed ({eu}); --system succeeded");
+                            ctx.finish_activity(job, false, &msg);
+                            ctx.toast(&msg);
+                        }
+                        (Ok(_), Err(es)) => {
+                            let msg = format!("--system cleanup failed ({es}); --user succeeded");
+                            ctx.finish_activity(job, false, &msg);
+                            ctx.toast(&msg);
+                        }
+                        (Err(eu), Err(es)) => {
+                            let msg = format!("Cleanup failed — --user: {eu}; --system: {es}");
+                            ctx.finish_activity(job, false, &msg);
+                            ctx.toast(&msg);
                         }
                     }
                 },
@@ -439,40 +901,38 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
     rt_group.add(&rt_hdr);
 
     for dup in &snap.dup_runtimes.duplicates {
-        let r = adw::ActionRow::builder()
-            .use_markup(false)
-            .title(format!("{}//{}", dup.runtime_id, dup.branch))
-            .subtitle(format!(
+        let r = plain_action_row(
+            &format!("{}//{}", dup.runtime_id, dup.branch),
+            Some(&format!(
                 "System: {} · User: {}",
                 format_bytes(dup.system_bytes),
                 format_bytes(dup.user_bytes)
-            ))
-            .build();
-        r.add_suffix(&build_pill(
+            )),
+        );
+        let pill = build_pill(
             &format!("Wasted: {}", format_bytes(dup.wasted_bytes)),
             "pill-warn",
             None,
-        ));
+        );
+        pill.add_css_class("jx-mono");
+        r.add_suffix(&pill);
         rt_group.add(&r);
     }
     body.append(&rt_group);
 
     // 4. System Doctor Diagnostics (GPG Keyring, `/system-update`, DNF5 Locks, Needs-Restarting)
-    let doc_group = adw::PreferencesGroup::builder()
-        .title(gtk4::glib::markup_escape_text("System Doctor Diagnostics"))
-        .build();
+    let doc_group = plain_pref_group("System Doctor Diagnostics", None);
 
-    let gpg_row = adw::ActionRow::builder()
-        .use_markup(false)
-        .title("Fedora RPM GPG Keyring Health")
-        .subtitle(format!(
+    let gpg_row = plain_action_row(
+        "Fedora RPM GPG Keyring Health",
+        Some(&format!(
             "{} keys in {} · {} local keys in {}",
             snap.gpg.fedora_keys.len(),
             snap.gpg.primary_dir.display(),
             snap.gpg.local_keys.len(),
             snap.gpg.fallback_dir.display()
-        ))
-        .build();
+        )),
+    );
     gpg_row.add_suffix(&build_pill(
         if !snap.gpg.fedora_keys.is_empty() {
             "Healthy"
@@ -513,11 +973,7 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
             "pill-warn",
         ),
     };
-    let su_row = adw::ActionRow::builder()
-        .use_markup(false)
-        .title("/system-update Symlink Check")
-        .subtitle(&su_sub)
-        .build();
+    let su_row = plain_action_row("/system-update Symlink Check", Some(&su_sub));
     su_row.add_suffix(&build_pill(su_pill, su_css, None));
     doc_group.add(&su_row);
 
@@ -537,11 +993,10 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
             .collect::<Vec<_>>()
             .join("; ")
     };
-    let lock_row = adw::ActionRow::builder()
-        .use_markup(false)
-        .title("DNF5 / RPM Transaction Locks (fcntl F_GETLK)")
-        .subtitle(&lock_sub)
-        .build();
+    let lock_row = plain_action_row(
+        "DNF5 / RPM Transaction Locks (fcntl F_GETLK)",
+        Some(&lock_sub),
+    );
     lock_row.add_suffix(&build_pill(
         if snap.locks.is_empty() {
             "Unlocked"
@@ -558,18 +1013,17 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
     doc_group.add(&lock_row);
 
     if let Some(ref nr) = snap.needs_restarting {
-        let nr_row = adw::ActionRow::builder()
-            .use_markup(false)
-            .title("Pending Reboot Check (dnf5 needs-restarting)")
-            .subtitle(if nr.reboot_required {
+        let nr_row = plain_action_row(
+            "Pending Reboot Check (dnf5 needs-restarting)",
+            Some(&if nr.reboot_required {
                 format!(
                     "Reboot recommended ({} triggering packages/services)",
                     nr.packages.len() + nr.services.len()
                 )
             } else {
                 "Running kernel and core libraries match installed packages.".to_string()
-            })
-            .build();
+            }),
+        );
         nr_row.add_suffix(&build_pill(
             if nr.reboot_required {
                 "Reboot Needed"
@@ -588,21 +1042,28 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
     body.append(&doc_group);
 
     // 5. Reversible Desktop Coexistence Handoff (GNOME Software 51 & KDE Discover 6.8)
-    let coex_group = adw::PreferencesGroup::builder()
-        .title(gtk4::glib::markup_escape_text("Desktop Store Coexistence Handoff (100% Reversible)"))
-        .description(gtk4::glib::markup_escape_text("Strictly user-scoped (~/.config) — zero /etc mutation. Original values are backed up in state.db::coexistence_backup."))
-        .build();
+    // Strictly off-main-thread execution + re-entrancy guard + clean revert on any error!
+    let coex_group = plain_pref_group(
+        "Desktop Store Coexistence Handoff (100% Reversible)",
+        Some(
+            "Strictly user-scoped (~/.config) — zero /etc mutation. Original values are backed up in state.db::coexistence_backup.",
+        ),
+    );
 
     let guard = Rc::new(Cell::new(false));
 
-    let sw_gnome = adw::SwitchRow::builder().use_markup(false)
-        .title("GNOME Software 51 User Handoff")
-        .subtitle(format!(
-            "User-masks gnome-software.service & disables duplicate GNOME Overview search hits (unit installed: {})",
-            yn(snap.coexistence.gnome_software_unit_installed)
-        ))
-        .active(snap.coexistence.gnome_software_user_masked)
-        .build();
+    let gnome_initial_active = snap.coexistence.gnome_software_user_masked
+        || snap.coexistence.gnome_search_provider_disabled;
+    let sw_gnome = plain_switch_row(
+        "GNOME Software 51 User Handoff",
+        Some(&format!(
+            "User-masks gnome-software.service & disables duplicate GNOME Overview search hits (unit installed: {}, masked: {}, search disabled: {})",
+            yn(snap.coexistence.gnome_software_unit_installed),
+            yn(snap.coexistence.gnome_software_user_masked),
+            yn(snap.coexistence.gnome_search_provider_disabled),
+        )),
+        gnome_initial_active,
+    );
     {
         let ctx_g = Rc::clone(ctx);
         let guard_g = Rc::clone(&guard);
@@ -610,45 +1071,62 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
             if guard_g.get() {
                 return;
             }
-            let mgr = CoexistenceManager::new();
-            match StateDbBackupStore::open(&ctx_g.paths) {
-                Ok(mut store) => {
-                    let res = if sw.is_active() {
+            let desired = sw.is_active();
+            sw.set_sensitive(false);
+            let paths = ctx_g.paths.clone();
+            let ctx_weak = Rc::downgrade(&ctx_g);
+            let sw_weak = sw.downgrade();
+            let guard_done = Rc::clone(&guard_g);
+
+            ctx_g.spawn_bg(
+                async move {
+                    let mgr = CoexistenceManager::new();
+                    let mut store = StateDbBackupStore::open(&paths)
+                        .map_err(|e| format!("state.db error: {e}"))?;
+                    if desired {
                         mgr.handoff_gnome(&mut store)
                     } else {
                         mgr.restore_gnome(&mut store)
-                    };
-                    match res {
-                        Ok(()) => ctx_g.toast(if sw.is_active() {
-                            "GNOME Software handed off cleanly (reversible)"
-                        } else {
-                            "GNOME Software restored to original state"
-                        }),
-                        Err(err) => {
-                            guard_g.set(true);
-                            sw.set_active(!sw.is_active());
-                            guard_g.set(false);
-                            ctx_g.toast(&format!("GNOME coexistence toggle failed: {err}"));
+                    }
+                    .map_err(|e| format!("GNOME coexistence toggle failed: {e}"))
+                },
+                move |res| {
+                    if let Some(sw_w) = sw_weak.upgrade() {
+                        sw_w.set_sensitive(true);
+                        if res.is_err() {
+                            guard_done.set(true);
+                            sw_w.set_active(!desired);
+                            guard_done.set(false);
                         }
                     }
-                }
-                Err(err) => ctx_g.toast(&format!("state.db error: {err}")),
-            }
+                    if let Some(ctx) = ctx_weak.upgrade() {
+                        match res {
+                            Ok(()) => ctx.toast(if desired {
+                                "GNOME Software handed off cleanly (reversible)"
+                            } else {
+                                "GNOME Software restored to original state"
+                            }),
+                            Err(err) => ctx.toast(&err),
+                        }
+                    }
+                },
+            );
         });
     }
     coex_group.add(&sw_gnome);
 
-    let sw_kde = adw::SwitchRow::builder().use_markup(false)
-        .title("KDE Discover 6.8 & KRunner Handoff")
-        .subtitle(format!(
-            "Hides user Discover update notifier & disables duplicate krunner_appstream hits (notifier installed: {})",
-            yn(snap.coexistence.kde_discover_notifier_installed)
-        ))
-        .active(
-            snap.coexistence.kde_discover_notifier_hidden
-                || snap.coexistence.kde_krunner_appstream_disabled,
-        )
-        .build();
+    let kde_initial_active = snap.coexistence.kde_discover_notifier_hidden
+        || snap.coexistence.kde_krunner_appstream_disabled;
+    let sw_kde = plain_switch_row(
+        "KDE Discover 6.8 & KRunner Handoff",
+        Some(&format!(
+            "Hides user Discover update notifier & disables duplicate krunner_appstream hits (notifier installed: {}, hidden: {}, krunner disabled: {})",
+            yn(snap.coexistence.kde_discover_notifier_installed),
+            yn(snap.coexistence.kde_discover_notifier_hidden),
+            yn(snap.coexistence.kde_krunner_appstream_disabled),
+        )),
+        kde_initial_active,
+    );
     {
         let ctx_k = Rc::clone(ctx);
         let guard_k = Rc::clone(&guard);
@@ -656,46 +1134,58 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
             if guard_k.get() {
                 return;
             }
-            let mgr = CoexistenceManager::new();
-            match StateDbBackupStore::open(&ctx_k.paths) {
-                Ok(mut store) => {
-                    let res = if sw.is_active() {
+            let desired = sw.is_active();
+            sw.set_sensitive(false);
+            let paths = ctx_k.paths.clone();
+            let ctx_weak = Rc::downgrade(&ctx_k);
+            let sw_weak = sw.downgrade();
+            let guard_done = Rc::clone(&guard_k);
+
+            ctx_k.spawn_bg(
+                async move {
+                    let mgr = CoexistenceManager::new();
+                    let mut store = StateDbBackupStore::open(&paths)
+                        .map_err(|e| format!("state.db error: {e}"))?;
+                    if desired {
                         mgr.handoff_kde(&mut store)
                     } else {
                         mgr.restore_kde(&mut store)
-                    };
-                    match res {
-                        Ok(()) => ctx_k.toast(if sw.is_active() {
-                            "KDE Discover notifier & KRunner handed off (reversible)"
-                        } else {
-                            "KDE Discover & KRunner restored cleanly"
-                        }),
-                        Err(err) => {
-                            guard_k.set(true);
-                            sw.set_active(!sw.is_active());
-                            guard_k.set(false);
-                            ctx_k.toast(&format!("KDE coexistence toggle failed: {err}"));
+                    }
+                    .map_err(|e| format!("KDE coexistence toggle failed: {e}"))
+                },
+                move |res| {
+                    if let Some(sw_w) = sw_weak.upgrade() {
+                        sw_w.set_sensitive(true);
+                        if res.is_err() {
+                            guard_done.set(true);
+                            sw_w.set_active(!desired);
+                            guard_done.set(false);
                         }
                     }
-                }
-                Err(err) => ctx_k.toast(&format!("state.db error: {err}")),
-            }
+                    if let Some(ctx) = ctx_weak.upgrade() {
+                        match res {
+                            Ok(()) => ctx.toast(if desired {
+                                "KDE Discover notifier & KRunner handed off (reversible)"
+                            } else {
+                                "KDE Discover & KRunner restored cleanly"
+                            }),
+                            Err(err) => ctx.toast(&err),
+                        }
+                    }
+                },
+            );
         });
     }
     coex_group.add(&sw_kde);
     body.append(&coex_group);
 
     // 6. Actionable "Fix-It" Recovery Workflows (All 6 Reconciled Fedora Workflows)
-    let fixit_group = adw::PreferencesGroup::builder()
-        .title(gtk4::glib::markup_escape_text("Actionable Fix-It Recovery Workflows (Fedora-Legal)"))
-        .description(gtk4::glib::markup_escape_text("Guided 1-click recovery dialogs for conflicts, disk space, GPG keys, media codecs, blurry Electron Wayland apps, and 404 COPR repos."))
-        .build();
-
-    let copr_repos: Vec<String> = Dnf5Backend::scan_repo_files()
-        .into_iter()
-        .filter(|r| r.id.to_ascii_lowercase().contains("copr"))
-        .map(|r| r.id)
-        .collect();
+    let fixit_group = plain_pref_group(
+        "Actionable Fix-It Recovery Workflows (Fedora-Legal)",
+        Some(
+            "Guided 1-click recovery dialogs for conflicts, disk space, GPG keys, media codecs, blurry Electron Wayland apps, and 404 COPR repos.",
+        ),
+    );
 
     let quick_rows: Vec<(&str, &str, FixItScenario)> = vec![
         (
@@ -725,14 +1215,14 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
             "Apply safe ELECTRON_OZONE_PLATFORM_HINT=auto + Wayland/fallback-x11 override (or hardened !x11).",
             FixItScenario::BlurryElectronWayland {
                 app_id: String::new(),
-                display_name: "Electron Flatpak".to_string(),
+                display_name: String::new(),
             },
         ),
         (
             "Broken / 404 COPR Repo After Upgrade",
-            "Temporarily disable stale COPR repositories blocking system updates.",
+            "Temporarily disable stale enabled COPR repositories blocking system updates.",
             FixItScenario::BrokenCoprRepo {
-                repo_ids: copr_repos,
+                repo_ids: snap.enabled_copr_repos,
                 error_detail:
                     "Disable broken/404 COPR repositories so Fedora updates continue cleanly."
                         .to_string(),
@@ -741,12 +1231,8 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
     ];
 
     for (title, sub, scenario) in quick_rows {
-        let row = adw::ActionRow::builder()
-            .use_markup(false)
-            .title(title)
-            .subtitle(sub)
-            .activatable(true)
-            .build();
+        let row = plain_action_row(title, Some(sub));
+        row.set_activatable(true);
         row.add_suffix(&gtk4::Image::from_icon_name("go-next-symbolic"));
         let ctx_f = Rc::clone(ctx);
         row.connect_activated(move |_| {
@@ -755,12 +1241,11 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
         fixit_group.add(&row);
     }
 
-    let hub_row = adw::ActionRow::builder()
-        .use_markup(false)
-        .title("Open All 6 Fix-It Recovery Workflows…")
-        .subtitle("Includes Untrusted Repository GPG Key Inspector and guided recovery hub.")
-        .activatable(true)
-        .build();
+    let hub_row = plain_action_row(
+        "Open All 6 Fix-It Recovery Workflows…",
+        Some("Includes Untrusted Repository GPG Key Inspector and guided recovery hub."),
+    );
+    hub_row.set_activatable(true);
     hub_row.add_suffix(&gtk4::Image::from_icon_name("go-next-symbolic"));
     {
         let ctx_h = Rc::clone(ctx);

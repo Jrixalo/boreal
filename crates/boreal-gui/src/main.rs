@@ -11,10 +11,11 @@
 mod daemon_client;
 mod perf;
 mod state;
+mod theme;
 mod views;
 mod window;
 
-use crate::perf::{LaunchConfig, PerfTrace, classify_launch_target};
+use crate::perf::{LaunchConfig, LaunchTarget, PerfTrace, classify_launch_target};
 use crate::state::AppContext;
 use crate::window::build_main_window;
 use boreal_core::{BorealPaths, CatalogDb, paths::APP_ID};
@@ -82,7 +83,8 @@ fn main() -> glib::ExitCode {
         .ok();
 
     // Initialize GTK4 + Libadwaita concurrently with catalog/YAML preload, and register
-    // application CSS BEFORE `AdwApplication::startup` so styles cascade in a single pass.
+    // the Jrixalo Design System v2.0.1 theme + application CSS BEFORE `AdwApplication::startup`
+    // so styles cascade in a single pass.
     if let Err(err) = gtk4::init() {
         eprintln!("boreal-gui: failed to initialize GTK4: {err}");
         return glib::ExitCode::FAILURE;
@@ -94,13 +96,7 @@ fn main() -> glib::ExitCode {
     trace.borrow_mut().mark_gtk_init();
 
     if let Some(display) = gdk::Display::default() {
-        let provider = gtk4::CssProvider::new();
-        provider.load_from_string(APP_STYLE_CSS);
-        gtk4::style_context_add_provider_for_display(
-            &display,
-            &provider,
-            gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
-        );
+        theme::install_jx_theme(&display, APP_STYLE_CSS);
     }
 
     let (catalog, home_cards, curated_tabs) = preload_handle
@@ -118,7 +114,10 @@ fn main() -> glib::ExitCode {
     trace.borrow_mut().mark_home_cache();
 
     // Clean exit on last window close — NEVER pass IS_SERVICE or call app.hold()!
-    let app_flags = if launch_cfg.perf_trace || launch_cfg.smoke_exit_after_paint {
+    let app_flags = if launch_cfg.perf_trace
+        || launch_cfg.smoke_exit_after_paint
+        || launch_cfg.smoke_audit_views
+    {
         gio::ApplicationFlags::NON_UNIQUE
     } else {
         gio::ApplicationFlags::HANDLES_OPEN
@@ -133,6 +132,7 @@ fn main() -> glib::ExitCode {
     let home_cards_slot = Rc::new(RefCell::new(home_cards));
     let curated_tabs_slot = Rc::new(RefCell::new(curated_tabs));
     let target_slot = Rc::new(RefCell::new(launch_cfg.target.clone()));
+    let active_ctx: Rc<RefCell<Option<Rc<AppContext>>>> = Rc::new(RefCell::new(None));
 
     {
         let paths = paths.clone();
@@ -142,12 +142,20 @@ fn main() -> glib::ExitCode {
         let home_cards_slot = Rc::clone(&home_cards_slot);
         let curated_tabs_slot = Rc::clone(&curated_tabs_slot);
         let target_slot = Rc::clone(&target_slot);
+        let active_ctx = Rc::clone(&active_ctx);
         let perf_trace_enabled = launch_cfg.perf_trace;
         let smoke_exit = launch_cfg.smoke_exit_after_paint;
+        let smoke_audit = launch_cfg.smoke_audit_views;
 
         app.connect_activate(move |adw_app| {
+            let pending_target =
+                std::mem::replace(&mut *target_slot.borrow_mut(), LaunchTarget::None);
+
             if let Some(existing) = adw_app.active_window() {
                 existing.present();
+                if let Some(ctx) = active_ctx.borrow().as_ref() {
+                    ctx.route_target(pending_target);
+                }
                 return;
             }
 
@@ -156,10 +164,6 @@ fn main() -> glib::ExitCode {
             let initial_catalog = catalog_slot.borrow_mut().take();
             let initial_cards = std::mem::take(&mut *home_cards_slot.borrow_mut());
             let initial_tabs = std::mem::take(&mut *curated_tabs_slot.borrow_mut());
-            let initial_target = std::mem::replace(
-                &mut *target_slot.borrow_mut(),
-                crate::perf::LaunchTarget::None,
-            );
 
             let ctx = AppContext::new(
                 paths.clone(),
@@ -170,8 +174,21 @@ fn main() -> glib::ExitCode {
                 toast_overlay,
                 nav_view,
             );
+            *active_ctx.borrow_mut() = Some(Rc::clone(&ctx));
 
-            let win = build_main_window(adw_app, &ctx, initial_target);
+            let win = build_main_window(adw_app, &ctx, pending_target, smoke_audit);
+
+            // Release callbacks, file monitors, and background runtime cleanly on window close
+            // so Boreal exits immediately with 0 MiB idle RAM (never blocking on background probes).
+            {
+                let active_ctx_close = Rc::clone(&active_ctx);
+                win.connect_close_request(move |_| {
+                    if let Some(closing_ctx) = active_ctx_close.borrow_mut().take() {
+                        closing_ctx.shutdown_background();
+                    }
+                    glib::Propagation::Proceed
+                });
+            }
 
             // Hook Frame-1 `after-paint` on the window's GdkFrameClock once mapped.
             let frame1_recorded = Rc::new(Cell::new(false));

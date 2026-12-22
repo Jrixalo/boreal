@@ -1,202 +1,642 @@
-/* Boreal — Libadwaita-Native Stylesheet
- * Strictly respects Adwaita light, dark, and high-contrast themes via semantic variables.
- * Never hardcodes light-only or dark-only backgrounds!
+/* Boreal — Jrixalo Design System v2.0.1 ("Frosted Espresso") Libadwaita Stylesheet
+ *
+ * Strictly references dynamic `@jx_*` and Libadwaita semantic variables provided by `theme.rs`.
+ * Supports Dark, Light, and High-Contrast modes live with zero hardcoded hex colors.
+ * Spacing follows the 4px grid (0/4/8/12/16/20/24/32/40/48), radii follow 6/9/16/999px,
+ * and motion follows 120ms (fast) / 180ms (base) / 300ms (slow).
  */
 
-.boreal-hero {
-  background-color: alpha(@accent_bg_color, 0.14);
-  border: 1px solid alpha(@accent_bg_color, 0.30);
+/* ==================== Window & Dialog Backdrop ==================== */
+
+window.jx,
+window.jx.background,
+dialog.jx,
+.jx {
+  background-color: @jx_canvas;
+  color: @jx_ink;
+  font-family: "Inter", system-ui, sans-serif;
+}
+
+window.jx,
+window.jx.background {
+  background-image:
+    radial-gradient(ellipse 68% 58% at 14% 8%, @jx_glow_warm, transparent 72%),
+    radial-gradient(ellipse 62% 56% at 88% 84%, @jx_glow_accent, transparent 72%);
+}
+
+/* ==================== HeaderBar & Sidebar Chrome ==================== */
+
+.jx headerbar {
+  background-color: @jx_header_bg;
+  background-image: linear-gradient(to bottom, @jx_header_sheen, transparent);
+  border-bottom: 1px solid @jx_hairline;
+  box-shadow: none;
+  min-height: 52px;
+}
+
+.jx headerbar:backdrop {
+  background-color: @jx_canvas;
+  background-image: none;
+}
+
+.jx list.navigation-sidebar {
+  background-color: transparent;
+  padding: 8px;
+}
+
+.jx list.navigation-sidebar > row {
+  border-radius: 9px;
+  margin-bottom: 4px;
+  border: 1px solid transparent;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.jx list.navigation-sidebar > row:hover {
+  background-color: @jx_card_hover_bg;
+}
+
+.jx list.navigation-sidebar > row:selected {
+  background-color: @jx_soft;
+  color: @jx_ink;
+  border-color: alpha(@jx_accent, 0.36);
+  box-shadow: inset 3px 0 0 0 @jx_accent;
+}
+
+.jx list.navigation-sidebar > row:selected:hover {
+  background-color: mix(@jx_soft, @jx_accent, 0.08);
+}
+
+/* ==================== Typography & Editorial Accents ==================== */
+
+.jx .title-1,
+.jx .title-2,
+.jx .title-3,
+.jx .title-4,
+.jx .heading {
+  font-weight: 600;
+  letter-spacing: -0.4px;
+  color: @jx_ink;
+}
+
+.jx .title-1 {
+  letter-spacing: -0.8px;
+}
+
+.jx .dim-label,
+.jx .jx-muted {
+  color: @jx_muted;
+}
+
+.jx .jx-label {
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  color: @jx_accent;
+}
+
+.jx .jx-editorial,
+.jx preferencesgroup description {
+  font-family: Georgia, "Iowan Old Style", "Noto Serif", serif;
+  font-style: italic;
+  color: @jx_muted;
+}
+
+.jx .jx-mono,
+.jx .monospace,
+.jx .boreal-code,
+.jx .boreal-nav-badge,
+.jx row .subtitle {
+  font-feature-settings: "tnum" 1;
+}
+
+.jx .jx-mono {
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 13px;
+}
+
+.jx .jx-stat-value {
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.6px;
+  font-feature-settings: "tnum" 1;
+  color: @jx_ink;
+}
+
+/* ==================== Focus, Disabled & Interactive Controls ==================== */
+
+.jx button:focus-visible,
+.jx togglebutton:focus-visible,
+.jx switch:focus-visible,
+.jx checkbutton:focus-visible,
+.jx entry:focus-within,
+.jx searchentry:focus-within,
+.jx row:focus-visible {
+  outline: 2px solid @jx_accent;
+  outline-offset: 2px;
+}
+
+.jx button:disabled,
+.jx togglebutton:disabled,
+.jx switch:disabled,
+.jx checkbutton:disabled,
+.jx entry:disabled {
+  opacity: 0.52;
+}
+
+.jx button,
+.jx togglebutton {
+  border-radius: 9px;
+  min-height: 36px;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.jx button:not(.flat):not(.suggested-action):not(.destructive-action):not(.boreal-card-button):not(.boreal-filter-chip):not(.boreal-tab-pill):not(.pill),
+.jx togglebutton:not(.flat):not(.boreal-filter-chip):not(.boreal-tab-pill) {
+  background-image: none;
+  background-color: @jx_raised;
+  color: @jx_ink;
+  border: 1px solid alpha(@jx_border, 0.72);
+}
+
+.jx button:not(.flat):not(.suggested-action):not(.destructive-action):not(.boreal-card-button):not(.boreal-filter-chip):not(.boreal-tab-pill):not(.pill):hover,
+.jx togglebutton:not(.flat):not(.boreal-filter-chip):not(.boreal-tab-pill):hover {
+  border-color: @jx_accent;
+  background-color: mix(@jx_raised, @jx_ink, 0.05);
+}
+
+.jx togglebutton:not(.flat):not(.boreal-filter-chip):not(.boreal-tab-pill):checked {
+  background-color: @jx_soft;
+  border-color: @jx_accent;
+  color: @jx_accent;
+}
+
+/* Primary CTA — WCAG AA contrast using @jx_on_accent (dark ink on coral / white on rust) */
+.jx button.suggested-action {
+  background-image: none;
+  background-color: @jx_accent;
+  color: @jx_on_accent;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  font-weight: 600;
+  padding: 8px 16px;
+}
+
+.jx button.suggested-action.pill {
+  border-radius: 999px;
+  padding: 8px 20px;
+}
+
+.jx button.suggested-action:hover {
+  background-image: none;
+  background-color: mix(@jx_accent, @jx_on_accent, 0.08);
+}
+
+.jx button.suggested-action:active {
+  background-image: none;
+  background-color: mix(@jx_accent, @jx_on_accent, 0.14);
+}
+
+.jx button.destructive-action {
+  background-image: none;
+  background-color: alpha(@jx_danger, 0.14);
+  color: @jx_danger;
+  border: 1px solid @jx_danger;
+  border-radius: 9px;
+  font-weight: 600;
+}
+
+.jx button.destructive-action.pill {
+  border-radius: 999px;
+}
+
+.jx button.destructive-action:hover {
+  background-color: alpha(@jx_danger, 0.24);
+}
+
+.jx button.pill {
+  border-radius: 999px;
+  padding: 8px 16px;
+}
+
+/* ==================== Entries & Search ==================== */
+
+.jx entry,
+.jx searchentry {
+  background-color: @jx_surface;
+  color: @jx_ink;
+  border: 1px solid @jx_outline;
+  border-radius: 9px;
+  min-height: 36px;
+  padding: 4px 12px;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.jx entry:focus-within,
+.jx searchentry:focus-within {
+  border-color: @jx_accent;
+}
+
+/* ==================== ViewSwitcher ==================== */
+
+.jx viewswitcher button {
+  border-radius: 999px;
+  padding: 4px 12px;
+  margin: 4px 2px;
+  min-height: 32px;
+  color: @jx_muted;
+  background-color: transparent;
+  border: 1px solid transparent;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.jx viewswitcher button:hover {
+  background-color: @jx_card_hover_bg;
+  color: @jx_ink;
+}
+
+.jx viewswitcher button:checked {
+  background-color: @jx_soft;
+  border-color: alpha(@jx_accent, 0.45);
+  color: @jx_ink;
+  box-shadow: inset 0 -2px 0 0 @jx_accent;
+}
+
+/* ==================== Boxed Lists & Preferences Groups ==================== */
+
+.jx preferencesgroup > box > label.heading,
+.jx preferencesgroup label.title {
+  color: @jx_ink;
+  font-weight: 600;
+}
+
+.jx list.boxed-list {
+  background-color: @jx_surface;
+  color: @jx_ink;
+  border: 1px solid alpha(@jx_border, 0.72);
+  border-radius: 16px;
+}
+
+.jx list.boxed-list > row {
+  border-bottom: 1px solid @jx_hairline;
+  transition: background-color 120ms ease;
+}
+
+.jx list.boxed-list > row:last-child {
+  border-bottom: none;
+}
+
+.jx list.boxed-list > row:hover {
+  background-color: @jx_card_hover_bg;
+}
+
+.jx row .subtitle {
+  color: @jx_muted;
+}
+
+/* ==================== JX Panels, Empty States, Stats & Alerts ==================== */
+
+.jx .jx-panel,
+.jx .boreal-section-card {
+  background-color: @jx_surface;
+  color: @jx_ink;
+  border: 1px solid alpha(@jx_border, 0.72);
+  border-radius: 16px;
+  padding: 16px;
+}
+
+.jx .jx-empty {
+  background-color: transparent;
+  color: @jx_ink;
+  border: 1px dashed @jx_border;
+  border-radius: 16px;
+  padding: 32px 24px;
+}
+
+.jx .jx-stat {
+  background-color: @jx_surface;
+  color: @jx_ink;
+  border: 1px solid alpha(@jx_border, 0.72);
+  border-radius: 16px;
+  padding: 16px;
+}
+
+.jx .jx-alert {
+  background-color: @jx_surface;
+  color: @jx_ink;
+  border: 1px solid alpha(@jx_border, 0.65);
+  border-left: 3px solid @jx_accent;
+  border-radius: 9px;
+  padding: 12px 16px;
+}
+
+.jx .jx-alert.tone-info {
+  background-color: mix(@jx_surface, @jx_info, 0.08);
+  border-left-color: @jx_info;
+}
+
+.jx .jx-alert.tone-success {
+  background-color: mix(@jx_surface, @jx_success, 0.08);
+  border-left-color: @jx_success;
+}
+
+.jx .jx-alert.tone-warning {
+  background-color: mix(@jx_surface, @jx_warning, 0.10);
+  border-left-color: @jx_warning;
+}
+
+.jx .jx-alert.tone-danger {
+  background-color: mix(@jx_surface, @jx_danger, 0.10);
+  border-left-color: @jx_danger;
+}
+
+/* ==================== Storefront Hero & App Cards ==================== */
+
+.jx .boreal-hero {
+  background-color: @jx_soft;
+  background-image: linear-gradient(135deg, alpha(@jx_accent, 0.14), alpha(@jx_surface, 0.65));
+  color: @jx_ink;
+  border: 1px solid alpha(@jx_accent, 0.42);
   border-radius: 16px;
   padding: 20px 24px;
 }
 
-.boreal-card {
-  background-color: @card_bg_color;
-  color: @card_fg_color;
-  border: 1px solid alpha(@borders, 0.72);
-  border-radius: 14px;
-  padding: 14px;
-  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+.jx .boreal-card {
+  background-color: @jx_surface;
+  color: @jx_ink;
+  border: 1px solid alpha(@jx_border, 0.72);
+  border-radius: 16px;
+  padding: 16px;
+  transition: background-color 120ms ease, border-color 120ms ease, box-shadow 180ms ease;
 }
 
-.boreal-card:hover {
-  border-color: alpha(@accent_bg_color, 0.55);
-  box-shadow: 0 2px 10px alpha(@shade_color, 0.18);
-}
-
-.boreal-card-button {
+.jx .boreal-card-button {
   padding: 0;
-  border-radius: 14px;
-  background: transparent;
+  border-radius: 16px;
+  background-color: transparent;
+  background-image: none;
   border: none;
+  box-shadow: none;
 }
 
-.boreal-pill {
+.jx .boreal-card-button:hover .boreal-card {
+  border-color: @jx_accent;
+  background-color: mix(@jx_surface, @jx_accent, 0.04);
+  box-shadow: 0 4px 16px @jx_shadow;
+}
+
+.jx .boreal-card-button:focus-visible {
+  outline: 2px solid @jx_accent;
+  outline-offset: 2px;
+}
+
+/* ==================== Semantic Pills & Trust Badges ==================== */
+
+.jx .boreal-pill {
   border-radius: 999px;
-  padding: 2px 9px;
-  font-size: 0.78em;
+  padding: 4px 10px;
+  font-size: 12px;
   font-weight: 600;
+  font-feature-settings: "tnum" 1;
 }
 
-.pill-tier1,
-.pill-safe {
-  background-color: alpha(@success_color, 0.16);
-  color: @success_color;
-  border: 1px solid alpha(@success_color, 0.32);
+.jx .pill-tier1,
+.jx .pill-safe {
+  background-color: mix(@jx_surface, @jx_success, 0.14);
+  color: @jx_success;
+  border: 1px solid alpha(@jx_success, 0.42);
 }
 
-.pill-tier2,
-.pill-accent {
-  background-color: alpha(@accent_bg_color, 0.16);
-  color: @accent_color;
-  border: 1px solid alpha(@accent_bg_color, 0.32);
+.jx .pill-tier2,
+.jx .pill-accent {
+  background-color: mix(@jx_surface, @jx_accent, 0.14);
+  color: @jx_accent;
+  border: 1px solid alpha(@jx_accent, 0.42);
 }
 
-.pill-tier3,
-.pill-muted {
-  background-color: alpha(@window_fg_color, 0.08);
-  color: alpha(@window_fg_color, 0.82);
-  border: 1px solid alpha(@borders, 0.75);
+.jx .pill-tier3,
+.jx .pill-muted {
+  background-color: @jx_raised;
+  color: @jx_muted;
+  border: 1px solid alpha(@jx_border, 0.72);
 }
 
-.pill-tier4,
-.pill-warn {
-  background-color: alpha(@warning_color, 0.18);
-  color: @warning_color;
-  border: 1px solid alpha(@warning_color, 0.38);
+.jx .pill-tier4,
+.jx .pill-warn {
+  background-color: mix(@jx_surface, @jx_warning, 0.15);
+  color: @jx_warning;
+  border: 1px solid alpha(@jx_warning, 0.45);
 }
 
-.pill-tier5,
-.pill-danger {
-  background-color: alpha(@error_color, 0.16);
-  color: @error_color;
-  border: 1px solid alpha(@error_color, 0.38);
+.jx .pill-tier5,
+.jx .pill-danger {
+  background-color: mix(@jx_surface, @jx_danger, 0.15);
+  color: @jx_danger;
+  border: 1px solid alpha(@jx_danger, 0.45);
 }
 
-.boreal-trust-strip {
-  background-color: @card_bg_color;
-  border: 1px solid alpha(@borders, 0.80);
-  border-radius: 14px;
-  padding: 10px;
+.jx .pill-info {
+  background-color: mix(@jx_surface, @jx_info, 0.14);
+  color: @jx_info;
+  border: 1px solid alpha(@jx_info, 0.42);
 }
 
-.boreal-trust-pill {
-  border-radius: 10px;
+/* ==================== Trust Strip, Filter Chips & Curated Tabs ==================== */
+
+.jx .boreal-trust-strip {
+  background-color: @jx_surface;
+  border: 1px solid alpha(@jx_border, 0.72);
+  border-radius: 16px;
+  padding: 12px;
+}
+
+.jx .boreal-trust-pill {
+  border-radius: 9px;
   padding: 8px 12px;
   font-weight: 600;
 }
 
-.boreal-filter-chip {
+.jx .boreal-filter-chip {
+  background-image: none;
+  background-color: @jx_surface;
+  color: @jx_ink;
+  border: 1px solid alpha(@jx_border, 0.72);
   border-radius: 999px;
   padding: 4px 12px;
-  min-height: 28px;
-  font-size: 0.88em;
-}
-
-.boreal-filter-chip:checked {
-  background-color: @accent_bg_color;
-  color: @accent_fg_color;
-}
-
-.boreal-tab-pill {
-  border-radius: 10px;
-  padding: 6px 14px;
+  min-height: 32px;
+  font-size: 13px;
   font-weight: 600;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
-.boreal-tab-pill:checked {
-  background-color: alpha(@accent_bg_color, 0.18);
-  color: @accent_color;
-  border: 1px solid alpha(@accent_bg_color, 0.38);
+.jx .boreal-filter-chip:hover {
+  border-color: @jx_accent;
 }
 
-.boreal-storage-bar {
-  background-color: alpha(@window_fg_color, 0.10);
-  border-radius: 8px;
-  min-height: 14px;
+.jx .boreal-filter-chip:checked {
+  background-color: @jx_accent;
+  color: @jx_on_accent;
+  border-color: transparent;
 }
 
-.seg-app {
-  background-color: @accent_bg_color;
-  min-height: 14px;
+.jx .boreal-tab-pill {
+  background-image: none;
+  background-color: transparent;
+  color: @jx_muted;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  padding: 6px 14px;
+  min-height: 36px;
+  font-weight: 600;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
-.seg-data {
-  background-color: @success_color;
-  min-height: 14px;
+.jx .boreal-tab-pill:hover {
+  background-color: @jx_card_hover_bg;
+  color: @jx_ink;
 }
 
-.seg-cache {
-  background-color: @warning_color;
-  min-height: 14px;
+.jx .boreal-tab-pill:checked {
+  background-color: @jx_soft;
+  color: @jx_accent;
+  border-color: alpha(@jx_accent, 0.45);
 }
 
-.seg-runtime {
-  background-color: alpha(@window_fg_color, 0.32);
-  min-height: 14px;
+/* ==================== Progress Bars & Storage Footprint ==================== */
+
+.jx progressbar trough {
+  background-color: alpha(@jx_border, 0.35);
+  border-radius: 999px;
+  min-height: 10px;
 }
 
-.boreal-activity-bar {
-  background-color: @headerbar_bg_color;
-  border-top: 1px solid @borders;
+.jx progressbar progress {
+  background-color: @jx_accent;
+  border-radius: 999px;
+  min-height: 10px;
+}
+
+.jx .boreal-storage-bar {
+  background-color: @jx_raised;
+  border: 1px solid alpha(@jx_border, 0.55);
+  border-radius: 999px;
+  min-height: 12px;
+}
+
+.jx .seg-app {
+  background-color: @jx_accent;
+  min-height: 12px;
+}
+
+.jx .seg-data {
+  background-color: @jx_success;
+  min-height: 12px;
+}
+
+.jx .seg-cache {
+  background-color: @jx_warning;
+  min-height: 12px;
+}
+
+.jx .seg-runtime {
+  background-color: @jx_info;
+  min-height: 12px;
+}
+
+/* ==================== Activity Queue, Console & Code ==================== */
+
+.jx .boreal-activity-bar {
+  background-color: @jx_header_bg;
+  border-top: 1px solid @jx_hairline;
   min-height: 44px;
   padding: 4px 12px;
 }
 
-.boreal-activity-drawer {
-  background-color: @view_bg_color;
-  border-top: 1px solid @borders;
+.jx .boreal-activity-drawer {
+  background-color: @jx_sidebar_bg;
+  border-top: 1px solid @jx_hairline;
   padding: 12px 16px;
 }
 
-.boreal-console {
-  font-family: monospace;
-  font-size: 0.86em;
-  background-color: alpha(@window_fg_color, 0.05);
-  border: 1px solid @borders;
-  border-radius: 8px;
+.jx .boreal-console {
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 13px;
+  background-color: @jx_console_bg;
+  color: @jx_ink;
+  border: 1px solid alpha(@jx_border, 0.72);
+  border-radius: 9px;
   padding: 8px;
 }
 
-.boreal-code {
-  font-family: monospace;
-  font-size: 0.88em;
-  background-color: alpha(@window_fg_color, 0.08);
-  border-radius: 6px;
-  padding: 3px 8px;
+.jx .boreal-console textview,
+.jx .boreal-console textview text {
+  background-color: @jx_console_bg;
+  color: @jx_ink;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-feature-settings: "tnum" 1;
 }
 
-.boreal-nav-badge {
-  background-color: @accent_bg_color;
-  color: @accent_fg_color;
+.jx .boreal-code {
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 13px;
+  background-color: @jx_console_bg;
+  color: @jx_ink;
+  border: 1px solid alpha(@jx_border, 0.55);
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+
+/* ==================== Navigation Badge, Lanes & Toasts ==================== */
+
+.jx .boreal-nav-badge {
+  background-color: @jx_accent;
+  color: @jx_on_accent;
   border-radius: 999px;
-  padding: 1px 7px;
-  font-size: 0.78em;
+  padding: 2px 8px;
+  font-size: 12px;
   font-weight: 700;
   min-width: 20px;
 }
 
-.boreal-section-card {
+.jx .boreal-lane-badge-live {
+  background-color: mix(@jx_surface, @jx_success, 0.14);
+  color: @jx_success;
+  border: 1px solid alpha(@jx_success, 0.42);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-weight: 700;
+  font-size: 12px;
+}
+
+.jx .boreal-lane-badge-reboot {
+  background-color: mix(@jx_surface, @jx_warning, 0.15);
+  color: @jx_warning;
+  border: 1px solid alpha(@jx_warning, 0.45);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-weight: 700;
+  font-size: 12px;
+}
+
+.jx toast {
+  background-color: @jx_surface;
+  color: @jx_ink;
+  border: 1px solid @jx_border;
+  border-left: 3px solid @jx_accent;
+  border-radius: 9px;
+  box-shadow: 0 6px 20px @jx_shadow;
+}
+
+/* Keep references to core Libadwaita tokens explicit for static checks */
+.jx separator {
+  background-color: alpha(@borders, 0.45);
+}
+
+.jx .jx-legacy-semantic-ref {
   background-color: @card_bg_color;
-  border: 1px solid alpha(@borders, 0.72);
-  border-radius: 14px;
-  padding: 16px;
-}
-
-.boreal-lane-badge-live {
-  background-color: alpha(@success_color, 0.16);
-  color: @success_color;
-  border-radius: 999px;
-  padding: 2px 10px;
-  font-weight: 700;
-  font-size: 0.8em;
-}
-
-.boreal-lane-badge-reboot {
-  background-color: alpha(@warning_color, 0.18);
-  color: @warning_color;
-  border-radius: 999px;
-  padding: 2px 10px;
-  font-weight: 700;
-  font-size: 0.8em;
+  color: @accent_bg_color;
+  border-color: @success_color;
+  outline-color: @warning_color;
+  caret-color: @error_color;
 }

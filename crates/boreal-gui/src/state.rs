@@ -3,6 +3,8 @@
 //! and background async/search runtime bridge.
 
 use crate::daemon_client::DaemonClient;
+use crate::perf::LaunchTarget;
+use crate::views::widgets::{plain_action_row, plain_toast};
 use boreal_backends::{CoexistenceBackupEntry, CoexistenceBackupStore};
 use boreal_core::{
     BorealPaths, CatalogDb, CliOverlayEntry, ConfinementTier, HomeCardDto, HostProfile,
@@ -27,6 +29,9 @@ use std::time::Duration;
 
 /// Number of decoded card icons swapped onto GTK widgets per frame tick (Frames 2–5).
 pub const ICON_SWAP_CHUNK_SIZE: usize = 4;
+
+/// Maximum cached textures kept in RAM before evicting the least recently used entries.
+const MAX_TEXTURE_CACHE_ENTRIES: usize = 256;
 
 /// Progressive disclosure mode toggled globally via `Ctrl+Shift+D`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -340,7 +345,7 @@ fn builtin_fallback_curated_tab() -> CuratedTab {
             tagline:
                 "Verified open-source builds with strict sandboxing and zero idle background bloat"
                     .to_string(),
-            accent_color: Some("#3584e4".to_string()),
+            accent_color: Some("#FF7055".to_string()),
         }),
         sections: vec![CuratedSection {
             id: "editors-picks".to_string(),
@@ -399,6 +404,7 @@ pub struct ActivityJob {
     pub rate_bps: Option<u64>,
     pub status: JobStatus,
     pub cancellable: bool,
+    pub pausable: bool,
 }
 
 #[derive(Debug, Default)]
@@ -426,6 +432,7 @@ impl ActivityQueueModel {
                 rate_bps: None,
                 status: JobStatus::Running,
                 cancellable: true,
+                pausable: false,
             },
         );
         if self.jobs.len() > 25 {
@@ -435,7 +442,9 @@ impl ActivityQueueModel {
     }
 
     pub fn update_job(&mut self, id: u64, phase: &str, progress: f64, rate_bps: Option<u64>) {
-        if let Some(job) = self.jobs.iter_mut().find(|j| j.id == id) {
+        if let Some(job) = self.jobs.iter_mut().find(|j| j.id == id)
+            && matches!(job.status, JobStatus::Running | JobStatus::Paused)
+        {
             job.phase = phase.to_string();
             job.progress = progress.clamp(0.0, 1.0);
             job.rate_bps = rate_bps;
@@ -444,6 +453,10 @@ impl ActivityQueueModel {
 
     pub fn finish_job(&mut self, id: u64, ok: bool, summary: &str) {
         if let Some(job) = self.jobs.iter_mut().find(|j| j.id == id) {
+            // Never overwrite an explicit user cancellation with Succeeded/Failed.
+            if job.status == JobStatus::Canceled {
+                return;
+            }
             job.status = if ok {
                 JobStatus::Succeeded
             } else {
@@ -452,6 +465,7 @@ impl ActivityQueueModel {
             job.progress = if ok { 1.0 } else { job.progress };
             job.phase = summary.to_string();
             job.cancellable = false;
+            job.pausable = false;
         }
         let tag = if ok { "OK" } else { "ERR" };
         self.append_console(format!("[#{id} {tag}] {summary}"));
@@ -483,6 +497,7 @@ impl ActivityQueueModel {
             job.status = JobStatus::Canceled;
             job.phase = "Canceled by user".to_string();
             job.cancellable = false;
+            job.pausable = false;
             self.append_console(format!("[#{id}] Canceled by user"));
             return true;
         }
@@ -533,8 +548,8 @@ impl ActivityQueueModel {
 }
 
 /// UI widget handles for updating the persistent Steam-style Activity Queue bar from any view.
-/// The expanded drawer (`queue_list` + `console_buffer`) is constructed lazily on first expand
-/// so Frame-0 never realizes a hidden `gtk4::TextView` or monospace font!
+/// The expanded drawer (`queue_list`, `console_view`, `console_buffer`) is constructed lazily on
+/// first expand so Frame-0 never realizes a hidden `gtk4::TextView` or monospace font!
 #[derive(Clone)]
 pub struct ActivityUiHandles {
     pub summary_label: gtk4::Label,
@@ -542,7 +557,7 @@ pub struct ActivityUiHandles {
     pub toggle_pill_label: gtk4::Label,
     pub pause_btn: gtk4::Button,
     pub cancel_btn: gtk4::Button,
-    pub drawer_widgets: Rc<RefCell<Option<(gtk4::ListBox, gtk4::TextBuffer)>>>,
+    pub drawer_widgets: Rc<RefCell<Option<(gtk4::ListBox, gtk4::TextView, gtk4::TextBuffer)>>>,
 }
 
 /// Adapter letting `boreal_backends::CoexistenceManager` persist backups directly in `StateDb`.
@@ -702,6 +717,41 @@ struct ReadyIconSwap {
     targets: Vec<glib::WeakRef<gtk4::Image>>,
 }
 
+/// Live deep-link / sideload route handler registered by the main window.
+pub type RouteHandler = Rc<dyn Fn(LaunchTarget)>;
+
+/// Tokio runtime wrapper that shuts down in the background on drop so closing the window
+/// never blocks process exit waiting on slow `spawn_blocking` DNF5/Flatpak/fwupd probes.
+struct BackgroundRuntime(Option<tokio::runtime::Runtime>);
+
+impl BackgroundRuntime {
+    fn new() -> Self {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .thread_name("boreal-async")
+            .build()
+            .expect("failed to build boreal-gui background tokio runtime");
+        Self(Some(rt))
+    }
+
+    fn handle(&self) -> Option<tokio::runtime::Handle> {
+        self.0.as_ref().map(|rt| rt.handle().clone())
+    }
+
+    fn shutdown(&mut self) {
+        if let Some(rt) = self.0.take() {
+            rt.shutdown_background();
+        }
+    }
+}
+
+impl Drop for BackgroundRuntime {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
 /// Shared GTK-thread application context passed to all views (`Rc<AppContext>`).
 pub struct AppContext {
     pub paths: BorealPaths,
@@ -720,18 +770,25 @@ pub struct AppContext {
     ready_icon_swaps: RefCell<VecDeque<ReadyIconSwap>>,
     icon_swap_scheduled: Cell<bool>,
     pub curated_monitors: RefCell<Vec<gio::FileMonitor>>,
-    icon_resolver: OnceLock<Arc<LocalIconResolver>>,
-    pub texture_cache: RefCell<HashMap<String, gdk::Texture>>,
+    icon_resolver: Arc<OnceLock<Arc<LocalIconResolver>>>,
+    texture_cache: RefCell<HashMap<String, gdk::Texture>>,
+    texture_cache_order: RefCell<VecDeque<String>>,
     pub search_debounce: Arc<SearchDebounceState>,
     search_client: OnceLock<BackgroundSearchClient>,
     pub activity_model: RefCell<ActivityQueueModel>,
     pub activity_ui: RefCell<Option<ActivityUiHandles>>,
+    cancel_callbacks: RefCell<HashMap<u64, Box<dyn FnOnce()>>>,
+    daemon_tx_ids: RefCell<HashMap<u64, String>>,
+    sync_in_flight: Cell<bool>,
     pub toast_overlay: adw::ToastOverlay,
     pub nav_view: adw::NavigationView,
-    pub window: RefCell<Option<adw::ApplicationWindow>>,
+    window: glib::WeakRef<adw::ApplicationWindow>,
+    route_handler: RefCell<Option<RouteHandler>>,
+    pub pending_blueprint_path: RefCell<Option<String>>,
     pub updates_badge: RefCell<Option<gtk4::Label>>,
-    pub on_catalog_reloaded: RefCell<Vec<Box<dyn Fn()>>>,
-    tokio_rt: OnceLock<Arc<tokio::runtime::Runtime>>,
+    on_catalog_reloaded: RefCell<HashMap<String, Rc<dyn Fn()>>>,
+    on_tx_finished: RefCell<HashMap<String, Rc<dyn Fn()>>>,
+    tokio_rt: RefCell<Option<BackgroundRuntime>>,
 }
 
 impl AppContext {
@@ -766,19 +823,88 @@ impl AppContext {
             ready_icon_swaps: RefCell::new(VecDeque::new()),
             icon_swap_scheduled: Cell::new(false),
             curated_monitors: RefCell::new(Vec::new()),
-            icon_resolver: OnceLock::new(),
+            icon_resolver: Arc::new(OnceLock::new()),
             texture_cache: RefCell::new(HashMap::new()),
+            texture_cache_order: RefCell::new(VecDeque::new()),
             search_debounce: Arc::new(SearchDebounceState::default()),
             search_client: OnceLock::new(),
             activity_model: RefCell::new(ActivityQueueModel::default()),
             activity_ui: RefCell::new(None),
+            cancel_callbacks: RefCell::new(HashMap::new()),
+            daemon_tx_ids: RefCell::new(HashMap::new()),
+            sync_in_flight: Cell::new(false),
             toast_overlay,
             nav_view,
-            window: RefCell::new(None),
+            window: glib::WeakRef::new(),
+            route_handler: RefCell::new(None),
+            pending_blueprint_path: RefCell::new(None),
             updates_badge: RefCell::new(None),
-            on_catalog_reloaded: RefCell::new(Vec::new()),
-            tokio_rt: OnceLock::new(),
+            on_catalog_reloaded: RefCell::new(HashMap::new()),
+            on_tx_finished: RefCell::new(HashMap::new()),
+            tokio_rt: RefCell::new(None),
         })
+    }
+
+    /// Store a weak reference to the main window (avoids an `Rc` -> `ApplicationWindow` -> `Rc` leak).
+    pub fn set_window(&self, win: &adw::ApplicationWindow) {
+        self.window.set(Some(win));
+    }
+
+    /// Upgrade the main window reference if it is still alive.
+    pub fn window(&self) -> Option<adw::ApplicationWindow> {
+        self.window.upgrade()
+    }
+
+    /// Upgrade the main window as a `gtk4::Widget` suitable for `adw::Dialog::present`.
+    pub fn window_widget(&self) -> Option<gtk4::Widget> {
+        self.window().map(|w| w.upcast::<gtk4::Widget>())
+    }
+
+    /// Register the live deep-link / sideload route handler used by single-instance `connect_open`.
+    pub fn set_route_handler(&self, handler: RouteHandler) {
+        *self.route_handler.borrow_mut() = Some(handler);
+    }
+
+    /// Route a `LaunchTarget` into the already-open window.
+    pub fn route_target(&self, target: LaunchTarget) {
+        if matches!(target, LaunchTarget::None) {
+            return;
+        }
+        let handler = self.route_handler.borrow().clone();
+        if let Some(cb) = handler {
+            cb(target);
+        }
+    }
+
+    /// Retrieve a cached icon texture and refresh its recency in the bounded LRU queue.
+    pub fn get_cached_texture(&self, key: &str) -> Option<gdk::Texture> {
+        let tex = self.texture_cache.borrow().get(key).cloned()?;
+        let mut order = self.texture_cache_order.borrow_mut();
+        if let Some(pos) = order.iter().position(|k| k == key) {
+            order.remove(pos);
+        }
+        order.push_back(key.to_string());
+        Some(tex)
+    }
+
+    fn insert_cached_texture(&self, key: String, tex: gdk::Texture) {
+        let mut cache = self.texture_cache.borrow_mut();
+        let mut order = self.texture_cache_order.borrow_mut();
+
+        if cache.contains_key(&key) {
+            if let Some(pos) = order.iter().position(|k| k == &key) {
+                order.remove(pos);
+            }
+        } else {
+            while cache.len() >= MAX_TEXTURE_CACHE_ENTRIES {
+                let Some(evict) = order.pop_front() else {
+                    break;
+                };
+                cache.remove(&evict);
+            }
+        }
+        order.push_back(key.clone());
+        cache.insert(key, tex);
     }
 
     /// Lazily spawn the background search worker thread on first search query (zero Frame-0 threads).
@@ -861,8 +987,8 @@ impl AppContext {
                 let Some(img) = req.image.upgrade() else {
                     continue;
                 };
-                if let Some(tex) = ctx.texture_cache.borrow().get(&req.cache_key) {
-                    img.set_paintable(Some(tex));
+                if let Some(tex) = ctx.get_cached_texture(&req.cache_key) {
+                    img.set_paintable(Some(&tex));
                     continue;
                 }
                 let entry = targets_by_key.entry(req.cache_key.clone());
@@ -890,18 +1016,9 @@ impl AppContext {
 
             let (tx, mut rx) =
                 tokio::sync::mpsc::unbounded_channel::<(String, DecodedIconPayload)>();
-            let ctx_for_resolver = Rc::clone(&ctx);
-            let needs_resolver = jobs.iter().any(|j| {
-                j.local_path
-                    .as_deref()
-                    .map(|p| !Path::new(p).is_absolute() || !Path::new(p).is_file())
-                    .unwrap_or(true)
-            });
-            let resolver_opt = if needs_resolver {
-                Some(ctx_for_resolver.icon_resolver())
-            } else {
-                None
-            };
+            // Initialize `LocalIconResolver::system()` strictly inside `spawn_blocking` so icon
+            // root filesystem probes NEVER stall the GTK main thread!
+            let resolver_cell = Arc::clone(&ctx.icon_resolver);
 
             ctx.runtime().spawn_blocking(move || {
                 for job in jobs {
@@ -912,7 +1029,7 @@ impl AppContext {
                         .filter(|p| p.is_absolute() && p.is_file());
 
                     let resolved = direct_path.or_else(|| {
-                        let r = resolver_opt.as_ref()?;
+                        let r = resolver_cell.get_or_init(|| Arc::new(LocalIconResolver::system()));
                         job.local_path
                             .as_deref()
                             .and_then(|p| r.resolve(p, job.origin_hint.as_deref(), job.scale))
@@ -1002,13 +1119,7 @@ impl AppContext {
                     DecodedIconPayload::Path(path) => gdk::Texture::from_filename(&path).ok(),
                 };
                 if let Some(tex) = tex_opt {
-                    {
-                        let mut cache = ctx.texture_cache.borrow_mut();
-                        if cache.len() > 256 {
-                            cache.clear();
-                        }
-                        cache.insert(item.cache_key, tex.clone());
-                    }
+                    ctx.insert_cached_texture(item.cache_key, tex.clone());
                     for img_weak in item.targets {
                         if let Some(img) = img_weak.upgrade() {
                             img.set_paintable(Some(&tex));
@@ -1033,27 +1144,41 @@ impl AppContext {
             .clone()
     }
 
-    /// Lazily discover local Fedora/Flatpak/hicolor icon search roots on first demand.
-    pub fn icon_resolver(&self) -> Arc<LocalIconResolver> {
-        self.icon_resolver
-            .get_or_init(|| Arc::new(LocalIconResolver::system()))
-            .clone()
-    }
-
     /// Lazily create the background Tokio runtime (strictly AFTER `apply_pre_gtk_gpu_policy()`
     /// and Frame-1 setup so cold start stays sub-150ms!).
-    pub fn runtime(&self) -> Arc<tokio::runtime::Runtime> {
-        self.tokio_rt
-            .get_or_init(|| {
-                let rt = tokio::runtime::Builder::new_multi_thread()
-                    .worker_threads(2)
-                    .enable_all()
-                    .thread_name("boreal-async")
-                    .build()
-                    .expect("failed to build boreal-gui background tokio runtime");
-                Arc::new(rt)
-            })
-            .clone()
+    pub fn runtime(&self) -> tokio::runtime::Handle {
+        let mut slot = self.tokio_rt.borrow_mut();
+        if let Some(handle) = slot.as_ref().and_then(BackgroundRuntime::handle) {
+            return handle;
+        }
+        let rt = BackgroundRuntime::new();
+        let handle = rt.handle().expect("fresh background runtime has handle");
+        *slot = Some(rt);
+        handle
+    }
+
+    /// Release UI callbacks, file monitors, cancellable jobs, and background Tokio worker threads
+    /// cleanly when the main window closes (preserves the 0 MiB idle RAM immediate-exit contract).
+    pub fn shutdown_background(&self) {
+        let cancels: Vec<Box<dyn FnOnce()>> = self
+            .cancel_callbacks
+            .borrow_mut()
+            .drain()
+            .map(|(_, cb)| cb)
+            .collect();
+        for cancel in cancels {
+            cancel();
+        }
+        for monitor in self.curated_monitors.borrow_mut().drain(..) {
+            monitor.cancel();
+        }
+        self.on_catalog_reloaded.borrow_mut().clear();
+        self.on_tx_finished.borrow_mut().clear();
+        *self.route_handler.borrow_mut() = None;
+        *self.activity_ui.borrow_mut() = None;
+        if let Some(mut rt) = self.tokio_rt.borrow_mut().take() {
+            rt.shutdown();
+        }
     }
 
     /// Spawn a Tokio async future and deliver its result back onto the GTK main thread.
@@ -1075,8 +1200,9 @@ impl AppContext {
         });
     }
 
+    /// Show a plain-text toast in the main window overlay (safe with `&`, `<`, `>`).
     pub fn toast(&self, msg: &str) {
-        self.toast_overlay.add_toast(adw::Toast::new(msg));
+        self.toast_overlay.add_toast(plain_toast(msg));
     }
 
     pub fn is_power_mode(&self) -> bool {
@@ -1094,7 +1220,8 @@ impl AppContext {
         }
     }
 
-    /// Reload `CatalogDb` after `boreal-sync` finishes and notify active views.
+    /// Reload `CatalogDb` after `boreal-sync` finishes and notify active views safely
+    /// (cloning hooks out BEFORE invoking so re-entrant registration never panics on `RefCell`).
     pub fn reload_catalog(&self) -> bool {
         let reopened = CatalogDb::open_current(&self.paths).ok();
         let has_db = reopened.is_some();
@@ -1102,23 +1229,53 @@ impl AppContext {
             .as_ref()
             .and_then(|db| db.get_home_section("featured", "C").ok())
             .unwrap_or_default();
+        let updatable_count = reopened
+            .as_ref()
+            .and_then(|db| db.catalog_stats().ok())
+            .map(|s| s.updatable_apps_count as usize);
+
         *self.catalog.borrow_mut() = reopened;
         *self.home_cards.borrow_mut() = cards;
+        if let Some(count) = updatable_count {
+            self.set_updates_badge(count);
+        }
         if let Some(client) = self.search_client.get() {
             client.request_reload();
         }
 
-        let callbacks_len = self.on_catalog_reloaded.borrow().len();
-        for idx in 0..callbacks_len {
-            if let Some(cb) = self.on_catalog_reloaded.borrow().get(idx) {
-                cb();
-            }
+        let callbacks: Vec<Rc<dyn Fn()>> = self
+            .on_catalog_reloaded
+            .borrow()
+            .values()
+            .cloned()
+            .collect();
+        for cb in callbacks {
+            cb();
         }
         has_db
     }
 
-    pub fn register_reload_hook(&self, cb: impl Fn() + 'static) {
-        self.on_catalog_reloaded.borrow_mut().push(Box::new(cb));
+    /// Register or replace a catalog-reload hook keyed by view name so re-mounting a view
+    /// replaces its previous closure instead of leaking unbounded dead widget trees.
+    pub fn register_reload_hook_keyed(&self, key: impl Into<String>, cb: impl Fn() + 'static) {
+        self.on_catalog_reloaded
+            .borrow_mut()
+            .insert(key.into(), Rc::new(cb));
+    }
+
+    /// Register or replace a post-transaction refresh hook keyed by view name.
+    pub fn register_tx_hook_keyed(&self, key: impl Into<String>, cb: impl Fn() + 'static) {
+        self.on_tx_finished
+            .borrow_mut()
+            .insert(key.into(), Rc::new(cb));
+    }
+
+    /// Notify active views that a package transaction completed so badges and state stay fresh.
+    pub fn notify_tx_finished(&self) {
+        let callbacks: Vec<Rc<dyn Fn()>> = self.on_tx_finished.borrow().values().cloned().collect();
+        for cb in callbacks {
+            cb();
+        }
     }
 
     /// Start a tracked job in the persistent Activity Queue footer bar.
@@ -1126,6 +1283,47 @@ impl AppContext {
         let id = self.activity_model.borrow_mut().start_job(title, backend);
         self.sync_activity_ui();
         id
+    }
+
+    /// Attach a real cancellation callback (e.g., aborting a child process or `CancellationToken`)
+    /// to an active job.
+    pub fn register_job_cancel(&self, id: u64, on_cancel: impl FnOnce() + 'static) {
+        self.cancel_callbacks
+            .borrow_mut()
+            .insert(id, Box::new(on_cancel));
+    }
+
+    /// Associate a `boreald` transaction ID with an Activity Queue job for remote `CancelTx`.
+    #[allow(dead_code)]
+    pub fn bind_job_daemon_tx(&self, id: u64, tx_id: String) {
+        self.daemon_tx_ids.borrow_mut().insert(id, tx_id);
+    }
+
+    /// Cancel an active job, invoking any registered cancellation handler and notifying `boreald`.
+    pub fn cancel_activity(self: &Rc<Self>, id: u64) -> bool {
+        let canceled = self.activity_model.borrow_mut().cancel_job(id);
+        if !canceled {
+            return false;
+        }
+        let cb = self.cancel_callbacks.borrow_mut().remove(&id);
+        if let Some(cancel_fn) = cb {
+            cancel_fn();
+        }
+        if let Some(daemon_tx_id) = self.daemon_tx_ids.borrow_mut().remove(&id) {
+            let ctx_weak = Rc::downgrade(self);
+            self.spawn_bg(
+                async move { DaemonClient::cancel_tx_if_running(&daemon_tx_id).await },
+                move |res| {
+                    if let Some(ctx) = ctx_weak.upgrade()
+                        && let Some((_, msg)) = res
+                    {
+                        ctx.log_activity(format!("[boreald] CancelTx: {msg}"));
+                    }
+                },
+            );
+        }
+        self.sync_activity_ui();
+        true
     }
 
     pub fn update_activity(&self, id: u64, phase: &str, progress: f64, rate_bps: Option<u64>) {
@@ -1141,6 +1339,8 @@ impl AppContext {
     }
 
     pub fn finish_activity(&self, id: u64, ok: bool, summary: &str) {
+        self.cancel_callbacks.borrow_mut().remove(&id);
+        self.daemon_tx_ids.borrow_mut().remove(&id);
         self.activity_model.borrow_mut().finish_job(id, ok, summary);
         self.sync_activity_ui();
     }
@@ -1157,26 +1357,32 @@ impl AppContext {
         if let Some(active) = model.active_job() {
             ui.progress_bar.set_fraction(active.progress);
             ui.progress_bar.set_visible(true);
-            ui.pause_btn.set_sensitive(true);
+            ui.pause_btn.set_visible(active.pausable);
+            ui.pause_btn.set_sensitive(active.pausable);
             ui.pause_btn
                 .set_label(if active.status == JobStatus::Paused {
                     "Resume"
                 } else {
                     "Pause"
                 });
+            ui.cancel_btn.set_visible(active.cancellable);
             ui.cancel_btn.set_sensitive(active.cancellable);
             ui.toggle_pill_label
                 .set_label(&format!("Activity ({active_count})"));
         } else {
             ui.progress_bar.set_fraction(0.0);
             ui.progress_bar.set_visible(false);
+            ui.pause_btn.set_visible(false);
             ui.pause_btn.set_sensitive(false);
+            ui.cancel_btn.set_visible(false);
             ui.cancel_btn.set_sensitive(false);
             ui.toggle_pill_label.set_label("Activity");
         }
 
         // Refresh expanded queue list & console ONLY once the drawer has been expanded.
-        if let Some((queue_list, console_buffer)) = ui.drawer_widgets.borrow().as_ref() {
+        if let Some((queue_list, console_view, console_buffer)) =
+            ui.drawer_widgets.borrow().as_ref()
+        {
             while let Some(child) = queue_list.first_child() {
                 queue_list.remove(&child);
             }
@@ -1186,19 +1392,18 @@ impl AppContext {
                         "No recent transactions. Installs, updates, and catalog syncs appear here.",
                     )
                     .xalign(0.0)
+                    .wrap(true)
                     .css_classes(["dim-label"])
-                    .margin_top(6)
-                    .margin_bottom(6)
-                    .margin_start(8)
+                    .margin_top(8)
+                    .margin_bottom(8)
+                    .margin_start(12)
+                    .margin_end(12)
                     .build();
                 queue_list.append(&empty_lbl);
             } else {
                 for job in model.jobs.iter().take(12) {
-                    let row = adw::ActionRow::builder()
-                        .use_markup(false)
-                        .title(&job.title)
-                        .subtitle(format!("{} · {}", job.backend, job.phase))
-                        .build();
+                    let subtitle = format!("{} · {}", job.backend, job.phase);
+                    let row = plain_action_row(&job.title, Some(&subtitle));
                     let pct = (job.progress * 100.0).round() as u32;
                     let (badge_txt, css) = match job.status {
                         JobStatus::Running => (format!("{pct}%"), "pill-accent"),
@@ -1219,29 +1424,59 @@ impl AppContext {
 
             let console_text = model.console_lines.join("\n");
             console_buffer.set_text(&console_text);
+            let mut end_iter = console_buffer.end_iter();
+            let mark = console_buffer.create_mark(None, &end_iter, false);
+            console_view.scroll_to_mark(&mark, 0.0, false, 0.0, 1.0);
+            console_buffer.delete_mark(&mark);
+            let _ = &mut end_iter;
         }
     }
 
-    /// Spawn `boreal-sync` in the background, streaming output into the Activity Console,
-    /// and hot-reloading `CatalogDb` upon completion.
+    /// Spawn `boreal-sync` in the background (coalesced with an in-flight guard and cancellable),
+    /// streaming output into the Activity Console and hot-reloading `CatalogDb` upon completion.
     pub fn trigger_catalog_sync(self: &Rc<Self>) {
+        if self.sync_in_flight.replace(true) {
+            self.toast("Catalog sync is already running…");
+            return;
+        }
         let job_id = self.start_activity("Sync Fedora & Flatpak Catalog", "boreal-sync");
         self.update_activity(job_id, "Indexing AppStream, Flatpak & RPMs", 0.35, None);
         self.toast("Building Boreal software catalog in background…");
+
+        let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel::<()>();
+        let cancel_tx_slot = Rc::new(RefCell::new(Some(cancel_tx)));
+        {
+            let slot = Rc::clone(&cancel_tx_slot);
+            self.register_job_cancel(job_id, move || {
+                if let Some(tx) = slot.borrow_mut().take() {
+                    let _ = tx.send(());
+                }
+            });
+        }
 
         let paths = self.paths.clone();
         let ctx_weak = Rc::downgrade(self);
         self.spawn_bg(
             async move {
-                if let Some(daemon_res) = DaemonClient::trigger_sync_if_running(false).await {
-                    return daemon_res
-                        .map(|summary| vec![format!("[boreald] {summary}")])
-                        .map_err(|e| format!("boreald TriggerSync failed: {e}"));
+                let work = async move {
+                    if let Some(daemon_res) = DaemonClient::trigger_sync_if_running(false).await {
+                        return daemon_res
+                            .map(|summary| vec![format!("[boreald] {summary}")])
+                            .map_err(|e| format!("boreald TriggerSync failed: {e}"));
+                    }
+                    run_boreal_sync_process(&paths).await
+                };
+                tokio::select! {
+                    res = work => Some(res),
+                    _ = cancel_rx => None,
                 }
-                run_boreal_sync_process(&paths).await
             },
-            move |result| {
+            move |outcome| {
                 let Some(ctx) = ctx_weak.upgrade() else {
+                    return;
+                };
+                ctx.sync_in_flight.set(false);
+                let Some(result) = outcome else {
                     return;
                 };
                 match result {
@@ -1296,6 +1531,7 @@ impl AppContext {
 async fn run_boreal_sync_process(paths: &BorealPaths) -> Result<Vec<String>, String> {
     let bin = find_boreal_sync_binary();
     let mut cmd = tokio::process::Command::new(&bin);
+    cmd.kill_on_drop(true);
     // Pass `--root` only if running against a custom root directory
     if let Some(parent) = paths.cache_dir.parent()
         && paths.cache_dir.ends_with("cache")
@@ -1457,7 +1693,7 @@ pub fn source_mask_labels(mask: i64) -> Vec<&'static str> {
 }
 
 pub fn primary_source_badge(source: &str) -> (&'static str, &'static str) {
-    let lower = source.to_ascii_lowercase();
+    let lower = source.trim().to_ascii_lowercase();
     if lower.contains("flathub") {
         ("Flathub", "pill-accent")
     } else if lower.contains("fedora") && lower.contains("flatpak") {
@@ -1470,8 +1706,22 @@ pub fn primary_source_badge(source: &str) -> (&'static str, &'static str) {
         ("AppImage", "pill-warn")
     } else if lower.contains("copr") {
         ("COPR RPM", "pill-tier4")
-    } else {
+    } else if lower.contains("cargo") || lower.contains("rustup") {
+        ("Cargo / Rust", "pill-muted")
+    } else if lower.contains("pipx") || lower == "uv" || lower.contains("python") {
+        ("Python Tool", "pill-muted")
+    } else if lower.contains("npm") || lower.contains("pnpm") || lower.contains("node") {
+        ("Node / npm", "pill-muted")
+    } else if lower.contains("distrobox") {
+        ("Distrobox", "pill-info")
+    } else if lower.contains("mise") {
+        ("mise Runtime", "pill-info")
+    } else if lower.contains("rpm") || lower.contains("fedora") || lower.contains("dnf") {
         ("Fedora RPM", "pill-tier1")
+    } else if lower.is_empty() || lower == "installed" || lower == "local" {
+        ("Local Package", "pill-muted")
+    } else {
+        ("Third-Party", "pill-tier3")
     }
 }
 
@@ -1543,7 +1793,7 @@ mod tests {
     }
 
     #[test]
-    fn activity_queue_model_manages_lifecycle() {
+    fn activity_queue_model_manages_lifecycle_and_respects_cancel() {
         let mut q = ActivityQueueModel::default();
         assert_eq!(q.active_count(), 0);
         let id = q.start_job("Install OBS Studio", "flatpak");
@@ -1554,6 +1804,9 @@ mod tests {
         assert_eq!(q.toggle_pause(id), Some(JobStatus::Paused));
         assert!(q.cancel_job(id));
         assert_eq!(q.active_count(), 0);
+        // Subsequent finish_job must NOT overwrite Canceled.
+        q.finish_job(id, true, "Done");
+        assert_eq!(q.jobs[0].status, JobStatus::Canceled);
     }
 
     #[test]
@@ -1563,7 +1816,6 @@ mod tests {
         assert!(tabs.iter().any(|t| t.id == "featured"));
 
         let cli = load_cli_overlay();
-        // Workspace data/cli-overlay.json should load cleanly when running cargo test
         assert!(cli.len() >= 100);
     }
 
@@ -1599,12 +1851,12 @@ mod tests {
         assert!(css.contains("@success_color"));
         assert!(css.contains("@warning_color"));
         assert!(css.contains("@error_color"));
+        assert!(css.contains("@jx_canvas"));
+        assert!(css.contains("@jx_accent"));
+        assert!(css.contains("@jx_on_accent"));
         assert!(
-            !css.contains("#000")
-                && !css.contains("#fff")
-                && !css.contains("#1e")
-                && !css.contains("#24"),
-            "style.css must never hardcode light-only or dark-only hex colors"
+            !css.contains('#'),
+            "style.css must reference dynamic @jx_* and Libadwaita tokens only (no raw hex)"
         );
     }
 
@@ -1632,5 +1884,15 @@ mod tests {
             ("COPR RPM", "pill-tier4")
         );
         assert_eq!(primary_source_badge("homebrew"), ("Homebrew", "pill-muted"));
+        assert_eq!(
+            primary_source_badge("cargo"),
+            ("Cargo / Rust", "pill-muted")
+        );
+        assert_eq!(primary_source_badge("pipx"), ("Python Tool", "pill-muted"));
+        assert_eq!(primary_source_badge("npm"), ("Node / npm", "pill-muted"));
+        assert_eq!(
+            primary_source_badge("installed"),
+            ("Local Package", "pill-muted")
+        );
     }
 }

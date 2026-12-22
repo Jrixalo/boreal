@@ -1,34 +1,45 @@
-//! Pre-Commit Transaction Diff & Live Console `adw::Dialog`.
+//! Pre-Commit Transaction Diff & Live Console `adw::Dialog` (Jrixalo Design System v2.0.1).
 //!
 //! Wired into:
 //! - App Detail (`detail.rs`): Install, Remove, Compare-Sources Install, and 6-Phase Migrate
 //! - Updates (`updates.rs`): Lane 1 Instant Review & Lane 2 System/Firmware Review
 //! - Blueprints (`power.rs`): Workstation Blueprint Apply
+//! - Sideload Inspector & History (`power.rs`): Local `.rpm`/`.flatpak*` sideload & DNF5 undo
 //!
 //! Displays `+ Installing`, `⇄ Replacing`, `- Removing`, download vs. net disk delta,
-//! `[Include Recommends]` toggle (mapped to allowlisted `install_weak_deps`), copyable
-//! equivalent `boreal` CLI command (`[Copy Command]`), collapsible `[>_ Live Console]`
-//! `gtk4::TextView` streaming real execution output, `[Copy Redacted Log]`, and
-//! one-click Fix-It error recovery.
+//! `[Include Recommends]` toggle (for RPM/Lane 2 DNF5 ops only, with generation-guarded re-plan),
+//! explicit downgrade schema-risk opt-in, shell-quoted copyable CLI command, auto-scrolling
+//! collapsible `[>_ Live Console]` with real cancellation (`kill_on_drop(true)` + `watch`),
+//! `[Copy Redacted Log]`, durable `StateDb` journaling (never double-enqueuing to `boreald`),
+//! and one-click Fix-It error recovery with live `on_retry` / `on_gpg_decision` callbacks.
 
-use crate::daemon_client::DaemonClient;
 use crate::state::{AppContext, format_bytes};
 use crate::views::fixit::{FixItCallbacks, classify_error_to_fixit, open_fixit_dialog};
-use crate::views::widgets::build_pill;
+use crate::views::widgets::{
+    build_pill, jx_alert, jx_section_overline, plain_action_row, plain_pref_group,
+    plain_switch_row, plain_toast, present_jx_dialog,
+};
 use boreal_backends::{
     DevToolBackend, DevToolsBackend, Dnf5Backend, FlatpakBackend, MigrationExecOptions,
-    MigrationPlan, ResolvedPlan, TwoLanePlan, TxOperation, TxRequest, UpdateItem,
+    MigrationPlan, PermissionOverrideDiff, ResolvedPlan, TwoLanePlan, TxOperation, TxRequest,
+    UpdateItem,
 };
-use boreal_core::{BlueprintDrift, InstallScope, SourceKind};
+use boreal_core::{
+    BlueprintDrift, BorealPaths, InstallScope, SourceKind, StateDb, TxRecord, TxState, UpdateLane,
+};
 use gtk4::glib;
 use gtk4::prelude::*;
-use libadwaita as adw;
 use libadwaita::prelude::*;
 use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
+
+static LOCAL_TX_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// Grouping bucket inside the Pre-Commit Transaction Diff.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +86,18 @@ pub enum TxActionKind {
         target: String,
         scope: InstallScope,
     },
+    FlatpakInstallFile {
+        display_name: String,
+        path: PathBuf,
+        is_bundle: bool,
+        scope: InstallScope,
+    },
+    FlatpakAddRemote {
+        display_name: String,
+        remote_name: String,
+        path: PathBuf,
+        scope: InstallScope,
+    },
     FlatpakRemove {
         display_name: String,
         app_id: String,
@@ -93,6 +116,10 @@ pub enum TxActionKind {
     },
     RpmRemove {
         targets: Vec<String>,
+    },
+    RpmUndo {
+        history_id: u64,
+        allow_erasing: bool,
     },
     HomebrewInstall {
         display_name: String,
@@ -142,7 +169,48 @@ impl TxPreviewSpec {
         (ins, rep, rem)
     }
 
-    /// Build the exact equivalent `boreal` CLI command for copy-paste reproducibility.
+    /// True ONLY when DNF5 `install_weak_deps` applies to this operation (hides the toggle for
+    /// Flatpak, Blueprint, AppImage, Homebrew, and removal operations).
+    pub fn shows_recommends_toggle(&self) -> bool {
+        self.supports_recommends_toggle
+            && matches!(
+                self.action,
+                TxActionKind::RpmInstall { .. } | TxActionKind::Lane2Updates { .. }
+            )
+    }
+
+    /// Return a human-readable warning when this plan involves a version downgrade or rollback
+    /// that requires explicit schema-incompatibility opt-in before execution.
+    pub fn downgrade_risk_notice(&self) -> Option<String> {
+        match &self.action {
+            TxActionKind::FlatpakMigrate { plan, .. } => {
+                if let Some(ref risk) = plan.downgrade_risk {
+                    return Some(format!(
+                        "Migrating {} from {} -> {} is a version downgrade. {}",
+                        plan.from_app_id, risk.installed_version, risk.target_version, risk.warning
+                    ));
+                }
+            }
+            TxActionKind::RpmUndo { history_id, .. } => {
+                return Some(format!(
+                    "Undoing DNF5 history transaction #{history_id} may downgrade packages and revert libraries or schemas."
+                ));
+            }
+            _ => {}
+        }
+        if self.items.iter().any(|i| {
+            i.detail.to_ascii_lowercase().contains("downgrade")
+                || i.name.to_ascii_lowercase().contains("downgrade")
+        }) {
+            return Some(
+                "One or more packages in this transaction will be downgraded to an older version."
+                    .to_string(),
+            );
+        }
+        None
+    }
+
+    /// Build a shell-quoted equivalent CLI command for copy-paste reproducibility.
     pub fn equivalent_cli_command(&self, include_recommends: bool) -> String {
         match &self.action {
             TxActionKind::FlatpakInstall {
@@ -151,9 +219,37 @@ impl TxPreviewSpec {
                 scope,
                 ..
             } => format!(
-                "boreal install {target} --source {origin} --scope {}",
+                "boreal install {} --source {} --scope {}",
+                shell_quote(target),
+                shell_quote(origin),
                 scope.as_str()
             ),
+            TxActionKind::FlatpakInstallFile {
+                path,
+                is_bundle,
+                scope,
+                ..
+            } => {
+                let flag = if *is_bundle { "--bundle" } else { "--from" };
+                let scope_flag = scope_cli_flag(*scope);
+                format!(
+                    "flatpak install {scope_flag} -y --noninteractive {flag} {}",
+                    shell_quote(&path.to_string_lossy())
+                )
+            }
+            TxActionKind::FlatpakAddRemote {
+                remote_name,
+                path,
+                scope,
+                ..
+            } => {
+                let scope_flag = scope_cli_flag(*scope);
+                format!(
+                    "flatpak remote-add {scope_flag} --if-not-exists --from {} {}",
+                    shell_quote(remote_name),
+                    shell_quote(&path.to_string_lossy())
+                )
+            }
             TxActionKind::FlatpakRemove {
                 app_id,
                 scope,
@@ -161,7 +257,11 @@ impl TxPreviewSpec {
                 snapshot_first,
                 ..
             } => {
-                let mut cmd = format!("boreal remove {app_id} --scope {}", scope.as_str());
+                let mut cmd = format!(
+                    "boreal remove {} --scope {}",
+                    shell_quote(app_id),
+                    scope.as_str()
+                );
                 if *delete_data {
                     cmd.push_str(" --zap");
                 }
@@ -173,13 +273,13 @@ impl TxPreviewSpec {
             TxActionKind::FlatpakMigrate { plan, .. } => {
                 let mut cmd = format!(
                     "boreal migrate {} --from {} --to {} --scope {}",
-                    plan.from_app_id,
-                    plan.from_remote,
-                    plan.to_remote,
+                    shell_quote(&plan.from_app_id),
+                    shell_quote(&plan.from_remote),
+                    shell_quote(&plan.to_remote),
                     plan.scope.as_str()
                 );
                 if plan.to_app_id != plan.from_app_id {
-                    cmd.push_str(&format!(" --to-id {}", plan.to_app_id));
+                    cmd.push_str(&format!(" --to-id {}", shell_quote(&plan.to_app_id)));
                 }
                 if plan.downgrade_risk.is_some() {
                     cmd.push_str(" --ack-downgrade");
@@ -190,7 +290,11 @@ impl TxPreviewSpec {
                 targets,
                 allow_replace,
             } => {
-                let target_str = targets.join(" ");
+                let target_str = targets
+                    .iter()
+                    .map(|t| shell_quote(t))
+                    .collect::<Vec<_>>()
+                    .join(" ");
                 let mut cmd = format!("boreal install {target_str} --source rpm");
                 if *allow_replace {
                     cmd.push_str(" --allow-replace");
@@ -201,57 +305,140 @@ impl TxPreviewSpec {
                 cmd
             }
             TxActionKind::RpmRemove { targets } => {
-                format!("boreal remove {} --source rpm", targets.join(" "))
+                let target_str = targets
+                    .iter()
+                    .map(|t| shell_quote(t))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                format!("boreal remove {target_str} --source rpm")
+            }
+            TxActionKind::RpmUndo {
+                history_id,
+                allow_erasing,
+            } => {
+                let mut cmd = format!("sudo dnf5 history undo -y {history_id}");
+                if *allow_erasing {
+                    cmd.push_str(" --allowerasing");
+                }
+                cmd
             }
             TxActionKind::HomebrewInstall { formula, .. } => {
-                format!("boreal install {formula} --source homebrew")
+                format!("boreal install {} --source homebrew", shell_quote(formula))
             }
-            TxActionKind::Lane1Updates { .. } => "boreal update --lane instant".to_string(),
+            TxActionKind::Lane1Updates { items } => {
+                let fp_sys: Vec<String> = collect_flatpak_update_ids(items, InstallScope::System);
+                let fp_user: Vec<String> = collect_flatpak_update_ids(items, InstallScope::User);
+                let mut parts = Vec::new();
+                if !fp_sys.is_empty() {
+                    let quoted = fp_sys
+                        .iter()
+                        .map(|id| shell_quote(id))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    parts.push(format!(
+                        "flatpak update --system -y --noninteractive {quoted}"
+                    ));
+                }
+                if !fp_user.is_empty() {
+                    let quoted = fp_user
+                        .iter()
+                        .map(|id| shell_quote(id))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    parts.push(format!(
+                        "flatpak update --user -y --noninteractive {quoted}"
+                    ));
+                }
+                if parts.is_empty() {
+                    "boreal update --lane instant".to_string()
+                } else {
+                    parts.join(" && ")
+                }
+            }
             TxActionKind::Lane2Updates { .. } => {
                 if include_recommends {
-                    "boreal update --lane system --diff".to_string()
+                    "sudo dnf5 offline-upgrade download -y --setopt=install_weak_deps=True"
+                        .to_string()
                 } else {
-                    "boreal update --lane system --diff # install_weak_deps=False".to_string()
+                    "sudo dnf5 offline-upgrade download -y --setopt=install_weak_deps=False"
+                        .to_string()
                 }
             }
             TxActionKind::BlueprintApply { file_hint, .. } => {
                 let path = file_hint.as_deref().unwrap_or("workstation.yaml");
-                format!("boreal blueprint apply {path}")
+                format!("boreal blueprint apply {}", shell_quote(path))
             }
         }
     }
 
-    fn daemon_coord_tuple(&self) -> (&'static str, &'static str, String) {
+    fn journal_meta(&self) -> (&'static str, &'static str, InstallScope, UpdateLane, String) {
         match &self.action {
-            TxActionKind::FlatpakInstall { target, .. } => (
+            TxActionKind::FlatpakInstall { target, scope, .. } => (
                 "flatpak",
                 "install",
+                *scope,
+                UpdateLane::Lane1Live,
                 serde_json::to_string(&vec![target]).unwrap_or_else(|_| "[]".into()),
             ),
-            TxActionKind::FlatpakRemove { app_id, .. } => (
+            TxActionKind::FlatpakInstallFile { path, scope, .. } => (
+                "flatpak",
+                "sideload_install",
+                *scope,
+                UpdateLane::Lane1Live,
+                serde_json::to_string(&vec![path.display().to_string()])
+                    .unwrap_or_else(|_| "[]".into()),
+            ),
+            TxActionKind::FlatpakAddRemote {
+                remote_name, scope, ..
+            } => (
+                "flatpak",
+                "remote_add",
+                *scope,
+                UpdateLane::Lane1Live,
+                serde_json::to_string(&vec![remote_name]).unwrap_or_else(|_| "[]".into()),
+            ),
+            TxActionKind::FlatpakRemove { app_id, scope, .. } => (
                 "flatpak",
                 "remove",
+                *scope,
+                UpdateLane::Lane1Live,
                 serde_json::to_string(&vec![app_id]).unwrap_or_else(|_| "[]".into()),
             ),
             TxActionKind::FlatpakMigrate { plan, .. } => (
                 "flatpak",
                 "migrate",
+                plan.scope,
+                UpdateLane::Lane1Live,
                 serde_json::to_string(&vec![&plan.from_app_id, &plan.to_remote])
                     .unwrap_or_else(|_| "[]".into()),
             ),
             TxActionKind::RpmInstall { targets, .. } => (
                 "dnf5",
                 "install",
+                InstallScope::System,
+                UpdateLane::Lane1Live,
                 serde_json::to_string(targets).unwrap_or_else(|_| "[]".into()),
             ),
             TxActionKind::RpmRemove { targets } => (
                 "dnf5",
                 "remove",
+                InstallScope::System,
+                UpdateLane::Lane1Live,
                 serde_json::to_string(targets).unwrap_or_else(|_| "[]".into()),
+            ),
+            TxActionKind::RpmUndo { history_id, .. } => (
+                "dnf5",
+                "undo",
+                InstallScope::System,
+                UpdateLane::Lane1Live,
+                serde_json::to_string(&vec![format!("#{history_id}")])
+                    .unwrap_or_else(|_| "[]".into()),
             ),
             TxActionKind::HomebrewInstall { formula, .. } => (
                 "homebrew",
                 "install",
+                InstallScope::User,
+                UpdateLane::Lane1Live,
                 serde_json::to_string(&vec![formula]).unwrap_or_else(|_| "[]".into()),
             ),
             TxActionKind::Lane1Updates { items } => {
@@ -259,6 +446,8 @@ impl TxPreviewSpec {
                 (
                     "flatpak",
                     "upgrade",
+                    InstallScope::System,
+                    UpdateLane::Lane1Live,
                     serde_json::to_string(&ids).unwrap_or_else(|_| "[]".into()),
                 )
             }
@@ -271,12 +460,16 @@ impl TxPreviewSpec {
                 (
                     "dnf5",
                     "offline_upgrade",
+                    InstallScope::System,
+                    UpdateLane::Lane2OfflineReboot,
                     serde_json::to_string(&ids).unwrap_or_else(|_| "[]".into()),
                 )
             }
             TxActionKind::BlueprintApply { blueprint_name, .. } => (
                 "blueprint",
                 "apply",
+                InstallScope::System,
+                UpdateLane::Lane1Live,
                 serde_json::to_string(&vec![blueprint_name]).unwrap_or_else(|_| "[]".into()),
             ),
         }
@@ -285,15 +478,31 @@ impl TxPreviewSpec {
     fn primary_target_hint(&self) -> Option<String> {
         match &self.action {
             TxActionKind::FlatpakInstall { target, .. } => Some(target.clone()),
+            TxActionKind::FlatpakInstallFile { display_name, .. } => Some(display_name.clone()),
+            TxActionKind::FlatpakAddRemote { remote_name, .. } => Some(remote_name.clone()),
             TxActionKind::FlatpakRemove { app_id, .. } => Some(app_id.clone()),
             TxActionKind::FlatpakMigrate { plan, .. } => Some(plan.from_app_id.clone()),
             TxActionKind::RpmInstall { targets, .. } | TxActionKind::RpmRemove { targets } => {
                 targets.first().cloned()
             }
+            TxActionKind::RpmUndo { history_id, .. } => Some(format!("history #{history_id}")),
             TxActionKind::HomebrewInstall { formula, .. } => Some(formula.clone()),
             _ => None,
         }
     }
+}
+
+/// POSIX single-quote a CLI argument only when it contains whitespace or shell metacharacters.
+pub fn shell_quote(arg: &str) -> String {
+    if !arg.is_empty()
+        && arg.chars().all(|c| {
+            c.is_ascii_alphanumeric()
+                || matches!(c, '-' | '_' | '.' | '/' | ':' | '@' | '+' | ',' | '=')
+        })
+    {
+        return arg.to_string();
+    }
+    format!("'{}'", arg.replace('\'', "'\\''"))
 }
 
 /// Format a signed disk-space delta (`+14.2 MiB`, `-8.0 MiB`, `0 B`).
@@ -307,8 +516,8 @@ pub fn format_signed_bytes(delta: i64) -> String {
     }
 }
 
-/// Redact sensitive user paths, auth tokens, emails, IPv4s, and MACs from console logs
-/// before copying to the clipboard (`[Copy Redacted Log]`).
+/// Redact sensitive user paths (`/home/<user>`, `/run/user/<uid>`), auth tokens, URL query
+/// secrets, emails, IPv4s, and MACs from console logs before copying (`[Copy Redacted Log]`).
 pub fn redact_log_text(raw: &str) -> String {
     let current_user = std::env::var("USER")
         .ok()
@@ -317,6 +526,7 @@ pub fn redact_log_text(raw: &str) -> String {
     let mut out_lines = Vec::new();
     for line in raw.lines() {
         let mut s = redact_home_paths(line);
+        s = redact_run_user_paths(&s);
         if let Some(ref user) = current_user {
             s = s.replace(&format!("/run/user/{user}"), "/run/user/<REDACTED>");
         }
@@ -327,23 +537,34 @@ pub fn redact_log_text(raw: &str) -> String {
     out_lines.join("\n")
 }
 
+#[derive(Debug)]
+enum TxExecOutcome {
+    Succeeded(String),
+    Failed(String),
+    Canceled,
+}
+
+struct ActiveCancel {
+    job_id: u64,
+    tx: watch::Sender<bool>,
+}
+
 /// Present the reusable Pre-Commit Transaction Diff & Live Console `adw::Dialog`.
 pub fn open_tx_dialog(ctx: &Rc<AppContext>, spec: TxPreviewSpec) {
-    let dialog = adw::Dialog::builder()
-        .title(&spec.title)
-        .content_width(720)
-        .content_height(620)
-        .build();
+    open_tx_dialog_internal(ctx, spec, false);
+}
 
-    let header = adw::HeaderBar::new();
+fn open_tx_dialog_internal(ctx: &Rc<AppContext>, spec: TxPreviewSpec, auto_execute: bool) {
     let body = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(14)
+        .spacing(12)
         .margin_top(16)
         .margin_bottom(20)
-        .margin_start(18)
-        .margin_end(18)
+        .margin_start(16)
+        .margin_end(16)
         .build();
+
+    body.append(&jx_section_overline("TRANSACTION PREVIEW"));
 
     if !spec.subtitle.is_empty() {
         body.append(
@@ -351,29 +572,64 @@ pub fn open_tx_dialog(ctx: &Rc<AppContext>, spec: TxPreviewSpec) {
                 .label(&spec.subtitle)
                 .xalign(0.0)
                 .wrap(true)
-                .css_classes(["dim-label"])
+                .wrap_mode(gtk4::pango::WrapMode::WordChar)
+                .css_classes(["jx-editorial"])
                 .build(),
         );
     }
 
     let spec_state = Rc::new(RefCell::new(spec.clone()));
     let include_recommends = Rc::new(Cell::new(spec.initial_include_recommends));
+    let is_running = Rc::new(Cell::new(false));
+    let is_replanning = Rc::new(Cell::new(false));
+    let replan_gen = Rc::new(Cell::new(0u64));
 
-    // 1. Summary Metrics Strip (+ Installing, ⇄ Replacing, - Removing, Download vs. Net Disk Delta)
-    let metrics_box = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Horizontal)
-        .spacing(8)
+    // 1. Summary Metrics Strip (wrapping FlowBox so pills never overflow narrow dialogs)
+    let metrics_flow = gtk4::FlowBox::builder()
+        .selection_mode(gtk4::SelectionMode::None)
+        .homogeneous(false)
+        .row_spacing(8)
+        .column_spacing(8)
+        .max_children_per_line(6)
         .build();
-    body.append(&metrics_box);
+    body.append(&metrics_flow);
 
-    // 2. Optional `[Include Recommends]` Switch (`install_weak_deps`)
-    let recommends_switch = if spec.supports_recommends_toggle {
-        let g = adw::PreferencesGroup::new();
-        let sw = adw::SwitchRow::builder().use_markup(false)
-            .title("Include Recommends (install_weak_deps)")
-            .subtitle("Maps to DNF5's allowlisted `install_weak_deps` config key. Disable for minimal installs.")
-            .active(spec.initial_include_recommends)
+    // 2. Explicit Downgrade Schema Risk Opt-In (default false — never silently bypassed!)
+    let downgrade_notice = spec.downgrade_risk_notice();
+    let requires_downgrade_ack = Rc::new(Cell::new(downgrade_notice.is_some()));
+    let downgrade_ack_checked = Rc::new(Cell::new(false));
+    let downgrade_check_opt = if let Some(ref notice) = downgrade_notice {
+        let warn_box = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .spacing(8)
             .build();
+        warn_box.append(&jx_alert(
+            "warning",
+            "dialog-warning-symbolic",
+            "Downgrade Schema Compatibility Warning",
+            Some(notice),
+        ));
+        let cb = gtk4::CheckButton::builder()
+            .label("I understand downgrading may cause config/database schema incompatibility")
+            .active(false)
+            .build();
+        warn_box.append(&cb);
+        body.append(&warn_box);
+        Some(cb)
+    } else {
+        None
+    };
+
+    // 3. Optional `[Include Recommends]` Switch (ONLY for RPM Install & Lane 2 System Updates)
+    let recommends_switch = if spec.shows_recommends_toggle() {
+        let g = plain_pref_group("", None);
+        let sw = plain_switch_row(
+            "Include Recommends (install_weak_deps)",
+            Some(
+                "Maps to DNF5's allowlisted install_weak_deps config key. Disable for minimal installs.",
+            ),
+            spec.initial_include_recommends,
+        );
         g.add(&sw);
         body.append(&g);
         Some(sw)
@@ -381,37 +637,32 @@ pub fn open_tx_dialog(ctx: &Rc<AppContext>, spec: TxPreviewSpec) {
         None
     };
 
-    // 3. Copyable Equivalent `boreal` CLI Command
-    let cli_row = gtk4::Box::builder()
+    // 4. Copyable Shell-Quoted CLI Command
+    let cli_panel = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
         .spacing(8)
+        .css_classes(["jx-panel"])
         .build();
+    let initial_cmd = spec.equivalent_cli_command(spec.initial_include_recommends);
     let cli_label = gtk4::Label::builder()
-        .label(spec.equivalent_cli_command(spec.initial_include_recommends))
+        .label(&initial_cmd)
+        .tooltip_text(&initial_cmd)
         .xalign(0.0)
         .hexpand(true)
         .selectable(true)
         .ellipsize(gtk4::pango::EllipsizeMode::End)
-        .css_classes(["boreal-code", "caption"])
+        .css_classes(["boreal-code", "jx-mono"])
         .build();
     let copy_cmd_btn = gtk4::Button::builder()
         .label("Copy Command")
+        .tooltip_text("Copy equivalent shell command to clipboard")
         .valign(gtk4::Align::Center)
         .build();
-    {
-        let lbl = cli_label.clone();
-        let ctx_c = Rc::clone(ctx);
-        copy_cmd_btn.connect_clicked(move |btn| {
-            let text = lbl.text();
-            btn.clipboard().set_text(&text);
-            ctx_c.toast("Copied equivalent boreal CLI command");
-        });
-    }
-    cli_row.append(&cli_label);
-    cli_row.append(&copy_cmd_btn);
-    body.append(&cli_row);
+    cli_panel.append(&cli_label);
+    cli_panel.append(&copy_cmd_btn);
+    body.append(&cli_panel);
 
-    // 4. Structured Diff Container (+ Installing / ⇄ Replacing / - Removing)
+    // 5. Structured Diff Container (+ Installing / ⇄ Replacing / - Removing)
     let diff_container = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(12)
@@ -420,41 +671,41 @@ pub fn open_tx_dialog(ctx: &Rc<AppContext>, spec: TxPreviewSpec) {
 
     let render_diff: Rc<dyn Fn()> = {
         let spec_state = Rc::clone(&spec_state);
-        let metrics_box = metrics_box.clone();
+        let metrics_flow = metrics_flow.clone();
         let diff_container = diff_container.clone();
         Rc::new(move || {
             let sp = spec_state.borrow();
-            while let Some(ch) = metrics_box.first_child() {
-                metrics_box.remove(&ch);
+            while let Some(ch) = metrics_flow.first_child() {
+                metrics_flow.remove(&ch);
             }
             let (ins, rep, rem) = sp.section_counts();
             if ins > 0 {
-                metrics_box.append(&build_pill(
-                    &format!("+ {ins} Installing"),
-                    "pill-safe",
-                    None,
-                ));
+                metrics_flow.insert(
+                    &build_pill(&format!("+ {ins} Installing"), "pill-safe", None),
+                    -1,
+                );
             }
             if rep > 0 {
-                metrics_box.append(&build_pill(
-                    &format!("⇄ {rep} Replacing"),
-                    "pill-accent",
-                    None,
-                ));
+                metrics_flow.insert(
+                    &build_pill(&format!("⇄ {rep} Replacing"), "pill-accent", None),
+                    -1,
+                );
             }
             if rem > 0 {
-                metrics_box.append(&build_pill(
-                    &format!("- {rem} Removing"),
-                    "pill-danger",
-                    None,
-                ));
+                metrics_flow.insert(
+                    &build_pill(&format!("- {rem} Removing"), "pill-danger", None),
+                    -1,
+                );
             }
-            metrics_box.append(&build_pill(
+            let dl_pill = build_pill(
                 &format!("Download: {}", format_bytes(sp.total_download_bytes)),
                 "pill-muted",
                 None,
-            ));
-            metrics_box.append(&build_pill(
+            );
+            dl_pill.add_css_class("jx-mono");
+            metrics_flow.insert(&dl_pill, -1);
+
+            let disk_pill = build_pill(
                 &format!("Net Disk: {}", format_signed_bytes(sp.net_disk_delta_bytes)),
                 if sp.net_disk_delta_bytes < 0 {
                     "pill-safe"
@@ -462,23 +713,20 @@ pub fn open_tx_dialog(ctx: &Rc<AppContext>, spec: TxPreviewSpec) {
                     "pill-muted"
                 },
                 None,
-            ));
+            );
+            disk_pill.add_css_class("jx-mono");
+            metrics_flow.insert(&disk_pill, -1);
 
             while let Some(ch) = diff_container.first_child() {
                 diff_container.remove(&ch);
             }
 
             if sp.items.is_empty() {
-                let g = adw::PreferencesGroup::new();
-                g.add(
-                    &adw::ActionRow::builder()
-                        .use_markup(false)
-                        .title("No package deltas queued")
-                        .subtitle(
-                            "Click the action button below to verify or run against live backends.",
-                        )
-                        .build(),
-                );
+                let g = plain_pref_group("", None);
+                g.add(&plain_action_row(
+                    "No package deltas queued",
+                    Some("Click the primary action button below to verify or run against live backends."),
+                ));
                 diff_container.append(&g);
                 return;
             }
@@ -493,41 +741,41 @@ pub fn open_tx_dialog(ctx: &Rc<AppContext>, spec: TxPreviewSpec) {
                 if group_items.is_empty() {
                     continue;
                 }
-                let g = adw::PreferencesGroup::builder()
-                    .title(gtk4::glib::markup_escape_text(&format!(
-                        "{title} ({})",
-                        group_items.len()
-                    )))
-                    .build();
+                let g = plain_pref_group(&format!("{title} ({})", group_items.len()), None);
                 for item in group_items.iter().take(40) {
-                    let row = adw::ActionRow::builder()
-                        .use_markup(false)
-                        .title(format!("{} {}", sec.symbol(), item.name))
-                        .subtitle(&item.detail)
-                        .build();
+                    let row = plain_action_row(
+                        &format!("{} {}", sec.symbol(), item.name),
+                        if item.detail.is_empty() {
+                            None
+                        } else {
+                            Some(item.detail.as_str())
+                        },
+                    );
                     if item.download_bytes > 0 {
-                        row.add_suffix(&build_pill(
+                        let p = build_pill(
                             &format!("{} dl", format_bytes(item.download_bytes)),
                             "pill-muted",
                             None,
-                        ));
+                        );
+                        p.add_css_class("jx-mono");
+                        row.add_suffix(&p);
                     }
                     if item.disk_delta_bytes != 0 {
-                        row.add_suffix(&build_pill(
+                        let p = build_pill(
                             &format_signed_bytes(item.disk_delta_bytes),
                             sec.pill_css(),
                             None,
-                        ));
+                        );
+                        p.add_css_class("jx-mono");
+                        row.add_suffix(&p);
                     }
                     g.add(&row);
                 }
                 if group_items.len() > 40 {
-                    g.add(
-                        &adw::ActionRow::builder()
-                            .use_markup(false)
-                            .title(format!("… and {} more item(s)", group_items.len() - 40))
-                            .build(),
-                    );
+                    g.add(&plain_action_row(
+                        &format!("… and {} more item(s)", group_items.len() - 40),
+                        None,
+                    ));
                 }
                 diff_container.append(&g);
             }
@@ -535,7 +783,7 @@ pub fn open_tx_dialog(ctx: &Rc<AppContext>, spec: TxPreviewSpec) {
     };
     render_diff();
 
-    // 5. Collapsible `[>_ Live Console]` TextView + `[Copy Redacted Log]`
+    // 6. Collapsible `[>_ Live Console]` TextView + `[Copy Redacted Log]`
     let console_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(8)
@@ -551,8 +799,8 @@ pub fn open_tx_dialog(ctx: &Rc<AppContext>, spec: TxPreviewSpec) {
         .wrap_mode(gtk4::WrapMode::WordChar)
         .build();
     let console_scroll = gtk4::ScrolledWindow::builder()
-        .min_content_height(150)
-        .max_content_height(220)
+        .min_content_height(140)
+        .max_content_height(200)
         .child(&console_view)
         .css_classes(["boreal-console"])
         .build();
@@ -565,18 +813,11 @@ pub fn open_tx_dialog(ctx: &Rc<AppContext>, spec: TxPreviewSpec) {
         .build();
     let copy_log_btn = gtk4::Button::builder()
         .label("Copy Redacted Log")
+        .tooltip_text(
+            "Copy console output with user paths, secrets, emails, IPs, and MACs redacted",
+        )
         .css_classes(["flat", "caption"])
         .build();
-    {
-        let buf = console_buf.clone();
-        let ctx_c = Rc::clone(ctx);
-        copy_log_btn.connect_clicked(move |btn| {
-            let raw = buf.text(&buf.start_iter(), &buf.end_iter(), false);
-            let redacted = redact_log_text(&raw);
-            btn.clipboard().set_text(&redacted);
-            ctx_c.toast("Copied redacted transaction log to clipboard");
-        });
-    }
     console_tools.append(&copy_log_btn);
     console_box.append(&console_tools);
 
@@ -587,15 +828,94 @@ pub fn open_tx_dialog(ctx: &Rc<AppContext>, spec: TxPreviewSpec) {
         .build();
     body.append(&console_expander);
 
-    // Actionable Fix-It Recovery Slot (revealed automatically if execution or re-plan fails)
+    // Actionable Fix-It Recovery Slot (revealed automatically if execution fails)
     let fixit_bar = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
-        .spacing(10)
+        .spacing(12)
         .visible(false)
         .build();
     body.append(&fixit_bar);
 
-    // Wire `[Include Recommends]` toggle -> updates CLI command + live DNF5 dry-run re-plan
+    // 7. Sticky Bottom Action Bar (always visible without scrolling)
+    let footer_bar = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(8)
+        .margin_top(8)
+        .margin_bottom(8)
+        .margin_start(16)
+        .margin_end(16)
+        .build();
+
+    let footer_status = gtk4::Label::builder()
+        .label("")
+        .xalign(0.0)
+        .hexpand(true)
+        .ellipsize(gtk4::pango::EllipsizeMode::End)
+        .css_classes(["caption", "dim-label"])
+        .build();
+    footer_bar.append(&footer_status);
+
+    let cancel_close_btn = gtk4::Button::builder().label("Close").build();
+    let exec_btn = gtk4::Button::builder()
+        .label(&spec.primary_button_label)
+        .css_classes(if spec.destructive {
+            ["destructive-action", "pill"]
+        } else {
+            ["suggested-action", "pill"]
+        })
+        .build();
+    footer_bar.append(&cancel_close_btn);
+    footer_bar.append(&exec_btn);
+
+    let update_exec_sensitivity: Rc<dyn Fn()> = {
+        let exec_btn = exec_btn.clone();
+        let is_running = Rc::clone(&is_running);
+        let is_replanning = Rc::clone(&is_replanning);
+        let requires_downgrade_ack = Rc::clone(&requires_downgrade_ack);
+        let downgrade_ack_checked = Rc::clone(&downgrade_ack_checked);
+        Rc::new(move || {
+            let blocked_by_ack = requires_downgrade_ack.get() && !downgrade_ack_checked.get();
+            exec_btn.set_sensitive(!is_running.get() && !is_replanning.get() && !blocked_by_ack);
+        })
+    };
+    update_exec_sensitivity();
+
+    // Present dialog via shared JX helper (adds `.jx`, clamps height <= 520px, wraps in ToastOverlay, adds sticky footer)
+    let (dialog, toast_overlay) =
+        present_jx_dialog(ctx, &spec.title, 720, 520, &body, Some(&footer_bar));
+
+    // Wire in-dialog clipboard toasts
+    {
+        let lbl = cli_label.clone();
+        let to_c = toast_overlay.clone();
+        copy_cmd_btn.connect_clicked(move |btn| {
+            let text = lbl.text();
+            btn.clipboard().set_text(&text);
+            to_c.add_toast(plain_toast("Copied equivalent CLI command"));
+        });
+    }
+    {
+        let buf = console_buf.clone();
+        let to_c = toast_overlay.clone();
+        copy_log_btn.connect_clicked(move |btn| {
+            let raw = buf.text(&buf.start_iter(), &buf.end_iter(), false);
+            let redacted = redact_log_text(&raw);
+            btn.clipboard().set_text(&redacted);
+            to_c.add_toast(plain_toast("Copied redacted transaction log to clipboard"));
+        });
+    }
+
+    // Wire Downgrade Schema Risk opt-in checkbox
+    if let Some(ref cb) = downgrade_check_opt {
+        let ack_flag = Rc::clone(&downgrade_ack_checked);
+        let upd = Rc::clone(&update_exec_sensitivity);
+        cb.connect_toggled(move |btn| {
+            ack_flag.set(btn.is_active());
+            upd();
+        });
+    }
+
+    // Wire `[Include Recommends]` toggle with generation guard + OfflineUpgrade preservation
     if let Some(ref sw) = recommends_switch {
         let ctx_r = Rc::clone(ctx);
         let spec_r = Rc::clone(&spec_state);
@@ -603,14 +923,20 @@ pub fn open_tx_dialog(ctx: &Rc<AppContext>, spec: TxPreviewSpec) {
         let cli_lbl = cli_label.clone();
         let render_r = Rc::clone(&render_diff);
         let buf_r = console_buf.clone();
+        let view_r = console_view.clone();
+        let gen_r = Rc::clone(&replan_gen);
+        let replan_flag = Rc::clone(&is_replanning);
+        let upd_r = Rc::clone(&update_exec_sensitivity);
+        let status_r = footer_status.clone();
 
         sw.connect_active_notify(move |row| {
             let val = row.is_active();
             inc_r.set(val);
             let action_clone = spec_r.borrow().action.clone();
-            cli_lbl.set_label(&spec_r.borrow().equivalent_cli_command(val));
+            let updated_cmd = spec_r.borrow().equivalent_cli_command(val);
+            cli_lbl.set_label(&updated_cmd);
+            cli_lbl.set_tooltip_text(Some(&updated_cmd));
 
-            // If this is an RPM install/upgrade, re-solve dry-run via Dnf5Backend with install_weak_deps
             let req_opt = match action_clone {
                 TxActionKind::RpmInstall {
                     targets,
@@ -623,6 +949,7 @@ pub fn open_tx_dialog(ctx: &Rc<AppContext>, spec: TxPreviewSpec) {
                 }
                 TxActionKind::Lane2Updates { .. } => {
                     let mut req = TxRequest::upgrade_all(true);
+                    req.operation = TxOperation::OfflineUpgrade;
                     req.install_weak_deps = Some(val);
                     Some(req)
                 }
@@ -630,17 +957,38 @@ pub fn open_tx_dialog(ctx: &Rc<AppContext>, spec: TxPreviewSpec) {
             };
 
             if let Some(req) = req_opt {
+                let my_gen = gen_r.get().wrapping_add(1);
+                gen_r.set(my_gen);
+                replan_flag.set(true);
+                upd_r();
+                status_r.set_label("Re-solving DNF5 dry-run…");
                 append_console_line(
                     &buf_r,
+                    &view_r,
                     &format!("Re-resolving DNF5 dry-run (install_weak_deps={val})…"),
                 );
+
                 let spec_weak = Rc::clone(&spec_r);
                 let render_weak = Rc::clone(&render_r);
                 let buf_weak = buf_r.downgrade();
+                let view_weak = view_r.downgrade();
+                let gen_check = Rc::clone(&gen_r);
+                let replan_done = Rc::clone(&replan_flag);
+                let upd_done = Rc::clone(&upd_r);
+                let status_done = status_r.downgrade();
+
                 ctx_r.spawn_bg(
                     async move { Dnf5Backend::new().plan_goal(&req).await },
                     move |res| {
-                        let Some(tb) = buf_weak.upgrade() else {
+                        if gen_check.get() != my_gen {
+                            return;
+                        }
+                        replan_done.set(false);
+                        upd_done();
+                        if let Some(st) = status_done.upgrade() {
+                            st.set_label("");
+                        }
+                        let (Some(tb), Some(tv)) = (buf_weak.upgrade(), view_weak.upgrade()) else {
                             return;
                         };
                         match res {
@@ -649,6 +997,7 @@ pub fn open_tx_dialog(ctx: &Rc<AppContext>, spec: TxPreviewSpec) {
                                 render_weak();
                                 append_console_line(
                                     &tb,
+                                    &tv,
                                     &format!(
                                         "Dry-run updated: {} package(s), download {}, net disk {}.",
                                         plan.deltas.len(),
@@ -660,6 +1009,7 @@ pub fn open_tx_dialog(ctx: &Rc<AppContext>, spec: TxPreviewSpec) {
                             Err(err) => {
                                 append_console_line(
                                     &tb,
+                                    &tv,
                                     &format!("DNF5 re-plan note: {}", err.summary),
                                 );
                             }
@@ -670,41 +1020,83 @@ pub fn open_tx_dialog(ctx: &Rc<AppContext>, spec: TxPreviewSpec) {
         });
     }
 
-    // 6. Footer Action Buttons (Cancel / Close + Primary Execute)
-    let footer = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Horizontal)
-        .spacing(10)
-        .halign(gtk4::Align::End)
-        .build();
+    // Active cancellation state shared across Cancel button, dialog close, and Activity Queue cancel
+    let active_cancel: Rc<RefCell<Option<ActiveCancel>>> = Rc::new(RefCell::new(None));
+    let dialog_open = Rc::new(Cell::new(true));
 
-    let close_btn = gtk4::Button::builder().label("Close").build();
+    // Cancel / Close button behavior
     {
         let dlg = dialog.clone();
-        close_btn.connect_clicked(move |_| {
-            dlg.close();
+        let ctx_c = Rc::clone(ctx);
+        let cancel_slot = Rc::clone(&active_cancel);
+        let running_flag = Rc::clone(&is_running);
+        let status_c = footer_status.clone();
+        cancel_close_btn.connect_clicked(move |btn| {
+            if running_flag.get() {
+                if let Some(active) = cancel_slot.borrow_mut().take() {
+                    let _ = active.tx.send(true);
+                    ctx_c.cancel_activity(active.job_id);
+                    btn.set_sensitive(false);
+                    status_c.set_label("Canceling transaction…");
+                }
+            } else {
+                dlg.close();
+            }
         });
     }
 
-    let exec_btn = gtk4::Button::builder()
-        .label(&spec.primary_button_label)
-        .css_classes(if spec.destructive {
-            ["destructive-action", "pill"]
-        } else {
-            ["suggested-action", "pill"]
-        })
-        .build();
-
+    // Ensure closing via Esc / X always signals cancellation cleanly
     {
+        let ctx_cl = Rc::clone(ctx);
+        let cancel_slot = Rc::clone(&active_cancel);
+        let open_flag = Rc::clone(&dialog_open);
+        dialog.connect_closed(move |_| {
+            open_flag.set(false);
+            if let Some(active) = cancel_slot.borrow_mut().take() {
+                let _ = active.tx.send(true);
+                ctx_cl.cancel_activity(active.job_id);
+            }
+        });
+    }
+
+    // Core transaction runner closure
+    let start_execution: Rc<dyn Fn()> = {
         let ctx_e = Rc::clone(ctx);
         let spec_e = Rc::clone(&spec_state);
         let inc_e = Rc::clone(&include_recommends);
+        let ack_e = Rc::clone(&downgrade_ack_checked);
+        let running_e = Rc::clone(&is_running);
+        let upd_e = Rc::clone(&update_exec_sensitivity);
+        let cancel_slot_e = Rc::clone(&active_cancel);
+        let cancel_btn_e = cancel_close_btn.clone();
+        let status_e = footer_status.clone();
         let buf_e = console_buf.clone();
+        let view_e = console_view.clone();
         let exp_e = console_expander.clone();
         let fixit_e = fixit_bar.clone();
         let dlg_e = dialog.clone();
+        let toast_e = toast_overlay.clone();
+        let open_flag_e = Rc::clone(&dialog_open);
+        let rec_sw_e = recommends_switch.clone();
+        let dg_cb_e = downgrade_check_opt.clone();
 
-        exec_btn.connect_clicked(move |btn| {
-            btn.set_sensitive(false);
+        Rc::new(move || {
+            if running_e.get() {
+                return;
+            }
+            running_e.set(true);
+            upd_e();
+            if let Some(ref sw) = rec_sw_e {
+                sw.set_sensitive(false);
+            }
+            if let Some(ref cb) = dg_cb_e {
+                cb.set_sensitive(false);
+            }
+            cancel_btn_e.set_label("Cancel");
+            cancel_btn_e.add_css_class("destructive-action");
+            cancel_btn_e.set_sensitive(true);
+            status_e.set_label("Running transaction…");
+
             exp_e.set_expanded(true);
             fixit_e.set_visible(false);
             while let Some(ch) = fixit_e.first_child() {
@@ -713,77 +1105,170 @@ pub fn open_tx_dialog(ctx: &Rc<AppContext>, spec: TxPreviewSpec) {
 
             let snap = spec_e.borrow().clone();
             let weak_deps = inc_e.get();
-            let (backend_name, op_name, targets_json) = snap.daemon_coord_tuple();
+            let ack_downgrade = ack_e.get();
+            let (backend_name, op_name, scope, lane, targets_json) = snap.journal_meta();
             let job_id = ctx_e.start_activity(snap.title.clone(), backend_name);
+
+            let (cancel_tx, cancel_rx) = watch::channel(false);
+            *cancel_slot_e.borrow_mut() = Some(ActiveCancel {
+                job_id,
+                tx: cancel_tx.clone(),
+            });
+            {
+                let cancel_tx_activity = cancel_tx.clone();
+                let slot_activity = Rc::clone(&cancel_slot_e);
+                ctx_e.register_job_cancel(job_id, move || {
+                    let _ = cancel_tx_activity.send(true);
+                    let mut guard = slot_activity.borrow_mut();
+                    if guard.as_ref().is_some_and(|a| a.job_id == job_id) {
+                        *guard = None;
+                    }
+                });
+            }
 
             buf_e.set_text("");
             append_console_line(
                 &buf_e,
+                &view_e,
                 &format!("$ {}", snap.equivalent_cli_command(weak_deps)),
             );
 
             let (line_tx, mut line_rx) = mpsc::unbounded_channel::<String>();
-            let (done_tx, done_rx) = tokio::sync::oneshot::channel::<Result<String, String>>();
+            let (done_tx, done_rx) = tokio::sync::oneshot::channel::<TxExecOutcome>();
 
             let action_bg = snap.action.clone();
+            let paths_bg = ctx_e.paths.clone();
             let line_tx_bg = line_tx.clone();
+            let backend_bg = backend_name.to_string();
+            let op_bg = op_name.to_string();
+            let targets_bg = targets_json.clone();
+
             ctx_e.runtime().spawn(async move {
-                // Transparently coordinate with `boreald` ONLY if already running (never wakes it!).
-                if let Some(tx_id) =
-                    DaemonClient::enqueue_plan_if_running(backend_name, op_name, &targets_json)
-                        .await
-                {
-                    let _ =
-                        line_tx_bg.send(format!("[boreald] Recorded transaction {tx_id} in queue"));
+                // Record transaction lifecycle directly in local StateDb (never double-enqueue to boreald!).
+                let local_tx_id =
+                    record_local_tx_start(&paths_bg, &backend_bg, &op_bg, scope, lane, &targets_bg);
+                let outcome =
+                    execute_tx_action(action_bg, weak_deps, ack_downgrade, line_tx_bg, cancel_rx)
+                        .await;
+                if let Some(ref tx_id) = local_tx_id {
+                    record_local_tx_finish(&paths_bg, tx_id, &outcome);
                 }
-                let result = execute_tx_action(action_bg, weak_deps, line_tx_bg).await;
-                let _ = done_tx.send(result);
+                let _ = done_tx.send(outcome);
             });
 
-            // Stream real console lines live onto the GTK main thread
+            // Stream real console lines live onto the GTK main thread with auto-scroll
             let buf_stream = buf_e.clone();
+            let view_stream = view_e.clone();
             let ctx_stream = Rc::downgrade(&ctx_e);
             glib::MainContext::default().spawn_local(async move {
                 while let Some(line) = line_rx.recv().await {
-                    append_console_line(&buf_stream, &line);
+                    append_console_line(&buf_stream, &view_stream, &line);
                     if let Some(ctx) = ctx_stream.upgrade() {
                         ctx.log_activity(line);
                     }
                 }
             });
 
-            // Handle final completion & surface Fix-It Recovery if an error occurred
-            let btn_weak = btn.downgrade();
-            let buf_done = buf_e.clone();
-            let fixit_done = fixit_e.clone();
-            let dlg_done = dlg_e.clone();
+            // Handle final completion, post-tx refresh, and Fix-It recovery callbacks
+            let running_done = Rc::clone(&running_e);
+            let upd_done = Rc::clone(&upd_e);
+            let cancel_slot_done = Rc::clone(&cancel_slot_e);
+            let cancel_btn_done = cancel_btn_e.downgrade();
+            let status_done = status_e.downgrade();
+            let buf_done = buf_e.downgrade();
+            let view_done = view_e.downgrade();
+            let fixit_done = fixit_e.downgrade();
+            let dlg_done = dlg_e.downgrade();
+            let toast_done = toast_e.downgrade();
+            let open_done = Rc::clone(&open_flag_e);
             let ctx_done = Rc::downgrade(&ctx_e);
+            let rec_sw_done = rec_sw_e.clone();
+            let dg_cb_done = dg_cb_e.clone();
             let target_hint = snap.primary_target_hint();
+            let retry_spec = snap.clone();
+
             glib::MainContext::default().spawn_local(async move {
-                let Ok(res) = done_rx.await else {
+                let Ok(outcome) = done_rx.await else {
                     return;
                 };
-                if let Some(b) = btn_weak.upgrade() {
-                    b.set_sensitive(true);
+                running_done.set(false);
+                {
+                    let mut guard = cancel_slot_done.borrow_mut();
+                    if guard.as_ref().is_some_and(|a| a.job_id == job_id) {
+                        *guard = None;
+                    }
                 }
+                upd_done();
+                if let Some(ref sw) = rec_sw_done {
+                    sw.set_sensitive(true);
+                }
+                if let Some(ref cb) = dg_cb_done {
+                    cb.set_sensitive(true);
+                }
+                if let Some(cb) = cancel_btn_done.upgrade() {
+                    cb.set_label("Close");
+                    cb.remove_css_class("destructive-action");
+                    cb.set_sensitive(true);
+                }
+
                 let Some(ctx) = ctx_done.upgrade() else {
                     return;
                 };
-                match res {
-                    Ok(summary) => {
-                        append_console_line(&buf_done, &format!("[OK] {summary}"));
+                match outcome {
+                    TxExecOutcome::Succeeded(summary) => {
+                        if let (Some(tb), Some(tv)) = (buf_done.upgrade(), view_done.upgrade()) {
+                            append_console_line(&tb, &tv, &format!("[OK] {summary}"));
+                        }
+                        if let Some(st) = status_done.upgrade() {
+                            st.set_label("Completed successfully");
+                        }
                         ctx.finish_activity(job_id, true, &summary);
-                        ctx.toast(&summary);
-                    }
-                    Err(err) => {
-                        append_console_line(&buf_done, &format!("[ERROR] {err}"));
-                        ctx.finish_activity(job_id, false, &err);
-                        ctx.toast(&format!("Transaction failed: {err}"));
-
-                        if let Some(scenario) =
-                            classify_error_to_fixit(&err, target_hint.as_deref())
+                        ctx.notify_tx_finished();
+                        if open_done.get()
+                            && let Some(to) = toast_done.upgrade()
                         {
-                            fixit_done.append(
+                            to.add_toast(plain_toast(&summary));
+                        } else {
+                            ctx.toast(&summary);
+                        }
+                    }
+                    TxExecOutcome::Canceled => {
+                        if let (Some(tb), Some(tv)) = (buf_done.upgrade(), view_done.upgrade()) {
+                            append_console_line(&tb, &tv, "[CANCELED] Transaction canceled by user.");
+                        }
+                        if let Some(st) = status_done.upgrade() {
+                            st.set_label("Canceled by user");
+                        }
+                        ctx.cancel_activity(job_id);
+                        if open_done.get()
+                            && let Some(to) = toast_done.upgrade()
+                        {
+                            to.add_toast(plain_toast("Transaction canceled"));
+                        } else {
+                            ctx.toast("Transaction canceled");
+                        }
+                    }
+                    TxExecOutcome::Failed(err) => {
+                        if let (Some(tb), Some(tv)) = (buf_done.upgrade(), view_done.upgrade()) {
+                            append_console_line(&tb, &tv, &format!("[ERROR] {err}"));
+                        }
+                        if let Some(st) = status_done.upgrade() {
+                            st.set_label("Transaction failed");
+                        }
+                        ctx.finish_activity(job_id, false, &err);
+                        if open_done.get()
+                            && let Some(to) = toast_done.upgrade()
+                        {
+                            to.add_toast(plain_toast(&format!("Transaction failed: {err}")));
+                        } else {
+                            ctx.toast(&format!("Transaction failed: {err}"));
+                        }
+
+                        if let Some(fb) = fixit_done.upgrade()
+                            && let Some(scenario) =
+                                classify_error_to_fixit(&err, target_hint.as_deref())
+                        {
+                            fb.append(
                                 &gtk4::Label::builder()
                                     .label("Suggested Recovery Available:")
                                     .hexpand(true)
@@ -796,44 +1281,143 @@ pub fn open_tx_dialog(ctx: &Rc<AppContext>, spec: TxPreviewSpec) {
                                 .css_classes(["suggested-action"])
                                 .build();
                             let ctx_f = Rc::clone(&ctx);
-                            let dlg_f = dlg_done.clone();
+                            let dlg_w = dlg_done.clone();
+                            let retry_spec_f = retry_spec.clone();
                             fix_btn.connect_clicked(move |_| {
-                                dlg_f.close();
+                                if let Some(d) = dlg_w.upgrade() {
+                                    d.close();
+                                }
+                                let ctx_retry = Rc::clone(&ctx_f);
+                                let spec_retry = retry_spec_f.clone();
+                                let on_retry: Rc<dyn Fn()> = Rc::new(move || {
+                                    open_tx_dialog_internal(&ctx_retry, spec_retry.clone(), true);
+                                });
+                                let ctx_gpg = Rc::clone(&ctx_f);
+                                let spec_gpg = retry_spec_f.clone();
+                                let on_gpg: Rc<dyn Fn(bool)> = Rc::new(move |approved| {
+                                    if approved {
+                                        ctx_gpg.log_activity(
+                                            "[tx] GPG key approved via Fix-It — retrying transaction",
+                                        );
+                                        open_tx_dialog_internal(
+                                            &ctx_gpg,
+                                            spec_gpg.clone(),
+                                            false,
+                                        );
+                                    } else {
+                                        ctx_gpg.log_activity(
+                                            "[tx] GPG key rejected via Fix-It — transaction remains aborted",
+                                        );
+                                    }
+                                });
                                 open_fixit_dialog(
                                     &ctx_f,
                                     scenario.clone(),
-                                    FixItCallbacks::default(),
+                                    FixItCallbacks {
+                                        on_retry: Some(on_retry),
+                                        on_gpg_decision: Some(on_gpg),
+                                    },
                                 );
                             });
-                            fixit_done.append(&fix_btn);
-                            fixit_done.set_visible(true);
+                            fb.append(&fix_btn);
+                            fb.set_visible(true);
                         }
                     }
                 }
             });
-        });
+        })
+    };
+
+    {
+        let start = Rc::clone(&start_execution);
+        exec_btn.connect_clicked(move |_| start());
     }
 
-    footer.append(&close_btn);
-    footer.append(&exec_btn);
-    body.append(&footer);
+    if auto_execute && !requires_downgrade_ack.get() {
+        let start = Rc::clone(&start_execution);
+        glib::idle_add_local_once(move || start());
+    }
+}
 
-    let scrolled = gtk4::ScrolledWindow::builder()
-        .hscrollbar_policy(gtk4::PolicyType::Never)
-        .vexpand(true)
-        .child(&body)
-        .build();
-    let toolbar = adw::ToolbarView::new();
-    toolbar.add_top_bar(&header);
-    toolbar.set_content(Some(&scrolled));
-    dialog.set_child(Some(&toolbar));
+fn record_local_tx_start(
+    paths: &BorealPaths,
+    backend: &str,
+    operation: &str,
+    scope: InstallScope,
+    lane: UpdateLane,
+    targets_json: &str,
+) -> Option<String> {
+    let db = StateDb::open(paths).ok()?;
+    let now = jiff::Timestamp::now().as_second();
+    let ms = jiff::Timestamp::now().as_millisecond();
+    let seq = LOCAL_TX_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tx_id = format!("gui-{ms}-{seq}");
+    let boot_id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|_| "local".to_string());
+    let rec = TxRecord {
+        tx_id: tx_id.clone(),
+        created_at: now,
+        updated_at: now,
+        priority: 0,
+        state: TxState::Committing,
+        phase_cancellable: true,
+        backend: backend.to_string(),
+        operation: operation.to_string(),
+        scope,
+        lane,
+        targets_json: targets_json.to_string(),
+        resolved_plan_json: None,
+        pre_snapshot_ref: None,
+        progress_pct: 0.1,
+        bytes_done: 0,
+        bytes_total: 0,
+        retry_count: 0,
+        error_code: None,
+        error_detail: None,
+        boot_id,
+    };
+    db.enqueue_tx(&rec).ok()?;
+    Some(tx_id)
+}
 
-    let parent = ctx
-        .window
-        .borrow()
-        .as_ref()
-        .map(|w| w.clone().upcast::<gtk4::Widget>());
-    dialog.present(parent.as_ref());
+fn record_local_tx_finish(paths: &BorealPaths, tx_id: &str, outcome: &TxExecOutcome) {
+    let Ok(db) = StateDb::open(paths) else {
+        return;
+    };
+    let now = jiff::Timestamp::now().as_second();
+    match outcome {
+        TxExecOutcome::Succeeded(_) => {
+            let _ =
+                db.update_tx_state(tx_id, TxState::Committed, false, 1.0, 0, 0, None, None, now);
+        }
+        TxExecOutcome::Canceled => {
+            let _ = db.update_tx_state(
+                tx_id,
+                TxState::Canceled,
+                false,
+                0.0,
+                0,
+                0,
+                Some("USER_CANCELED"),
+                Some("Canceled by user"),
+                now,
+            );
+        }
+        TxExecOutcome::Failed(err) => {
+            let _ = db.update_tx_state(
+                tx_id,
+                TxState::Failed,
+                false,
+                0.0,
+                0,
+                0,
+                Some("TX_FAILED"),
+                Some(err),
+                now,
+            );
+        }
+    }
 }
 
 fn apply_resolved_plan(spec: &mut TxPreviewSpec, plan: &ResolvedPlan) {
@@ -873,17 +1457,68 @@ fn apply_resolved_plan(spec: &mut TxPreviewSpec, plan: &ResolvedPlan) {
         .collect();
 }
 
-fn append_console_line(buf: &gtk4::TextBuffer, line: &str) {
+fn append_console_line(buf: &gtk4::TextBuffer, view: &gtk4::TextView, line: &str) {
     let mut end = buf.end_iter();
     buf.insert(&mut end, line);
     buf.insert(&mut end, "\n");
+    let after = buf.end_iter();
+    let mark = buf.create_mark(None, &after, false);
+    view.scroll_to_mark(&mark, 0.0, false, 0.0, 1.0);
+    buf.delete_mark(&mark);
+}
+
+fn scope_cli_flag(scope: InstallScope) -> &'static str {
+    if scope == InstallScope::User {
+        "--user"
+    } else {
+        "--system"
+    }
+}
+
+fn collect_flatpak_update_ids(items: &[UpdateItem], scope: InstallScope) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for item in items {
+        if item.source_kind == SourceKind::Flatpak
+            && item.scope == scope
+            && !item.pkg_name.trim().is_empty()
+            && seen.insert(item.pkg_name.clone())
+        {
+            out.push(item.pkg_name.clone());
+        }
+    }
+    out
+}
+
+fn is_canceled(cancel_rx: &watch::Receiver<bool>) -> bool {
+    *cancel_rx.borrow()
+}
+
+async fn wait_for_cancel(cancel_rx: &mut watch::Receiver<bool>) {
+    if *cancel_rx.borrow() {
+        return;
+    }
+    loop {
+        if cancel_rx.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+        if *cancel_rx.borrow() {
+            return;
+        }
+    }
 }
 
 async fn execute_tx_action(
     action: TxActionKind,
     include_recommends: bool,
+    acknowledge_downgrade_risk: bool,
     log_tx: mpsc::UnboundedSender<String>,
-) -> Result<String, String> {
+    mut cancel_rx: watch::Receiver<bool>,
+) -> TxExecOutcome {
+    if is_canceled(&cancel_rx) {
+        return TxExecOutcome::Canceled;
+    }
+
     match action {
         TxActionKind::FlatpakInstall {
             display_name,
@@ -891,12 +1526,8 @@ async fn execute_tx_action(
             target,
             scope,
         } => {
-            let scope_flag = if scope == InstallScope::User {
-                "--user"
-            } else {
-                "--system"
-            };
-            run_streaming_command(
+            let scope_flag = scope_cli_flag(scope);
+            match run_streaming_command(
                 "flatpak",
                 &[
                     "install",
@@ -907,9 +1538,77 @@ async fn execute_tx_action(
                     &target,
                 ],
                 &log_tx,
+                &mut cancel_rx,
             )
-            .await?;
-            Ok(format!("Installed {display_name} ({origin})"))
+            .await
+            {
+                CmdOutcome::Ok => {
+                    TxExecOutcome::Succeeded(format!("Installed {display_name} ({origin})"))
+                }
+                CmdOutcome::Canceled => TxExecOutcome::Canceled,
+                CmdOutcome::Err(e) => TxExecOutcome::Failed(e),
+            }
+        }
+        TxActionKind::FlatpakInstallFile {
+            display_name,
+            path,
+            is_bundle,
+            scope,
+        } => {
+            let scope_flag = scope_cli_flag(scope);
+            let mode_flag = if is_bundle { "--bundle" } else { "--from" };
+            let path_str = path.to_string_lossy().to_string();
+            match run_streaming_command(
+                "flatpak",
+                &[
+                    "install",
+                    scope_flag,
+                    "-y",
+                    "--noninteractive",
+                    mode_flag,
+                    &path_str,
+                ],
+                &log_tx,
+                &mut cancel_rx,
+            )
+            .await
+            {
+                CmdOutcome::Ok => {
+                    TxExecOutcome::Succeeded(format!("Installed {display_name} via Flatpak"))
+                }
+                CmdOutcome::Canceled => TxExecOutcome::Canceled,
+                CmdOutcome::Err(e) => TxExecOutcome::Failed(e),
+            }
+        }
+        TxActionKind::FlatpakAddRemote {
+            display_name,
+            remote_name,
+            path,
+            scope,
+        } => {
+            let scope_flag = scope_cli_flag(scope);
+            let path_str = path.to_string_lossy().to_string();
+            match run_streaming_command(
+                "flatpak",
+                &[
+                    "remote-add",
+                    scope_flag,
+                    "--if-not-exists",
+                    "--from",
+                    &remote_name,
+                    &path_str,
+                ],
+                &log_tx,
+                &mut cancel_rx,
+            )
+            .await
+            {
+                CmdOutcome::Ok => TxExecOutcome::Succeeded(format!(
+                    "Added Flatpak remote `{remote_name}` ({display_name})"
+                )),
+                CmdOutcome::Canceled => TxExecOutcome::Canceled,
+                CmdOutcome::Err(e) => TxExecOutcome::Failed(e),
+            }
         }
         TxActionKind::FlatpakRemove {
             display_name,
@@ -935,65 +1634,85 @@ async fn execute_tx_action(
                     }
                 }
             }
+            if is_canceled(&cancel_rx) {
+                return TxExecOutcome::Canceled;
+            }
             if clear_cache {
                 let cache_dir = fp.paths().var_app_dir.join(&app_id).join("cache");
                 if cache_dir.is_dir() && std::fs::remove_dir_all(&cache_dir).is_ok() {
                     let _ = log_tx.send(format!("Cleared cache directory {}", cache_dir.display()));
                 }
             }
-            let scope_flag = if scope == InstallScope::User {
-                "--user"
-            } else {
-                "--system"
-            };
+            let scope_flag = scope_cli_flag(scope);
             let mut args = vec!["uninstall", scope_flag, "-y", "--noninteractive"];
             if delete_data {
                 args.push("--delete-data");
             }
             args.push(&app_id);
-            run_streaming_command("flatpak", &args, &log_tx).await?;
-            Ok(format!("Removed {display_name}"))
+            match run_streaming_command("flatpak", &args, &log_tx, &mut cancel_rx).await {
+                CmdOutcome::Ok => TxExecOutcome::Succeeded(format!("Removed {display_name}")),
+                CmdOutcome::Canceled => TxExecOutcome::Canceled,
+                CmdOutcome::Err(e) => TxExecOutcome::Failed(e),
+            }
         }
         TxActionKind::FlatpakMigrate { plan, dry_run } => {
+            if plan.downgrade_risk.is_some() && !acknowledge_downgrade_risk {
+                return TxExecOutcome::Failed(
+                    "Downgrade schema risk acknowledgement is required before migrating."
+                        .to_string(),
+                );
+            }
             let _ = log_tx.send(format!(
-                "Executing 6-phase migration: {} ({}) -> {} ({}) [dry_run={dry_run}]",
+                "Executing 6-phase migration: {} ({}) -> {} ({}) [dry_run={dry_run}, ack_downgrade={acknowledge_downgrade_risk}]",
                 plan.from_app_id, plan.from_remote, plan.to_app_id, plan.to_remote
             ));
-            let outcome = FlatpakBackend::new()
-                .execute_migration(
-                    &plan,
-                    &MigrationExecOptions {
-                        acknowledge_downgrade_risk: true,
-                        allow_while_running: false,
-                        dry_run,
-                    },
-                )
-                .await
-                .map_err(|e| e.to_string())?;
-            for step in &outcome.steps {
-                let detail = step.detail.as_deref().unwrap_or("");
-                let _ = log_tx.send(format!(
-                    "  [{:?}] {} {}",
-                    step.phase, step.description, detail
-                ));
-            }
-            if outcome.succeeded {
-                Ok(outcome.summary)
-            } else {
-                Err(outcome.summary)
+            let fp_mig = FlatpakBackend::new();
+            let mig_opts = MigrationExecOptions {
+                acknowledge_downgrade_risk,
+                allow_while_running: false,
+                dry_run,
+            };
+            let res = tokio::select! {
+                r = fp_mig.execute_migration(&plan, &mig_opts) => r,
+                _ = wait_for_cancel(&mut cancel_rx) => return TxExecOutcome::Canceled,
+            };
+            match res {
+                Ok(outcome) => {
+                    for step in &outcome.steps {
+                        let detail = step.detail.as_deref().unwrap_or("");
+                        let _ = log_tx.send(format!(
+                            "  [{:?}] {} {}",
+                            step.phase, step.description, detail
+                        ));
+                    }
+                    if outcome.succeeded {
+                        TxExecOutcome::Succeeded(outcome.summary)
+                    } else {
+                        TxExecOutcome::Failed(outcome.summary)
+                    }
+                }
+                Err(e) => TxExecOutcome::Failed(e.to_string()),
             }
         }
         TxActionKind::RpmInstall {
             targets,
             allow_replace,
         } => {
+            let is_local_rpm = targets
+                .iter()
+                .any(|t| t.ends_with(".rpm") || Path::new(t).is_file());
             let _ = log_tx.send(format!(
                 "Validating RPM plan via dnf5daemon (install_weak_deps={include_recommends}, allow_erasing={allow_replace})…"
             ));
             let mut req = TxRequest::install(targets.clone());
             req.allow_erasing = allow_replace;
             req.install_weak_deps = Some(include_recommends);
-            match Dnf5Backend::new().plan_goal(&req).await {
+            let dnf = Dnf5Backend::new();
+            let plan_res = tokio::select! {
+                r = dnf.plan_goal(&req) => r,
+                _ = wait_for_cancel(&mut cancel_rx) => return TxExecOutcome::Canceled,
+            };
+            match plan_res {
                 Ok(plan) => {
                     let _ = log_tx.send(format!(
                         "Plan verified: {} item(s), download {}, net disk {}",
@@ -1003,11 +1722,18 @@ async fn execute_tx_action(
                     ));
                 }
                 Err(fail) => {
-                    let _ = log_tx.send(format!("Solver blocked: {}", fail.summary));
-                    for p in &fail.problems {
-                        let _ = log_tx.send(format!("  - {p}"));
+                    if is_local_rpm && fail.problems.is_empty() {
+                        let _ = log_tx.send(format!(
+                            "Note: dnf5daemon could not pre-inspect local RPM ({}); continuing via pkexec dnf5…",
+                            fail.summary
+                        ));
+                    } else {
+                        let _ = log_tx.send(format!("Solver blocked: {}", fail.summary));
+                        for p in &fail.problems {
+                            let _ = log_tx.send(format!("  - {p}"));
+                        }
+                        return TxExecOutcome::Failed(fail.summary);
                     }
-                    return Err(fail.summary);
                 }
             }
 
@@ -1026,8 +1752,13 @@ async fn execute_tx_action(
             args.push("--".to_string());
             args.extend(targets.clone());
             let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
-            run_streaming_command("pkexec", &arg_refs, &log_tx).await?;
-            Ok(format!("Installed RPM(s): {}", targets.join(", ")))
+            match run_streaming_command("pkexec", &arg_refs, &log_tx, &mut cancel_rx).await {
+                CmdOutcome::Ok => {
+                    TxExecOutcome::Succeeded(format!("Installed RPM(s): {}", targets.join(", ")))
+                }
+                CmdOutcome::Canceled => TxExecOutcome::Canceled,
+                CmdOutcome::Err(e) => TxExecOutcome::Failed(e),
+            }
         }
         TxActionKind::RpmRemove { targets } => {
             let mut args: Vec<String> = vec![
@@ -1038,50 +1769,137 @@ async fn execute_tx_action(
             ];
             args.extend(targets.clone());
             let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
-            run_streaming_command("pkexec", &arg_refs, &log_tx).await?;
-            Ok(format!("Removed RPM(s): {}", targets.join(", ")))
+            match run_streaming_command("pkexec", &arg_refs, &log_tx, &mut cancel_rx).await {
+                CmdOutcome::Ok => {
+                    TxExecOutcome::Succeeded(format!("Removed RPM(s): {}", targets.join(", ")))
+                }
+                CmdOutcome::Canceled => TxExecOutcome::Canceled,
+                CmdOutcome::Err(e) => TxExecOutcome::Failed(e),
+            }
+        }
+        TxActionKind::RpmUndo {
+            history_id,
+            allow_erasing,
+        } => {
+            if !acknowledge_downgrade_risk {
+                return TxExecOutcome::Failed(
+                    "Downgrade/rollback acknowledgement is required before undoing history."
+                        .to_string(),
+                );
+            }
+            let id_str = history_id.to_string();
+            let mut args: Vec<&str> = vec!["dnf5", "history", "undo", "-y"];
+            if allow_erasing {
+                args.push("--allowerasing");
+            }
+            args.push(&id_str);
+            match run_streaming_command("pkexec", &args, &log_tx, &mut cancel_rx).await {
+                CmdOutcome::Ok => TxExecOutcome::Succeeded(format!(
+                    "Reverted DNF5 history transaction #{history_id}"
+                )),
+                CmdOutcome::Canceled => TxExecOutcome::Canceled,
+                CmdOutcome::Err(e) => TxExecOutcome::Failed(e),
+            }
         }
         TxActionKind::HomebrewInstall {
             display_name,
             formula,
         } => {
             let _ = log_tx.send(format!("Installing Homebrew formula `{formula}`…"));
-            let out = DevToolsBackend::new()
-                .install_tool("homebrew", &formula)
-                .await
-                .map_err(|e| e.to_string())?;
-            for l in out.lines() {
-                let _ = log_tx.send(l.to_string());
+            let brew_bin = DevToolsBackend::brew_path()
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|| "brew".to_string());
+            match run_streaming_command(
+                &brew_bin,
+                &["install", "--", &formula],
+                &log_tx,
+                &mut cancel_rx,
+            )
+            .await
+            {
+                CmdOutcome::Ok => {
+                    TxExecOutcome::Succeeded(format!("Installed {display_name} via Homebrew"))
+                }
+                CmdOutcome::Canceled => TxExecOutcome::Canceled,
+                CmdOutcome::Err(e) => TxExecOutcome::Failed(e),
             }
-            Ok(format!("Installed {display_name} via Homebrew"))
         }
         TxActionKind::Lane1Updates { items } => {
-            let has_sys = items
+            if items.is_empty() {
+                let _ = log_tx.send("No Lane 1 items selected for update.".to_string());
+                return TxExecOutcome::Succeeded("No Lane 1 updates to apply".to_string());
+            }
+
+            let fp_sys = collect_flatpak_update_ids(&items, InstallScope::System);
+            let fp_user = collect_flatpak_update_ids(&items, InstallScope::User);
+            let brew_pkgs: Vec<String> = items
                 .iter()
-                .any(|i| i.source_kind == SourceKind::Flatpak && i.scope == InstallScope::System);
-            let has_user = items
+                .filter(|i| i.source_kind == SourceKind::Homebrew && !i.pkg_name.is_empty())
+                .map(|i| i.pkg_name.clone())
+                .collect();
+            let rpm_pkgs: Vec<String> = items
                 .iter()
-                .any(|i| i.source_kind == SourceKind::Flatpak && i.scope == InstallScope::User);
-            if has_sys {
-                run_streaming_command(
-                    "flatpak",
-                    &["update", "--system", "-y", "--noninteractive"],
-                    &log_tx,
-                )
-                .await?;
+                .filter(|i| i.source_kind == SourceKind::Rpm && !i.pkg_name.is_empty())
+                .map(|i| i.pkg_name.clone())
+                .collect();
+
+            let mut updated = 0usize;
+
+            if !fp_sys.is_empty() {
+                let mut args: Vec<&str> = vec!["update", "--system", "-y", "--noninteractive"];
+                for id in &fp_sys {
+                    args.push(id.as_str());
+                }
+                match run_streaming_command("flatpak", &args, &log_tx, &mut cancel_rx).await {
+                    CmdOutcome::Ok => updated += fp_sys.len(),
+                    CmdOutcome::Canceled => return TxExecOutcome::Canceled,
+                    CmdOutcome::Err(e) => return TxExecOutcome::Failed(e),
+                }
             }
-            if has_user {
-                run_streaming_command(
-                    "flatpak",
-                    &["update", "--user", "-y", "--noninteractive"],
-                    &log_tx,
-                )
-                .await?;
+            if !fp_user.is_empty() {
+                let mut args: Vec<&str> = vec!["update", "--user", "-y", "--noninteractive"];
+                for id in &fp_user {
+                    args.push(id.as_str());
+                }
+                match run_streaming_command("flatpak", &args, &log_tx, &mut cancel_rx).await {
+                    CmdOutcome::Ok => updated += fp_user.len(),
+                    CmdOutcome::Canceled => return TxExecOutcome::Canceled,
+                    CmdOutcome::Err(e) => return TxExecOutcome::Failed(e),
+                }
             }
-            if !has_sys && !has_user {
-                let _ = log_tx.send("No Flatpak Lane 1 updates required execution.".to_string());
+            if !brew_pkgs.is_empty() {
+                let brew_bin = DevToolsBackend::brew_path()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "brew".to_string());
+                let mut args: Vec<&str> = vec!["upgrade", "--"];
+                for p in &brew_pkgs {
+                    args.push(p.as_str());
+                }
+                match run_streaming_command(&brew_bin, &args, &log_tx, &mut cancel_rx).await {
+                    CmdOutcome::Ok => updated += brew_pkgs.len(),
+                    CmdOutcome::Canceled => return TxExecOutcome::Canceled,
+                    CmdOutcome::Err(e) => return TxExecOutcome::Failed(e),
+                }
             }
-            Ok(format!("Updated {} Lane 1 instant item(s)", items.len()))
+            if !rpm_pkgs.is_empty() {
+                let mut args: Vec<&str> = vec!["dnf5", "upgrade", "-y", "--"];
+                for p in &rpm_pkgs {
+                    args.push(p.as_str());
+                }
+                match run_streaming_command("pkexec", &args, &log_tx, &mut cancel_rx).await {
+                    CmdOutcome::Ok => updated += rpm_pkgs.len(),
+                    CmdOutcome::Canceled => return TxExecOutcome::Canceled,
+                    CmdOutcome::Err(e) => return TxExecOutcome::Failed(e),
+                }
+            }
+
+            if updated == 0 {
+                let _ = log_tx.send(
+                    "Selected Lane 1 items did not map to Flatpak/Homebrew/RPM targets."
+                        .to_string(),
+                );
+            }
+            TxExecOutcome::Succeeded(format!("Updated {updated} selected Lane 1 item(s)"))
         }
         TxActionKind::Lane2Updates { plan } => {
             let _ = log_tx.send(format!(
@@ -1091,7 +1909,12 @@ async fn execute_tx_action(
             let mut req = TxRequest::upgrade_all(true);
             req.operation = TxOperation::OfflineUpgrade;
             req.install_weak_deps = Some(include_recommends);
-            match Dnf5Backend::new().plan_goal(&req).await {
+            let dnf = Dnf5Backend::new();
+            let plan_res = tokio::select! {
+                r = dnf.plan_goal(&req) => r,
+                _ = wait_for_cancel(&mut cancel_rx) => return TxExecOutcome::Canceled,
+            };
+            match plan_res {
                 Ok(resolved) => {
                     let _ = log_tx.send(format!(
                         "Verified {} offline RPM delta(s) · download {}",
@@ -1103,98 +1926,555 @@ async fn execute_tx_action(
                     for p in &fail.problems {
                         let _ = log_tx.send(format!("  - {p}"));
                     }
-                    return Err(fail.summary);
+                    return TxExecOutcome::Failed(fail.summary);
                 }
             }
             let weak_opt = format!(
                 "--setopt=install_weak_deps={}",
                 if include_recommends { "True" } else { "False" }
             );
-            run_streaming_command(
+            match run_streaming_command(
                 "pkexec",
                 &["dnf5", "offline-upgrade", "download", "-y", &weak_opt],
                 &log_tx,
+                &mut cancel_rx,
             )
-            .await?;
-            Ok("Staged Lane 2 offline update cleanly — applies on next restart".to_string())
+            .await
+            {
+                CmdOutcome::Ok => TxExecOutcome::Succeeded(
+                    "Staged Lane 2 offline update cleanly — applies on next restart".to_string(),
+                ),
+                CmdOutcome::Canceled => TxExecOutcome::Canceled,
+                CmdOutcome::Err(e) => TxExecOutcome::Failed(e),
+            }
         }
         TxActionKind::BlueprintApply {
             blueprint_name,
             drift,
             ..
-        } => {
+        } => execute_blueprint_apply(&blueprint_name, &drift, &log_tx, &mut cancel_rx).await,
+    }
+}
+
+async fn execute_blueprint_apply(
+    blueprint_name: &str,
+    drift: &BlueprintDrift,
+    log_tx: &mpsc::UnboundedSender<String>,
+    cancel_rx: &mut watch::Receiver<bool>,
+) -> TxExecOutcome {
+    let _ = log_tx.send(format!(
+        "Converging workstation blueprint `{blueprint_name}`…"
+    ));
+
+    let fp = FlatpakBackend::new();
+    let known_fp_remotes: BTreeSet<String> = fp
+        .list_remotes_sync()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| r.id.to_ascii_lowercase())
+        .collect();
+
+    let mut converged = 0usize;
+    let mut manual_notes = 0usize;
+    let mut failures: Vec<String> = Vec::new();
+
+    // 1. Missing applications (Flatpak vs Homebrew vs RPM)
+    let mut rpm_batch: Vec<String> = Vec::new();
+    for app in &drift.missing_apps {
+        if is_canceled(cancel_rx) {
+            return TxExecOutcome::Canceled;
+        }
+        let src_lower = app.source.to_ascii_lowercase();
+        let is_flatpak = known_fp_remotes.contains(&src_lower)
+            || src_lower == "flathub"
+            || src_lower == "fedora-oci"
+            || src_lower == "flatpak"
+            || (src_lower == "fedora" && app.id.split('.').count() >= 3);
+        let is_homebrew = src_lower == "homebrew" || src_lower == "brew";
+
+        if is_flatpak {
+            let scope_flag = if app.scope.as_deref() == Some("user") {
+                "--user"
+            } else {
+                "--system"
+            };
             let _ = log_tx.send(format!(
-                "Converging workstation blueprint `{blueprint_name}`…"
+                "[app/flatpak] Installing {} from {} ({scope_flag})…",
+                app.id, app.source
             ));
-            let mut applied = 0usize;
-            for app in &drift.missing_apps {
-                let scope_flag = if app.scope.as_deref() == Some("user") {
-                    "--user"
-                } else {
-                    "--system"
-                };
-                let _ = log_tx.send(format!("+ Installing {} from {}", app.id, app.source));
-                run_streaming_command(
-                    "flatpak",
-                    &[
-                        "install",
-                        scope_flag,
-                        "-y",
-                        "--noninteractive",
-                        &app.source,
-                        &app.id,
-                    ],
-                    &log_tx,
-                )
-                .await?;
-                applied += 1;
-            }
-            for cli in &drift.missing_cli_tools {
-                let provider = cli.atomic_backend.as_deref().unwrap_or("homebrew");
-                let _ = log_tx.send(format!("+ Installing CLI tool {} ({provider})", cli.name));
-                if provider.eq_ignore_ascii_case("homebrew") {
-                    let out = DevToolsBackend::new()
-                        .install_tool("homebrew", &cli.name)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    for l in out.lines() {
-                        let _ = log_tx.send(l.to_string());
+            match run_streaming_command(
+                "flatpak",
+                &[
+                    "install",
+                    scope_flag,
+                    "-y",
+                    "--noninteractive",
+                    &app.source,
+                    &app.id,
+                ],
+                log_tx,
+                cancel_rx,
+            )
+            .await
+            {
+                CmdOutcome::Ok => {
+                    converged += 1;
+                    let _ = log_tx.send(format!("  [OK] Installed Flatpak {}", app.id));
+                    if !app.permissions.filesystems.is_empty()
+                        || !app.permissions.sockets.is_empty()
+                        || !app.permissions.env.is_empty()
+                    {
+                        let diff = PermissionOverrideDiff {
+                            filesystems_add: app.permissions.filesystems.clone(),
+                            sockets_add: app.permissions.sockets.clone(),
+                            env_set: app.permissions.env.clone(),
+                            ..Default::default()
+                        };
+                        match fp.set_user_override(&app.id, &diff) {
+                            Ok(_) => {
+                                let _ = log_tx.send(format!(
+                                    "  [OK] Applied declared Flatpak overrides for {}",
+                                    app.id
+                                ));
+                            }
+                            Err(e) => {
+                                let msg = format!("Override for {} failed: {e}", app.id);
+                                let _ = log_tx.send(format!("  [ERR] {msg}"));
+                                failures.push(msg);
+                            }
+                        }
                     }
-                    applied += 1;
-                } else {
-                    run_streaming_command(
-                        "pkexec",
-                        &["dnf5", "install", "-y", "--", &cli.name],
-                        &log_tx,
-                    )
-                    .await?;
-                    applied += 1;
+                }
+                CmdOutcome::Canceled => return TxExecOutcome::Canceled,
+                CmdOutcome::Err(e) => {
+                    let msg = format!("Flatpak install {} failed: {e}", app.id);
+                    let _ = log_tx.send(format!("  [ERR] {msg}"));
+                    failures.push(msg);
                 }
             }
-            Ok(format!(
-                "Applied blueprint `{blueprint_name}` ({applied} item(s) converged)"
-            ))
+        } else if is_homebrew {
+            let _ = log_tx.send(format!("[app/homebrew] Installing {}…", app.id));
+            match install_dev_tool_cancellable("homebrew", &app.id, log_tx, cancel_rx).await {
+                CmdOutcome::Ok => {
+                    converged += 1;
+                    let _ = log_tx.send(format!("  [OK] Installed Homebrew {}", app.id));
+                }
+                CmdOutcome::Canceled => return TxExecOutcome::Canceled,
+                CmdOutcome::Err(e) => {
+                    let msg = format!("Homebrew install {} failed: {e}", app.id);
+                    let _ = log_tx.send(format!("  [ERR] {msg}"));
+                    failures.push(msg);
+                }
+            }
+        } else {
+            let pkg = app
+                .id
+                .strip_prefix("rpm:")
+                .or_else(|| app.id.strip_prefix("cli:"))
+                .unwrap_or(&app.id)
+                .to_string();
+            rpm_batch.push(pkg);
+        }
+    }
+
+    if !rpm_batch.is_empty() {
+        if is_canceled(cancel_rx) {
+            return TxExecOutcome::Canceled;
+        }
+        let _ = log_tx.send(format!(
+            "[app/rpm] Installing {} RPM package(s): {}",
+            rpm_batch.len(),
+            rpm_batch.join(", ")
+        ));
+        let mut args: Vec<&str> = vec!["dnf5", "install", "-y", "--"];
+        for p in &rpm_batch {
+            args.push(p.as_str());
+        }
+        match run_streaming_command("pkexec", &args, log_tx, cancel_rx).await {
+            CmdOutcome::Ok => {
+                converged += rpm_batch.len();
+                let _ = log_tx.send(format!(
+                    "  [OK] Installed {} RPM package(s)",
+                    rpm_batch.len()
+                ));
+            }
+            CmdOutcome::Canceled => return TxExecOutcome::Canceled,
+            CmdOutcome::Err(e) => {
+                let msg = format!("RPM install failed: {e}");
+                let _ = log_tx.send(format!("  [ERR] {msg}"));
+                failures.push(msg);
+            }
+        }
+    }
+
+    // 2. Source mismatches (Flatpak remote migration when both remotes are Flatpak; honest notice otherwise)
+    if !drift.source_mismatches.is_empty() {
+        let installed_fp = fp.list_installed_refs(false).unwrap_or_default();
+        for sm in &drift.source_mismatches {
+            if is_canceled(cancel_rx) {
+                return TxExecOutcome::Canceled;
+            }
+            let live_is_fp = known_fp_remotes.contains(&sm.live_source.to_ascii_lowercase());
+            let desired_is_fp = known_fp_remotes.contains(&sm.desired_source.to_ascii_lowercase());
+            let scope = installed_fp
+                .iter()
+                .find(|r| r.app_id == sm.app_id)
+                .map(|r| r.scope);
+
+            if live_is_fp
+                && desired_is_fp
+                && let Some(scope) = scope
+            {
+                let _ = log_tx.send(format!(
+                    "[migrate] Planning 6-phase Flatpak migration for {} ({} -> {})…",
+                    sm.app_id, sm.live_source, sm.desired_source
+                ));
+                match fp.plan_migration(
+                    &sm.app_id,
+                    &sm.live_source,
+                    &sm.app_id,
+                    &sm.desired_source,
+                    None,
+                    None,
+                    scope,
+                ) {
+                    Ok(plan) if plan.downgrade_risk.is_some() => {
+                        manual_notes += 1;
+                        let _ = log_tx.send(format!(
+                            "  [MANUAL] Skipped {} migration: downgrade risk detected — confirm explicitly in App Detail.",
+                            sm.app_id
+                        ));
+                    }
+                    Ok(plan) => {
+                        let mig_opts = MigrationExecOptions {
+                            acknowledge_downgrade_risk: false,
+                            allow_while_running: false,
+                            dry_run: false,
+                        };
+                        let mig_res = tokio::select! {
+                            r = fp.execute_migration(&plan, &mig_opts) => r,
+                            _ = wait_for_cancel(cancel_rx) => return TxExecOutcome::Canceled,
+                        };
+                        match mig_res {
+                            Ok(out) if out.succeeded => {
+                                converged += 1;
+                                let _ = log_tx.send(format!("  [OK] {}", out.summary));
+                            }
+                            Ok(out) => {
+                                let msg =
+                                    format!("Migration {} failed: {}", sm.app_id, out.summary);
+                                let _ = log_tx.send(format!("  [ERR] {msg}"));
+                                failures.push(msg);
+                            }
+                            Err(e) => {
+                                let msg = format!("Migration {} error: {e}", sm.app_id);
+                                let _ = log_tx.send(format!("  [ERR] {msg}"));
+                                failures.push(msg);
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        let msg = format!("Could not plan migration for {}: {e}", sm.app_id);
+                        let _ = log_tx.send(format!("  [ERR] {msg}"));
+                        failures.push(msg);
+                    }
+                }
+            } else {
+                manual_notes += 1;
+                let _ = log_tx.send(format!(
+                    "[source-mismatch] [MANUAL] {} is installed from '{}' (blueprint wants '{}') — cross-backend migration requires manual confirmation in App Detail.",
+                    sm.app_id, sm.live_source, sm.desired_source
+                ));
+            }
+        }
+    }
+
+    // 3. Flatpak Permission Drift (`FlatpakBackend::set_user_override`)
+    for pd in &drift.permission_drift {
+        if is_canceled(cancel_rx) {
+            return TxExecOutcome::Canceled;
+        }
+        let mut env_set = BTreeMap::new();
+        let mut env_unset = Vec::new();
+        for (k, (desired, _actual)) in &pd.env_diffs {
+            match desired {
+                Some(v) => {
+                    env_set.insert(k.clone(), v.clone());
+                }
+                None => env_unset.push(k.clone()),
+            }
+        }
+        let diff = PermissionOverrideDiff {
+            filesystems_add: pd.missing_filesystems.clone(),
+            filesystems_remove: pd.extra_filesystems.clone(),
+            sockets_add: pd.missing_sockets.clone(),
+            sockets_remove: pd.extra_sockets.clone(),
+            env_set,
+            env_unset,
+            ..Default::default()
+        };
+        let _ = log_tx.send(format!(
+            "[permissions] Converging Flatpak overrides for {}…",
+            pd.app_id
+        ));
+        match fp.set_user_override(&pd.app_id, &diff) {
+            Ok(path) => {
+                converged += 1;
+                let _ = log_tx.send(format!("  [OK] Updated overrides at {}", path.display()));
+            }
+            Err(e) => {
+                let msg = format!("Permission override for {} failed: {e}", pd.app_id);
+                let _ = log_tx.send(format!("  [ERR] {msg}"));
+                failures.push(msg);
+            }
+        }
+    }
+
+    // 4. Missing CLI Tools honoring `atomic_backend` (`homebrew`, `mise`, `distrobox`, `rpm`/`dnf5`)
+    let mut cli_rpm_batch: Vec<String> = Vec::new();
+    for cli in &drift.missing_cli_tools {
+        if is_canceled(cancel_rx) {
+            return TxExecOutcome::Canceled;
+        }
+        let backend = cli
+            .atomic_backend
+            .as_deref()
+            .map(|s| s.trim().to_ascii_lowercase())
+            .unwrap_or_else(|| {
+                if DevToolsBackend::brew_path().is_some() {
+                    "homebrew".to_string()
+                } else {
+                    "dnf5".to_string()
+                }
+            });
+
+        match backend.as_str() {
+            "homebrew" | "brew" => {
+                let _ = log_tx.send(format!("[cli/homebrew] Installing {}…", cli.name));
+                match install_dev_tool_cancellable("homebrew", &cli.name, log_tx, cancel_rx).await {
+                    CmdOutcome::Ok => {
+                        converged += 1;
+                        let _ = log_tx.send(format!("  [OK] Installed {} via Homebrew", cli.name));
+                    }
+                    CmdOutcome::Canceled => return TxExecOutcome::Canceled,
+                    CmdOutcome::Err(e) => {
+                        let msg = format!("Homebrew CLI `{}` failed: {e}", cli.name);
+                        let _ = log_tx.send(format!("  [ERR] {msg}"));
+                        failures.push(msg);
+                    }
+                }
+            }
+            "mise" => {
+                let _ = log_tx.send(format!("[cli/mise] Installing {}…", cli.name));
+                match install_dev_tool_cancellable("mise", &cli.name, log_tx, cancel_rx).await {
+                    CmdOutcome::Ok => {
+                        converged += 1;
+                        let _ = log_tx.send(format!("  [OK] Installed {} via mise", cli.name));
+                    }
+                    CmdOutcome::Canceled => return TxExecOutcome::Canceled,
+                    CmdOutcome::Err(e) => {
+                        let msg = format!("mise CLI `{}` failed: {e}", cli.name);
+                        let _ = log_tx.send(format!("  [ERR] {msg}"));
+                        failures.push(msg);
+                    }
+                }
+            }
+            "distrobox" => {
+                let containers = DevToolsBackend::new()
+                    .list_distrobox_containers()
+                    .await
+                    .unwrap_or_default();
+                manual_notes += 1;
+                if let Some(first) = containers.first() {
+                    let _ = log_tx.send(format!(
+                        "[cli/distrobox] [MANUAL] `{}` targets Distrobox container '{}' — run: distrobox enter {} -- sudo dnf install -y {}",
+                        cli.name,
+                        first.name,
+                        shell_quote(&first.name),
+                        shell_quote(&cli.name)
+                    ));
+                } else {
+                    let _ = log_tx.send(format!(
+                        "[cli/distrobox] [MANUAL] `{}` targets Distrobox, but no Distrobox container exists yet — create one with `distrobox create` first.",
+                        cli.name
+                    ));
+                }
+            }
+            "rpm" | "dnf" | "dnf5" => {
+                cli_rpm_batch.push(cli.name.clone());
+            }
+            other => {
+                manual_notes += 1;
+                let _ = log_tx.send(format!(
+                    "[cli/{other}] [MANUAL] Unsupported atomic_backend '{other}' for `{}` — install manually.",
+                    cli.name
+                ));
+            }
+        }
+    }
+
+    if !cli_rpm_batch.is_empty() {
+        if is_canceled(cancel_rx) {
+            return TxExecOutcome::Canceled;
+        }
+        let _ = log_tx.send(format!(
+            "[cli/dnf5] Installing {} RPM CLI tool(s): {}",
+            cli_rpm_batch.len(),
+            cli_rpm_batch.join(", ")
+        ));
+        let mut args: Vec<&str> = vec!["dnf5", "install", "-y", "--"];
+        for c in &cli_rpm_batch {
+            args.push(c.as_str());
+        }
+        match run_streaming_command("pkexec", &args, log_tx, cancel_rx).await {
+            CmdOutcome::Ok => {
+                converged += cli_rpm_batch.len();
+                let _ = log_tx.send(format!(
+                    "  [OK] Installed {} RPM CLI tool(s)",
+                    cli_rpm_batch.len()
+                ));
+            }
+            CmdOutcome::Canceled => return TxExecOutcome::Canceled,
+            CmdOutcome::Err(e) => {
+                let msg = format!("CLI RPM install failed: {e}");
+                let _ = log_tx.send(format!("  [ERR] {msg}"));
+                failures.push(msg);
+            }
+        }
+    }
+
+    // 5. Honest reporting for missing AppImages and Repo drift
+    for img in &drift.missing_appimages {
+        manual_notes += 1;
+        let _ = log_tx.send(format!(
+            "[appimage] [MANUAL] '{}' ({}) requires local Sideload Inspector verification (SHA-256 check) before integration.",
+            img.name, img.source
+        ));
+    }
+    for rd in &drift.repo_drift {
+        manual_notes += 1;
+        let state_str = if rd.desired_enabled {
+            "enabled"
+        } else {
+            "disabled"
+        };
+        let _ = log_tx.send(format!(
+            "[repo] [MANUAL] Repository '{}' is {:?} (blueprint wants {state_str}). Configure repository state explicitly before re-auditing.",
+            rd.repo_id, rd.live_enabled
+        ));
+    }
+
+    if !failures.is_empty() {
+        return TxExecOutcome::Failed(format!(
+            "Blueprint `{blueprint_name}` finished with {} error(s), {converged} converged, {manual_notes} manual: {}",
+            failures.len(),
+            failures.join("; ")
+        ));
+    }
+
+    if manual_notes > 0 {
+        TxExecOutcome::Succeeded(format!(
+            "Blueprint `{blueprint_name}`: {converged} converged, {manual_notes} manual step(s) logged"
+        ))
+    } else {
+        TxExecOutcome::Succeeded(format!(
+            "Applied blueprint `{blueprint_name}` ({converged} item(s) converged)"
+        ))
+    }
+}
+
+async fn install_dev_tool_cancellable(
+    provider: &str,
+    name: &str,
+    log_tx: &mpsc::UnboundedSender<String>,
+    cancel_rx: &mut watch::Receiver<bool>,
+) -> CmdOutcome {
+    match provider {
+        "homebrew" => {
+            let Some(brew) = DevToolsBackend::brew_path() else {
+                return CmdOutcome::Err("Homebrew is not installed on this host".to_string());
+            };
+            run_streaming_command(
+                &brew.to_string_lossy(),
+                &["install", "--", name],
+                log_tx,
+                cancel_rx,
+            )
+            .await
+        }
+        "mise" => {
+            let Some(mise) = DevToolsBackend::mise_path() else {
+                return CmdOutcome::Err("mise is not installed on this host".to_string());
+            };
+            run_streaming_command(
+                &mise.to_string_lossy(),
+                &["use", "-g", "--", name],
+                log_tx,
+                cancel_rx,
+            )
+            .await
+        }
+        other => {
+            let dev = DevToolsBackend::new();
+            tokio::select! {
+                res = dev.install_tool(other, name) => match res {
+                    Ok(out) => {
+                        for line in out.lines() {
+                            if !line.trim().is_empty() {
+                                let _ = log_tx.send(line.to_string());
+                            }
+                        }
+                        CmdOutcome::Ok
+                    }
+                    Err(e) => CmdOutcome::Err(e.to_string()),
+                },
+                _ = wait_for_cancel(cancel_rx) => CmdOutcome::Canceled,
+            }
         }
     }
 }
 
-/// Spawn a subprocess and stream stdout + stderr lines live into `log_tx`.
+enum CmdOutcome {
+    Ok,
+    Canceled,
+    Err(String),
+}
+
+/// Spawn a subprocess with `.kill_on_drop(true)`, streaming stdout + stderr live into `log_tx`
+/// while racing completion against `cancel_rx`.
 async fn run_streaming_command(
     program: &str,
     args: &[&str],
     log_tx: &mpsc::UnboundedSender<String>,
-) -> Result<(), String> {
-    let _ = log_tx.send(format!("-> {program} {}", args.join(" ")));
-    let mut child = tokio::process::Command::new(program)
-        .args(args)
+    cancel_rx: &mut watch::Receiver<bool>,
+) -> CmdOutcome {
+    if is_canceled(cancel_rx) {
+        return CmdOutcome::Canceled;
+    }
+
+    let quoted_args: Vec<String> = args.iter().map(|a| shell_quote(a)).collect();
+    let _ = log_tx.send(format!(
+        "-> {} {}",
+        shell_quote(program),
+        quoted_args.join(" ")
+    ));
+
+    let mut cmd = tokio::process::Command::new(program);
+    cmd.args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("failed to spawn `{program}`: {e}"))?;
+        .kill_on_drop(true);
+    if program.ends_with("brew") {
+        cmd.env("HOMEBREW_NO_AUTO_UPDATE", "1");
+    }
+
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => return CmdOutcome::Err(format!("failed to spawn `{program}`: {e}")),
+    };
 
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
-    let mut last_err_line = String::new();
 
     let tx_out = log_tx.clone();
     let out_task = tokio::spawn(async move {
@@ -1223,23 +2503,36 @@ async fn run_streaming_command(
         collected
     });
 
-    let status = child
-        .wait()
-        .await
-        .map_err(|e| format!("failed waiting on `{program}`: {e}"))?;
+    let wait_res = tokio::select! {
+        status = child.wait() => Some(status),
+        _ = wait_for_cancel(cancel_rx) => {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            out_task.abort();
+            err_task.abort();
+            return CmdOutcome::Canceled;
+        }
+    };
+
+    let status = match wait_res {
+        Some(Ok(s)) => s,
+        Some(Err(e)) => return CmdOutcome::Err(format!("failed waiting on `{program}`: {e}")),
+        None => return CmdOutcome::Canceled,
+    };
+
     let _ = out_task.await;
-    if let Ok(err_lines) = err_task.await
-        && let Some(last) = err_lines.last()
-    {
-        last_err_line = last.clone();
-    }
+    let last_err_line = err_task
+        .await
+        .ok()
+        .and_then(|lines| lines.last().cloned())
+        .unwrap_or_default();
 
     if status.success() {
-        Ok(())
+        CmdOutcome::Ok
     } else if last_err_line.is_empty() {
-        Err(format!("`{program}` exited with {:?}", status.code()))
+        CmdOutcome::Err(format!("`{program}` exited with {:?}", status.code()))
     } else {
-        Err(last_err_line)
+        CmdOutcome::Err(last_err_line)
     }
 }
 
@@ -1263,22 +2556,78 @@ fn redact_home_paths(line: &str) -> String {
     result
 }
 
+fn redact_run_user_paths(line: &str) -> String {
+    let mut result = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(idx) = rest.find("/run/user/") {
+        result.push_str(&rest[..idx]);
+        result.push_str("/run/user/<REDACTED>");
+        let after = &rest[idx + 10..];
+        let end = after
+            .find(['/', ' ', '\t', ':', '"', '\'', ')', ',', ';'])
+            .unwrap_or(after.len());
+        rest = &after[end..];
+    }
+    result.push_str(rest);
+    result
+}
+
 fn redact_secret_keyvals(line: &str) -> String {
     let lower = line.to_ascii_lowercase();
-    for marker in [
-        "authorization:",
-        "bearer ",
-        "token=",
-        "password=",
-        "secret=",
-        "api_key=",
-    ] {
-        if let Some(pos) = lower.find(marker) {
-            let prefix = &line[..pos + marker.len()];
+    for header_marker in ["authorization:", "bearer "] {
+        if let Some(pos) = lower.find(header_marker) {
+            let prefix = &line[..pos + header_marker.len()];
             return format!("{prefix}<REDACTED>");
         }
     }
-    line.to_string()
+
+    let mut s = line.to_string();
+    for key in [
+        "access_token=",
+        "refresh_token=",
+        "id_token=",
+        "api_key=",
+        "apikey=",
+        "token=",
+        "password=",
+        "passwd=",
+        "secret=",
+        "signature=",
+        "sig=",
+        "auth=",
+    ] {
+        s = redact_query_or_kv_param(&s, key);
+    }
+    s
+}
+
+fn redact_query_or_kv_param(line: &str, key_lower: &str) -> String {
+    let mut result = String::with_capacity(line.len());
+    let mut cursor = 0usize;
+    let lower = line.to_ascii_lowercase();
+    while let Some(rel) = lower[cursor..].find(key_lower) {
+        let start = cursor + rel;
+        let preceded_ok = start == 0
+            || matches!(
+                line.as_bytes()[start - 1],
+                b' ' | b'\t' | b'?' | b'&' | b';' | b',' | b'"' | b'\'' | b'('
+            );
+        let val_start = start + key_lower.len();
+        if !preceded_ok {
+            result.push_str(&line[cursor..val_start]);
+            cursor = val_start;
+            continue;
+        }
+        result.push_str(&line[cursor..val_start]);
+        result.push_str("<REDACTED>");
+        let after = &line[val_start..];
+        let end_rel = after
+            .find(['&', ' ', '\t', '"', '\'', ')', ',', ';', '#'])
+            .unwrap_or(after.len());
+        cursor = val_start + end_rel;
+    }
+    result.push_str(&line[cursor..]);
+    result
 }
 
 fn redact_tokens_and_network(line: &str) -> String {
@@ -1360,6 +2709,22 @@ mod tests {
     }
 
     #[test]
+    fn redacts_run_user_uid_and_url_query_tokens() {
+        let sample = concat!(
+            "Socket: /run/user/1000/bus and /run/user/1001/wayland-0\n",
+            "GET https://mirror.example.org/file.rpm?token=secretXYZ&arch=x86_64&api_key=abc123\n"
+        );
+        let clean = redact_log_text(sample);
+        assert!(clean.contains("/run/user/<REDACTED>/bus"));
+        assert!(clean.contains("/run/user/<REDACTED>/wayland-0"));
+        assert!(!clean.contains("1000"));
+        assert!(!clean.contains("1001"));
+        assert!(clean.contains("?token=<REDACTED>&arch=x86_64&api_key=<REDACTED>"));
+        assert!(!clean.contains("secretXYZ"));
+        assert!(!clean.contains("abc123"));
+    }
+
+    #[test]
     fn equivalent_cli_command_reflects_recommends_toggle() {
         let spec = TxPreviewSpec {
             title: "Install ripgrep".to_string(),
@@ -1429,6 +2794,32 @@ mod tests {
             bp_spec.equivalent_cli_command(true),
             "boreal blueprint apply /tmp/dev.yaml"
         );
+        // Recommends toggle must stay hidden for BlueprintApply even if flag is true
+        assert!(!bp_spec.shows_recommends_toggle());
+    }
+
+    #[test]
+    fn shell_quotes_spaces_and_special_chars_in_cli_commands() {
+        let bp_spec = TxPreviewSpec {
+            title: "Apply Blueprint".into(),
+            subtitle: String::new(),
+            action: TxActionKind::BlueprintApply {
+                blueprint_name: "Dev".into(),
+                file_hint: Some("/tmp/my workstation's.yaml".into()),
+                drift: BlueprintDrift::default(),
+            },
+            items: Vec::new(),
+            total_download_bytes: 0,
+            net_disk_delta_bytes: 0,
+            supports_recommends_toggle: false,
+            initial_include_recommends: true,
+            primary_button_label: "Apply".into(),
+            destructive: false,
+        };
+        assert_eq!(
+            bp_spec.equivalent_cli_command(true),
+            "boreal blueprint apply '/tmp/my workstation'\\''s.yaml'"
+        );
     }
 
     #[test]
@@ -1472,5 +2863,100 @@ mod tests {
             destructive: false,
         };
         assert_eq!(spec.section_counts(), (1, 1, 1));
+    }
+
+    #[test]
+    fn lane1_cli_command_targets_specific_filtered_flatpaks() {
+        let spec = TxPreviewSpec {
+            title: "Instant Updates".into(),
+            subtitle: String::new(),
+            action: TxActionKind::Lane1Updates {
+                items: vec![
+                    UpdateItem {
+                        canonical_id: "org.mozilla.firefox".into(),
+                        pkg_name: "org.mozilla.firefox".into(),
+                        arch: "x86_64".into(),
+                        source_kind: SourceKind::Flatpak,
+                        origin: "flathub".into(),
+                        scope: InstallScope::System,
+                        installed_evr: Some("130".into()),
+                        available_evr: "131".into(),
+                        download_bytes: 0,
+                        install_bytes: 0,
+                        is_security: false,
+                        advisory_ids: Vec::new(),
+                        requires_reboot_hint: false,
+                        provides_shared_libs: false,
+                        summary: String::new(),
+                    },
+                    UpdateItem {
+                        canonical_id: "org.gimp.GIMP".into(),
+                        pkg_name: "org.gimp.GIMP".into(),
+                        arch: "x86_64".into(),
+                        source_kind: SourceKind::Flatpak,
+                        origin: "flathub".into(),
+                        scope: InstallScope::User,
+                        installed_evr: Some("2.10".into()),
+                        available_evr: "3.0".into(),
+                        download_bytes: 0,
+                        install_bytes: 0,
+                        is_security: false,
+                        advisory_ids: Vec::new(),
+                        requires_reboot_hint: false,
+                        provides_shared_libs: false,
+                        summary: String::new(),
+                    },
+                ],
+            },
+            items: Vec::new(),
+            total_download_bytes: 0,
+            net_disk_delta_bytes: 0,
+            supports_recommends_toggle: true,
+            initial_include_recommends: true,
+            primary_button_label: "Update".into(),
+            destructive: false,
+        };
+        assert!(!spec.shows_recommends_toggle());
+        let cmd = spec.equivalent_cli_command(true);
+        assert!(cmd.contains("flatpak update --system -y --noninteractive org.mozilla.firefox"));
+        assert!(cmd.contains("flatpak update --user -y --noninteractive org.gimp.GIMP"));
+    }
+
+    #[test]
+    fn downgrade_risk_opt_in_triggers_for_undo_and_downgrade_diffs() {
+        let undo = TxPreviewSpec {
+            title: "Undo #42".into(),
+            subtitle: String::new(),
+            action: TxActionKind::RpmUndo {
+                history_id: 42,
+                allow_erasing: false,
+            },
+            items: Vec::new(),
+            total_download_bytes: 0,
+            net_disk_delta_bytes: 0,
+            supports_recommends_toggle: false,
+            initial_include_recommends: true,
+            primary_button_label: "Undo #42".into(),
+            destructive: true,
+        };
+        assert!(undo.downgrade_risk_notice().is_some());
+
+        let normal = TxPreviewSpec {
+            title: "Install ripgrep".into(),
+            subtitle: String::new(),
+            action: TxActionKind::RpmInstall {
+                targets: vec!["ripgrep".into()],
+                allow_replace: false,
+            },
+            items: Vec::new(),
+            total_download_bytes: 0,
+            net_disk_delta_bytes: 0,
+            supports_recommends_toggle: true,
+            initial_include_recommends: true,
+            primary_button_label: "Install".into(),
+            destructive: false,
+        };
+        assert!(normal.downgrade_risk_notice().is_none());
+        assert!(normal.shows_recommends_toggle());
     }
 }
