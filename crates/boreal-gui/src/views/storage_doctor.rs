@@ -195,10 +195,11 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
 
     // 1. Live Fedora Host Profile & OS Snapshot Safety
     let host_group = adw::PreferencesGroup::builder()
-        .title("Live Fedora Host Profile")
+        .title(gtk4::glib::markup_escape_text("Live Fedora Host Profile"))
         .build();
 
     let os_row = adw::ActionRow::builder()
+        .use_markup(false)
         .title(format!(
             "{} {} ({})",
             snap.host.os_name, snap.host.version_id, snap.host.arch
@@ -234,7 +235,7 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
     ));
     host_group.add(&os_row);
 
-    let backends_row = adw::ActionRow::builder()
+    let backends_row = adw::ActionRow::builder().use_markup(false)
         .title("Detected Package & Runtime Backends")
         .subtitle(format!(
             "dnf5daemon: {} · Flatpak: {} · fwupd: {} · bootc: {} · Homebrew: {} · Distrobox: {} · mise: {}",
@@ -286,6 +287,7 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
         ),
     };
     let snap_row = adw::ActionRow::builder()
+        .use_markup(false)
         .title(&snap_title)
         .subtitle(&snap_sub)
         .build();
@@ -293,6 +295,7 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
     host_group.add(&snap_row);
 
     let gpu_row = adw::ActionRow::builder()
+        .use_markup(false)
         .title("Hybrid GPU Wake-Prevention Policy")
         .subtitle(format!("{:?}", ctx.gpu_decision))
         .build();
@@ -301,8 +304,8 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
 
     // 2. Live Orphaned `~/.var/app` Residual Directories + `[Clean Selected]`
     let orphan_group = adw::PreferencesGroup::builder()
-        .title("Orphaned Flatpak Data (~/.var/app)")
-        .description("Residual user data directories belonging to Flatpak applications that are no longer installed.")
+        .title(gtk4::glib::markup_escape_text("Orphaned Flatpak Data (~/.var/app)"))
+        .description(gtk4::glib::markup_escape_text("Residual user data directories belonging to Flatpak applications that are no longer installed."))
         .build();
 
     let total_orphan_bytes: u64 = snap.orphans.iter().map(|o| o.bytes).sum();
@@ -310,6 +313,7 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
         Rc::new(RefCell::new(Vec::new()));
 
     let orphan_hdr_row = adw::ActionRow::builder()
+        .use_markup(false)
         .title(format!(
             "{} orphaned folder(s) found ({})",
             snap.orphans.len(),
@@ -336,6 +340,7 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
             orphan.app_id
         ))]);
         let row = adw::ActionRow::builder()
+            .use_markup(false)
             .title(&orphan.app_id)
             .subtitle(format!(
                 "{} · {} files · {}",
@@ -383,11 +388,12 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
 
     // 3. Cross-Scope Duplicate Flatpak Runtime Waste
     let rt_group = adw::PreferencesGroup::builder()
-        .title("Cross-Scope Duplicate Flatpak Runtimes")
-        .description("Runtimes installed in BOTH system (/var/lib/flatpak) and user (~/.local/share/flatpak) scopes.")
+        .title(gtk4::glib::markup_escape_text("Cross-Scope Duplicate Flatpak Runtimes"))
+        .description(gtk4::glib::markup_escape_text("Runtimes installed in BOTH system (/var/lib/flatpak) and user (~/.local/share/flatpak) scopes."))
         .build();
 
     let rt_hdr = adw::ActionRow::builder()
+        .use_markup(false)
         .title(format!(
             "{} duplicated runtime(s) · {} reclaimable",
             snap.dup_runtimes.duplicates.len(),
@@ -434,6 +440,7 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
 
     for dup in &snap.dup_runtimes.duplicates {
         let r = adw::ActionRow::builder()
+            .use_markup(false)
             .title(format!("{}//{}", dup.runtime_id, dup.branch))
             .subtitle(format!(
                 "System: {} · User: {}",
@@ -452,10 +459,11 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
 
     // 4. System Doctor Diagnostics (GPG Keyring, `/system-update`, DNF5 Locks, Needs-Restarting)
     let doc_group = adw::PreferencesGroup::builder()
-        .title("System Doctor Diagnostics")
+        .title(gtk4::glib::markup_escape_text("System Doctor Diagnostics"))
         .build();
 
     let gpg_row = adw::ActionRow::builder()
+        .use_markup(false)
         .title("Fedora RPM GPG Keyring Health")
         .subtitle(format!(
             "{} keys in {} · {} local keys in {}",
@@ -506,6 +514,7 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
         ),
     };
     let su_row = adw::ActionRow::builder()
+        .use_markup(false)
         .title("/system-update Symlink Check")
         .subtitle(&su_sub)
         .build();
@@ -529,6 +538,7 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
             .join("; ")
     };
     let lock_row = adw::ActionRow::builder()
+        .use_markup(false)
         .title("DNF5 / RPM Transaction Locks (fcntl F_GETLK)")
         .subtitle(&lock_sub)
         .build();
@@ -549,6 +559,7 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
 
     if let Some(ref nr) = snap.needs_restarting {
         let nr_row = adw::ActionRow::builder()
+            .use_markup(false)
             .title("Pending Reboot Check (dnf5 needs-restarting)")
             .subtitle(if nr.reboot_required {
                 format!(
@@ -578,13 +589,13 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
 
     // 5. Reversible Desktop Coexistence Handoff (GNOME Software 51 & KDE Discover 6.8)
     let coex_group = adw::PreferencesGroup::builder()
-        .title("Desktop Store Coexistence Handoff (100% Reversible)")
-        .description("Strictly user-scoped (~/.config) — zero /etc mutation. Original values are backed up in state.db::coexistence_backup.")
+        .title(gtk4::glib::markup_escape_text("Desktop Store Coexistence Handoff (100% Reversible)"))
+        .description(gtk4::glib::markup_escape_text("Strictly user-scoped (~/.config) — zero /etc mutation. Original values are backed up in state.db::coexistence_backup."))
         .build();
 
     let guard = Rc::new(Cell::new(false));
 
-    let sw_gnome = adw::SwitchRow::builder()
+    let sw_gnome = adw::SwitchRow::builder().use_markup(false)
         .title("GNOME Software 51 User Handoff")
         .subtitle(format!(
             "User-masks gnome-software.service & disables duplicate GNOME Overview search hits (unit installed: {})",
@@ -627,7 +638,7 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
     }
     coex_group.add(&sw_gnome);
 
-    let sw_kde = adw::SwitchRow::builder()
+    let sw_kde = adw::SwitchRow::builder().use_markup(false)
         .title("KDE Discover 6.8 & KRunner Handoff")
         .subtitle(format!(
             "Hides user Discover update notifier & disables duplicate krunner_appstream hits (notifier installed: {})",
@@ -676,8 +687,8 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
 
     // 6. Actionable "Fix-It" Recovery Workflows (All 6 Reconciled Fedora Workflows)
     let fixit_group = adw::PreferencesGroup::builder()
-        .title("Actionable Fix-It Recovery Workflows (Fedora-Legal)")
-        .description("Guided 1-click recovery dialogs for conflicts, disk space, GPG keys, media codecs, blurry Electron Wayland apps, and 404 COPR repos.")
+        .title(gtk4::glib::markup_escape_text("Actionable Fix-It Recovery Workflows (Fedora-Legal)"))
+        .description(gtk4::glib::markup_escape_text("Guided 1-click recovery dialogs for conflicts, disk space, GPG keys, media codecs, blurry Electron Wayland apps, and 404 COPR repos."))
         .build();
 
     let copr_repos: Vec<String> = Dnf5Backend::scan_repo_files()
@@ -731,6 +742,7 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
 
     for (title, sub, scenario) in quick_rows {
         let row = adw::ActionRow::builder()
+            .use_markup(false)
             .title(title)
             .subtitle(sub)
             .activatable(true)
@@ -744,6 +756,7 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
     }
 
     let hub_row = adw::ActionRow::builder()
+        .use_markup(false)
         .title("Open All 6 Fix-It Recovery Workflows…")
         .subtitle("Includes Untrusted Repository GPG Key Inspector and guided recovery hub.")
         .activatable(true)

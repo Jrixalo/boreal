@@ -333,7 +333,9 @@ pub fn open_fixit_hub_dialog(ctx: &Rc<AppContext>) {
     );
 
     let group = adw::PreferencesGroup::builder()
-        .title("Reconciled Fedora Recovery Workflows")
+        .title(gtk4::glib::markup_escape_text(
+            "Reconciled Fedora Recovery Workflows",
+        ))
         .build();
 
     let copr_repos: Vec<String> = Dnf5Backend::scan_repo_files()
@@ -411,6 +413,7 @@ pub fn open_fixit_hub_dialog(ctx: &Rc<AppContext>) {
 
     for (title, sub, icon, scenario) in workflows {
         let row = adw::ActionRow::builder()
+            .use_markup(false)
             .title(title)
             .subtitle(sub)
             .activatable(true)
@@ -479,21 +482,26 @@ fn build_dnf_conflict_ui(
         .text(targets.join(" "))
         .build();
     let input_group = adw::PreferencesGroup::builder()
-        .title("Generic Secondary Dry-Run Solver")
-        .description(
+        .title(gtk4::glib::markup_escape_text(
+            "Generic Secondary Dry-Run Solver",
+        ))
+        .description(gtk4::glib::markup_escape_text(
             "Tests `allow_erasing=true` in a read-only DNF5 session without modifying your system.",
-        )
+        ))
         .build();
     input_group.add(&pkg_entry);
     body.append(&input_group);
 
     if !problems.is_empty() {
         let prob_group = adw::PreferencesGroup::builder()
-            .title("Reported Solver Diagnostics")
+            .title(gtk4::glib::markup_escape_text(
+                "Reported Solver Diagnostics",
+            ))
             .build();
         for p in problems.iter().take(10) {
             prob_group.add(
                 &adw::ActionRow::builder()
+                    .use_markup(false)
                     .title(p)
                     .css_classes(["caption"])
                     .build(),
@@ -712,18 +720,18 @@ fn build_low_disk_space_ui(
                     fb.remove(&ch);
                 }
                 let g = adw::PreferencesGroup::builder()
-                    .title("Reclaimable Space Analysis")
+                    .title(gtk4::glib::markup_escape_text("Reclaimable Space Analysis"))
                     .build();
                 if let Some(df) = df_line {
                     g.add(
-                        &adw::ActionRow::builder()
+                        &adw::ActionRow::builder().use_markup(false)
                             .title("Filesystem Free Space")
                             .subtitle(&df)
                             .build(),
                     );
                 }
                 g.add(
-                    &adw::ActionRow::builder()
+                    &adw::ActionRow::builder().use_markup(false)
                         .title("Orphaned ~/.var/app Data")
                         .subtitle(format!(
                             "{orphan_count} uninstalled app folder(s) · {}",
@@ -736,7 +744,7 @@ fn build_low_disk_space_ui(
                     .map(|r| (r.duplicates.len(), r.total_wasted_bytes))
                     .unwrap_or((0, 0));
                 g.add(
-                    &adw::ActionRow::builder()
+                    &adw::ActionRow::builder().use_markup(false)
                         .title("Duplicate / Unused Flatpak Runtimes")
                         .subtitle(format!(
                             "{} cross-scope duplicate(s) · {} reclaimable",
@@ -758,7 +766,7 @@ fn build_low_disk_space_ui(
                     )
                 };
                 g.add(
-                    &adw::ActionRow::builder()
+                    &adw::ActionRow::builder().use_markup(false)
                         .title("Installed Kernels (/boot)")
                         .subtitle(&kernel_sub)
                         .build(),
@@ -903,30 +911,36 @@ fn build_untrusted_gpg_ui(
     };
 
     let group = adw::PreferencesGroup::builder()
-        .title("OpenPGP Key Inspection")
-        .description("Boreal fails closed unless you explicitly approve this key.")
+        .title(gtk4::glib::markup_escape_text("OpenPGP Key Inspection"))
+        .description(gtk4::glib::markup_escape_text(
+            "Boreal fails closed unless you explicitly approve this key.",
+        ))
         .build();
 
     group.add(
         &adw::ActionRow::builder()
+            .use_markup(false)
             .title("Key ID")
             .subtitle(&request.key_id)
             .build(),
     );
     group.add(
         &adw::ActionRow::builder()
+            .use_markup(false)
             .title("User ID (UID)")
             .subtitle(&uids)
             .build(),
     );
     group.add(
         &adw::ActionRow::builder()
+            .use_markup(false)
             .title("Key Source URL")
             .subtitle(&request.key_url)
             .build(),
     );
     group.add(
         &adw::ActionRow::builder()
+            .use_markup(false)
             .title("Creation Timestamp")
             .subtitle(&ts_label)
             .build(),
@@ -1045,11 +1059,11 @@ fn build_media_codecs_ui(ctx: &Rc<AppContext>, body: &gtk4::Box, context_note: O
         .is_some_and(|r| r.enabled);
 
     let group = adw::PreferencesGroup::builder()
-        .title("Official Fedora Media & Third-Party Sources")
-        .description("Flatpak applications from Flathub ship sandboxed FFmpeg/VA-API runtime extensions automatically.")
+        .title(gtk4::glib::markup_escape_text("Official Fedora Media & Third-Party Sources"))
+        .description(gtk4::glib::markup_escape_text("Flatpak applications from Flathub ship sandboxed FFmpeg/VA-API runtime extensions automatically."))
         .build();
 
-    let h264_row = adw::ActionRow::builder()
+    let h264_row = adw::ActionRow::builder().use_markup(false)
         .title("Cisco OpenH264 Repository (`fedora-cisco-openh264`)")
         .subtitle("Provides Fedora-approved H.264 video decode/encode binaries distributed directly by Cisco.")
         .build();
@@ -1075,7 +1089,7 @@ fn build_media_codecs_ui(ctx: &Rc<AppContext>, body: &gtk4::Box, context_note: O
     h264_row.add_suffix(&enable_h264_btn);
     group.add(&h264_row);
 
-    let tp_row = adw::ActionRow::builder()
+    let tp_row = adw::ActionRow::builder().use_markup(false)
         .title("Fedora Third-Party Repositories (`fedora-third-party`)")
         .subtitle("Official Fedora Workstation mechanism to enable curated vendor repositories (Flathub, NVIDIA driver, Steam, PyCharm).")
         .build();
@@ -1231,15 +1245,15 @@ fn build_blurry_electron_ui(
         .text(&app_id)
         .build();
 
-    let hardened_switch = adw::SwitchRow::builder()
+    let hardened_switch = adw::SwitchRow::builder().use_markup(false)
         .title("Hardened Wayland-Only (!x11)")
         .subtitle("Explicit opt-in: removes `x11` and `fallback-x11` sockets and sets `ELECTRON_OZONE_PLATFORM_HINT=wayland`. Legacy Electron apps may fail to start.")
         .active(false)
         .build();
 
     let group = adw::PreferencesGroup::builder()
-        .title("Wayland Override Configuration")
-        .description("Writes atomically via `FlatpakBackend::set_user_override` to `~/.local/share/flatpak/overrides/<app-id>`.")
+        .title(gtk4::glib::markup_escape_text("Wayland Override Configuration"))
+        .description(gtk4::glib::markup_escape_text("Writes atomically via `FlatpakBackend::set_user_override` to `~/.local/share/flatpak/overrides/<app-id>`."))
         .build();
     group.add(&app_entry);
     group.add(&hardened_switch);
@@ -1251,10 +1265,13 @@ fn build_blurry_electron_ui(
         && !refs.is_empty()
     {
         let pick_group = adw::PreferencesGroup::builder()
-            .title("Installed Flatpaks (Click to Fill App ID)")
+            .title(gtk4::glib::markup_escape_text(
+                "Installed Flatpaks (Click to Fill App ID)",
+            ))
             .build();
         for r in refs.into_iter().take(10) {
             let row = adw::ActionRow::builder()
+                .use_markup(false)
                 .title(&r.app_id)
                 .subtitle(format!("{} ({})", r.origin, r.scope.as_str()))
                 .activatable(true)
@@ -1378,13 +1395,14 @@ fn build_broken_copr_ui(
         .build();
 
     let group = adw::PreferencesGroup::builder()
-        .title("Detected COPR Repositories")
-        .description("Disabling a stale COPR repository unblocks Fedora system updates immediately without removing installed packages.")
+        .title(gtk4::glib::markup_escape_text("Detected COPR Repositories"))
+        .description(gtk4::glib::markup_escape_text("Disabling a stale COPR repository unblocks Fedora system updates immediately without removing installed packages."))
         .build();
     group.add(&repo_entry);
 
     for repo_id in &repo_ids {
         let row = adw::ActionRow::builder()
+            .use_markup(false)
             .title(repo_id)
             .subtitle("Click to select for temporary disable")
             .activatable(true)

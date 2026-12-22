@@ -380,7 +380,7 @@ pub fn build_main_window(
             .tag(NavPage::Explore.as_id())
             .child(&explore_widget)
             .build();
-        ctx.nav_view.add(&explore_page);
+        ctx.nav_view.replace(&[explore_page]);
     }
 
     // Wire sidebar list selection

@@ -1195,6 +1195,7 @@ impl AppContext {
             } else {
                 for job in model.jobs.iter().take(12) {
                     let row = adw::ActionRow::builder()
+                        .use_markup(false)
                         .title(&job.title)
                         .subtitle(format!("{} · {}", job.backend, job.phase))
                         .build();

@@ -608,10 +608,11 @@ fn open_trust_pillar_dialog(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>, pil
     match pillar_idx {
         0 => {
             let group = adw::PreferencesGroup::builder()
-                .title(a.provenance.label())
-                .description(&a.provenance_reason)
+                .title(gtk4::glib::markup_escape_text(a.provenance.label()))
+                .description(gtk4::glib::markup_escape_text(&a.provenance_reason))
                 .build();
             let row_lic = adw::ActionRow::builder()
+                .use_markup(false)
                 .title("SPDX License")
                 .subtitle(bundle.app.license_spdx.as_deref().unwrap_or("Not declared"))
                 .build();
@@ -626,7 +627,7 @@ fn open_trust_pillar_dialog(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>, pil
             ));
             group.add(&row_lic);
 
-            let row_scripts = adw::ActionRow::builder()
+            let row_scripts = adw::ActionRow::builder().use_markup(false)
                 .title("Install-Time Privilege")
                 .subtitle(if a.has_root_install_scripts {
                     "Root RPM install scripts may execute during installation (inspectable before commit)."
@@ -639,13 +640,13 @@ fn open_trust_pillar_dialog(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>, pil
         }
         1 => {
             let g_conf = adw::PreferencesGroup::builder()
-                .title(a.confinement.label())
-                .description("Boreal strictly enforces the Anti-Paradox Law: unsandboxed host packages never outrank sandboxed Flatpaks.")
+                .title(gtk4::glib::markup_escape_text(a.confinement.label()))
+                .description(gtk4::glib::markup_escape_text("Boreal strictly enforces the Anti-Paradox Law: unsandboxed host packages never outrank sandboxed Flatpaks."))
                 .build();
 
             if a.portals.is_empty() {
                 g_conf.add(
-                    &adw::ActionRow::builder()
+                    &adw::ActionRow::builder().use_markup(false)
                         .title("Dynamic Portals (Zero Standing Privilege)")
                         .subtitle("File Chooser, Screen Cast, Camera, and Notifications prompt interactively via xdg-desktop-portal.")
                         .build(),
@@ -654,6 +655,7 @@ fn open_trust_pillar_dialog(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>, pil
                 for p in &a.portals {
                     g_conf.add(
                         &adw::ActionRow::builder()
+                            .use_markup(false)
                             .title(format!("Portal: {p}"))
                             .subtitle("Prompted dynamically per action (zero standing privilege)")
                             .build(),
@@ -663,11 +665,14 @@ fn open_trust_pillar_dialog(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>, pil
             body.append(&g_conf);
 
             let g_holes = adw::PreferencesGroup::builder()
-                .title("Static Sandbox Holes / Host Access")
+                .title(gtk4::glib::markup_escape_text(
+                    "Static Sandbox Holes / Host Access",
+                ))
                 .build();
             if a.confinement_holes.is_empty() {
                 g_holes.add(
                     &adw::ActionRow::builder()
+                        .use_markup(false)
                         .title("No Static Sandbox Holes Detected")
                         .subtitle("Strict portal-only confinement.")
                         .build(),
@@ -676,6 +681,7 @@ fn open_trust_pillar_dialog(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>, pil
                 for hole in &a.confinement_holes {
                     g_holes.add(
                         &adw::ActionRow::builder()
+                            .use_markup(false)
                             .title(hole)
                             .subtitle("Static standing capability")
                             .build(),
@@ -686,12 +692,13 @@ fn open_trust_pillar_dialog(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>, pil
         }
         2 => {
             let g = adw::PreferencesGroup::builder()
-                .title("Detected Anti-Features & Maintenance Health")
-                .description("Category A checks are 100% machine-verified from SPDX, DNF5 advisories, and Flatpak EOL metadata.")
+                .title(gtk4::glib::markup_escape_text("Detected Anti-Features & Maintenance Health"))
+                .description(gtk4::glib::markup_escape_text("Category A checks are 100% machine-verified from SPDX, DNF5 advisories, and Flatpak EOL metadata."))
                 .build();
             if a.anti_features.is_empty() {
                 g.add(
                     &adw::ActionRow::builder()
+                        .use_markup(false)
                         .title("No Anti-Features Detected")
                         .subtitle("Active runtime, zero known unpatched CVEs in catalog.")
                         .build(),
@@ -699,6 +706,7 @@ fn open_trust_pillar_dialog(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>, pil
             } else {
                 for af in &a.anti_features {
                     let row = adw::ActionRow::builder()
+                        .use_markup(false)
                         .title(&af.code)
                         .subtitle(&af.detail)
                         .build();
@@ -715,24 +723,26 @@ fn open_trust_pillar_dialog(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>, pil
         }
         _ => {
             let g = adw::PreferencesGroup::builder()
-                .title(a.wayland_fit.label())
-                .description(
+                .title(gtk4::glib::markup_escape_text(a.wayland_fit.label()))
+                .description(gtk4::glib::markup_escape_text(
                     "Local Wayland display, fractional scaling, and GPU media fit assessment.",
-                )
+                ))
                 .build();
             g.add(
                 &adw::ActionRow::builder()
+                    .use_markup(false)
                     .title("Display Protocol")
                     .subtitle(a.wayland_fit.label())
                     .build(),
             );
             g.add(
                 &adw::ActionRow::builder()
+                    .use_markup(false)
                     .title("Hybrid GPU Policy")
                     .subtitle(format!("{:?}", ctx.gpu_decision))
                     .build(),
             );
-            let electron_row = adw::ActionRow::builder()
+            let electron_row = adw::ActionRow::builder().use_markup(false)
                 .title("Blurry Electron / Chromium Window on Scaled Wayland?")
                 .subtitle("Apply safe `ELECTRON_OZONE_PLATFORM_HINT=auto` + `sockets=wayland;fallback-x11;` override.")
                 .build();
@@ -763,6 +773,7 @@ fn open_trust_pillar_dialog(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>, pil
             g.add(&electron_row);
 
             let codec_row = adw::ActionRow::builder()
+                .use_markup(false)
                 .title("Fedora Media Codecs & Third-Party Repos")
                 .subtitle(
                     "Enable official Cisco OpenH264 or configure fedora-third-party repositories.",
@@ -810,7 +821,7 @@ fn open_source_comparison_dialog(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>
     body.append(&intro);
 
     let group = adw::PreferencesGroup::builder()
-        .title("Available Sources")
+        .title(gtk4::glib::markup_escape_text("Available Sources"))
         .build();
 
     let installed_fp = bundle
@@ -821,7 +832,7 @@ fn open_source_comparison_dialog(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>
 
     if bundle.packages.is_empty() {
         group.add(
-            &adw::ActionRow::builder()
+            &adw::ActionRow::builder().use_markup(false)
                 .title("No source records indexed yet")
                 .subtitle("Run boreal-sync to compare Fedora RPM, Fedora OCI Flatpak, and Flathub side-by-side.")
                 .build(),
@@ -859,6 +870,7 @@ fn open_source_comparison_dialog(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>
             };
 
             let row = adw::ActionRow::builder()
+                .use_markup(false)
                 .title(format!(
                     "{} ({} · {})",
                     pkg.origin,
@@ -1071,10 +1083,11 @@ fn build_tab_overview(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::
     // Quick Lifecycle Actions (Launch, dGPU Launch, Open Config Folder)
     if bundle.is_installed {
         let actions_group = adw::PreferencesGroup::builder()
-            .title("App Lifecycle Actions")
+            .title(gtk4::glib::markup_escape_text("App Lifecycle Actions"))
             .build();
 
         let row_launch = adw::ActionRow::builder()
+            .use_markup(false)
             .title("Launch Application")
             .subtitle("Start using default desktop graphics or discrete GPU via switcherooctl")
             .build();
@@ -1103,6 +1116,7 @@ fn build_tab_overview(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::
 
         let cfg_dir = app_config_dir(&bundle.app.canonical_id, bundle.primary_pkg.as_ref());
         let row_cfg = adw::ActionRow::builder()
+            .use_markup(false)
             .title("Open Configuration & Data Folder")
             .subtitle(cfg_dir.display().to_string())
             .build();
@@ -1124,7 +1138,9 @@ fn build_tab_overview(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::
     }
 
     // Description & Runtime Info
-    let about_group = adw::PreferencesGroup::builder().title("About").build();
+    let about_group = adw::PreferencesGroup::builder()
+        .title(gtk4::glib::markup_escape_text("About"))
+        .build();
     let desc = bundle
         .app
         .description_md
@@ -1149,6 +1165,7 @@ fn build_tab_overview(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::
     if let Some(ref pkg) = bundle.primary_pkg {
         if let Some(ref rt) = pkg.flatpak_runtime {
             let row_rt = adw::ActionRow::builder()
+                .use_markup(false)
                 .title("Flatpak Runtime")
                 .subtitle(rt)
                 .build();
@@ -1162,6 +1179,7 @@ fn build_tab_overview(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::
         if let Some(ref url) = bundle.app.homepage_url {
             about_group.add(
                 &adw::ActionRow::builder()
+                    .use_markup(false)
                     .title("Homepage")
                     .subtitle(url)
                     .build(),
@@ -1178,11 +1196,14 @@ fn build_tab_overview(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::
     });
     if !bundle.binaries.is_empty() || cli_match.is_some() {
         let cli_group = adw::PreferencesGroup::builder()
-            .title("Command-Line Binaries & Examples")
+            .title(gtk4::glib::markup_escape_text(
+                "Command-Line Binaries & Examples",
+            ))
             .build();
         for bin in bundle.binaries.iter().take(12) {
             cli_group.add(
                 &adw::ActionRow::builder()
+                    .use_markup(false)
                     .title(&bin.bin_name)
                     .subtitle(&bin.full_path)
                     .build(),
@@ -1192,6 +1213,7 @@ fn build_tab_overview(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::
             && let Some(ref ex) = entry.example
         {
             let ex_row = adw::ActionRow::builder()
+                .use_markup(false)
                 .title("Example Command")
                 .subtitle(ex)
                 .build();
@@ -1228,12 +1250,12 @@ fn build_tab_permissions(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk
 
     if !is_flatpak {
         let host_group = adw::PreferencesGroup::builder()
-            .title("Unsandboxed Host Package")
-            .description(
+            .title(gtk4::glib::markup_escape_text("Unsandboxed Host Package"))
+            .description(gtk4::glib::markup_escape_text(
                 "This package runs directly on the host without a Flatpak bubblewrap sandbox.",
-            )
+            ))
             .build();
-        let row = adw::ActionRow::builder()
+        let row = adw::ActionRow::builder().use_markup(false)
             .title("Full User-Space Host Access")
             .subtitle("Has direct access to your home directory, network, session D-Bus, and host devices. Install the verified Flathub build from Compare Sources for strict portal confinement.")
             .build();
@@ -1245,8 +1267,8 @@ fn build_tab_permissions(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk
 
     // Section A: Dynamic Portals (zero standing privilege)
     let portals_group = adw::PreferencesGroup::builder()
-        .title("Dynamic Portals (Zero Standing Privilege)")
-        .description("Granted on-demand per user prompt via xdg-desktop-portal — never standing sandbox holes.")
+        .title(gtk4::glib::markup_escape_text("Dynamic Portals (Zero Standing Privilege)"))
+        .description(gtk4::glib::markup_escape_text("Granted on-demand per user prompt via xdg-desktop-portal — never standing sandbox holes."))
         .build();
     for (title, sub) in [
         (
@@ -1262,7 +1284,11 @@ fn build_tab_permissions(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk
             "Controlled desktop notifications and background activity",
         ),
     ] {
-        let row = adw::ActionRow::builder().title(title).subtitle(sub).build();
+        let row = adw::ActionRow::builder()
+            .use_markup(false)
+            .title(title)
+            .subtitle(sub)
+            .build();
         row.add_suffix(&build_pill("Portal", "pill-safe", None));
         portals_group.add(&row);
     }
@@ -1279,8 +1305,8 @@ fn build_tab_permissions(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk
     let eff_res = fp.get_effective_permissions(&app_id);
 
     let static_group = adw::PreferencesGroup::builder()
-        .title("Static Sandbox Overrides (Flatseal Parity)")
-        .description("Changes write atomically to ~/.local/share/flatpak/overrides/<app-id> and apply on next app launch.")
+        .title(gtk4::glib::markup_escape_text("Static Sandbox Overrides (Flatseal Parity)"))
+        .description(gtk4::glib::markup_escape_text("Changes write atomically to ~/.local/share/flatpak/overrides/<app-id> and apply on next app launch."))
         .build();
 
     let (init_home, init_net, init_dri, init_wayland, init_x11, can_edit, raw_summary) =
@@ -1408,6 +1434,7 @@ fn build_tab_permissions(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk
 
     // `[Reset to Defaults]` button
     let reset_row = adw::ActionRow::builder()
+        .use_markup(false)
         .title("Reset User Overrides")
         .subtitle("Remove ~/.local/share/flatpak/overrides/<app-id> and restore manifest defaults")
         .build();
@@ -1460,7 +1487,7 @@ fn build_tab_permissions(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk
     static_group.add(&reset_row);
 
     // 1-click Blurry Electron Wayland Scaling Fix-It shortcut right in Permissions
-    let wayland_fix_row = adw::ActionRow::builder()
+    let wayland_fix_row = adw::ActionRow::builder().use_markup(false)
         .title("Blurry Electron App on Scaled Wayland?")
         .subtitle("Apply `ELECTRON_OZONE_PLATFORM_HINT=auto` + `sockets=wayland;fallback-x11;` (or hardened `!x11`).")
         .build();
@@ -1489,6 +1516,7 @@ fn build_tab_permissions(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk
 
     if ctx.is_power_mode() {
         let raw_exp = adw::ExpanderRow::builder()
+            .use_markup(false)
             .title("Raw Effective Flatpak Context (Power Mode)")
             .build();
         let lbl = gtk4::Label::builder()
@@ -1513,6 +1541,7 @@ fn build_tab_permissions(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk
 
 fn make_perm_switch(title: &str, subtitle: &str, active: bool, sensitive: bool) -> adw::SwitchRow {
     let row = adw::SwitchRow::builder()
+        .use_markup(false)
         .title(title)
         .subtitle(subtitle)
         .active(active)
@@ -1639,11 +1668,12 @@ fn build_tab_storage(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::B
 
     // CoW Snapshots Group
     let snap_group = adw::PreferencesGroup::builder()
-        .title("App Data Snapshots (Btrfs CoW / tar.zst)")
-        .description("Instant reflink snapshot of ~/.var/app/<id> and Flatpak overrides before major changes.")
+        .title(gtk4::glib::markup_escape_text("App Data Snapshots (Btrfs CoW / tar.zst)"))
+        .description(gtk4::glib::markup_escape_text("Instant reflink snapshot of ~/.var/app/<id> and Flatpak overrides before major changes."))
         .build();
 
     let take_row = adw::ActionRow::builder()
+        .use_markup(false)
         .title("Take CoW Snapshot Now")
         .subtitle(format!("Directory: {}", var_app_dir.display()))
         .build();
@@ -1688,6 +1718,7 @@ fn build_tab_storage(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::B
                         boreal_backends::SnapshotStorageMode::TarZst => "tar.zst",
                     };
                     let row = adw::ActionRow::builder()
+                        .use_markup(false)
                         .title(format!(
                             "{} ({mode_txt})",
                             format_timestamp_short(snap.created_at)
@@ -1747,9 +1778,12 @@ fn build_tab_storage(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::B
 
     // Clean Uninstall ("Zap")
     let zap_group = adw::PreferencesGroup::builder()
-        .title("Danger Zone — Clean Uninstall (\"Zap\")")
+        .title(gtk4::glib::markup_escape_text(
+            "Danger Zone — Clean Uninstall (\"Zap\")",
+        ))
         .build();
     let zap_row = adw::ActionRow::builder()
+        .use_markup(false)
         .title("Clean Uninstall & Residual Data Control")
         .subtitle(
             "Choose explicitly whether to remove the binary, cache, and personal ~/.var/app data.",
@@ -1904,7 +1938,9 @@ fn build_tab_versions(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::
         .build();
 
     let group = adw::PreferencesGroup::builder()
-        .title("Installed Version, Channel & Pinning")
+        .title(gtk4::glib::markup_escape_text(
+            "Installed Version, Channel & Pinning",
+        ))
         .build();
 
     let evr = bundle
@@ -1925,6 +1961,7 @@ fn build_tab_versions(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::
         .unwrap_or("stable");
 
     let row_ver = adw::ActionRow::builder()
+        .use_markup(false)
         .title("Current Version / Commit")
         .subtitle(format!("{evr} · Channel/Branch: {branch}"))
         .build();
@@ -1991,10 +2028,11 @@ fn build_tab_versions(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::
         .filter(|p| p.source_kind == SourceKind::Flatpak)
     {
         let hist_group = adw::PreferencesGroup::builder()
-            .title("OSTree Commit History & Rollback")
-            .description("Rollback automatically applies a Flatpak auto-mask so updates won't silently overwrite your pinned commit.")
+            .title(gtk4::glib::markup_escape_text("OSTree Commit History & Rollback"))
+            .description(gtk4::glib::markup_escape_text("Rollback automatically applies a Flatpak auto-mask so updates won't silently overwrite your pinned commit."))
             .build();
         let load_row = adw::ActionRow::builder()
+            .use_markup(false)
             .title("Fetch Remote Commit Log")
             .subtitle(format!("Remote: {} · Ref: {}", pkg.origin, pkg.pkg_name))
             .build();
@@ -2051,7 +2089,7 @@ fn build_tab_versions(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::
                             let g = adw::PreferencesGroup::new();
                             for c in commits.into_iter().take(8) {
                                 let short: String = c.commit.chars().take(12).collect();
-                                let r = adw::ActionRow::builder()
+                                let r = adw::ActionRow::builder().use_markup(false)
                                     .title(if c.subject.is_empty() {
                                         format!("Commit {short}")
                                     } else {
@@ -2141,8 +2179,12 @@ fn build_tab_addons(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::Bo
         .build();
 
     let group = adw::PreferencesGroup::builder()
-        .title("Extensions, Codecs & Plugins")
-        .description("Matching Flatpak extensions and optional add-ons discovered in your catalog.")
+        .title(gtk4::glib::markup_escape_text(
+            "Extensions, Codecs & Plugins",
+        ))
+        .description(gtk4::glib::markup_escape_text(
+            "Matching Flatpak extensions and optional add-ons discovered in your catalog.",
+        ))
         .build();
 
     let mut found = 0usize;
@@ -2161,6 +2203,7 @@ fn build_tab_addons(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::Bo
                         || hit.canonical_id.starts_with(&prefix))
                 {
                     let row = adw::ActionRow::builder()
+                        .use_markup(false)
                         .title(&hit.display_name)
                         .subtitle(&hit.summary)
                         .build();
@@ -2186,7 +2229,7 @@ fn build_tab_addons(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::Bo
 
     if found == 0 {
         group.add(
-            &adw::ActionRow::builder()
+            &adw::ActionRow::builder().use_markup(false)
                 .title("No Separate Add-ons Found")
                 .subtitle("Shared Flatpak VA-API / OpenH264 runtime extensions are automatically managed alongside your runtime.")
                 .build(),

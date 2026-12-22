@@ -369,7 +369,7 @@ pub fn open_tx_dialog(ctx: &Rc<AppContext>, spec: TxPreviewSpec) {
     // 2. Optional `[Include Recommends]` Switch (`install_weak_deps`)
     let recommends_switch = if spec.supports_recommends_toggle {
         let g = adw::PreferencesGroup::new();
-        let sw = adw::SwitchRow::builder()
+        let sw = adw::SwitchRow::builder().use_markup(false)
             .title("Include Recommends (install_weak_deps)")
             .subtitle("Maps to DNF5's allowlisted `install_weak_deps` config key. Disable for minimal installs.")
             .active(spec.initial_include_recommends)
@@ -472,6 +472,7 @@ pub fn open_tx_dialog(ctx: &Rc<AppContext>, spec: TxPreviewSpec) {
                 let g = adw::PreferencesGroup::new();
                 g.add(
                     &adw::ActionRow::builder()
+                        .use_markup(false)
                         .title("No package deltas queued")
                         .subtitle(
                             "Click the action button below to verify or run against live backends.",
@@ -493,10 +494,14 @@ pub fn open_tx_dialog(ctx: &Rc<AppContext>, spec: TxPreviewSpec) {
                     continue;
                 }
                 let g = adw::PreferencesGroup::builder()
-                    .title(format!("{title} ({})", group_items.len()))
+                    .title(gtk4::glib::markup_escape_text(&format!(
+                        "{title} ({})",
+                        group_items.len()
+                    )))
                     .build();
                 for item in group_items.iter().take(40) {
                     let row = adw::ActionRow::builder()
+                        .use_markup(false)
                         .title(format!("{} {}", sec.symbol(), item.name))
                         .subtitle(&item.detail)
                         .build();
@@ -519,6 +524,7 @@ pub fn open_tx_dialog(ctx: &Rc<AppContext>, spec: TxPreviewSpec) {
                 if group_items.len() > 40 {
                     g.add(
                         &adw::ActionRow::builder()
+                            .use_markup(false)
                             .title(format!("… and {} more item(s)", group_items.len() - 40))
                             .build(),
                     );

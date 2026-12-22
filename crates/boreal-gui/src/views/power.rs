@@ -124,10 +124,13 @@ pub fn build_cli_dev_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
                 };
                 if !envs.is_empty() {
                     let g = adw::PreferencesGroup::builder()
-                        .title("Detected Local Dev Environments")
+                        .title(gtk4::glib::markup_escape_text(
+                            "Detected Local Dev Environments",
+                        ))
                         .build();
                     for e in envs {
                         let r = adw::ActionRow::builder()
+                            .use_markup(false)
                             .title(format!("{} ({})", e.name, e.kind))
                             .subtitle(format!("{} · {}", e.status, e.image_or_path))
                             .build();
@@ -177,10 +180,10 @@ pub fn build_cli_dev_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
                 .collect();
 
             let g = adw::PreferencesGroup::builder()
-                .title(format!(
+                .title(gtk4::glib::markup_escape_text(&format!(
                     "Curated CLI & TUI Tools ({})",
                     curated_matches.len()
-                ))
+                )))
                 .build();
 
             for entry in curated_matches {
@@ -194,6 +197,7 @@ pub fn build_cli_dev_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
                     sub.push_str(&format!(" · brew: {brew}"));
                 }
                 let row = adw::ActionRow::builder()
+                    .use_markup(false)
                     .title(&entry.name)
                     .subtitle(&sub)
                     .activatable(true)
@@ -247,7 +251,10 @@ pub fn build_cli_dev_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
                         return;
                     }
                     let cg = adw::PreferencesGroup::builder()
-                        .title(format!("Catalog /usr/bin/* Matches ({})", hits.len()))
+                        .title(gtk4::glib::markup_escape_text(&format!(
+                            "Catalog /usr/bin/* Matches ({})",
+                            hits.len()
+                        )))
                         .build();
                     for h in hits {
                         let sub = match &h.matched_binary {
@@ -255,6 +262,7 @@ pub fn build_cli_dev_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
                             None => h.summary.clone(),
                         };
                         let r = adw::ActionRow::builder()
+                            .use_markup(false)
                             .title(&h.display_name)
                             .subtitle(&sub)
                             .activatable(true)
@@ -424,14 +432,14 @@ fn render_history_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: History
 
     // Boreal Durable Transaction Journal (`state.db::tx_journal`)
     let tx_group = adw::PreferencesGroup::builder()
-        .title(format!(
+        .title(gtk4::glib::markup_escape_text(&format!(
             "Boreal Durable Transaction Journal ({})",
             snap.tx_records.len()
-        ))
+        )))
         .build();
     if snap.tx_records.is_empty() {
         tx_group.add(
-            &adw::ActionRow::builder()
+            &adw::ActionRow::builder().use_markup(false)
                 .title("No Boreal transactions recorded in state.db yet")
                 .subtitle("Queued installs, updates, and migrations persist here for SIGKILL crash recovery.")
                 .build(),
@@ -439,6 +447,7 @@ fn render_history_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: History
     } else {
         for tx in &snap.tx_records {
             let row = adw::ActionRow::builder()
+                .use_markup(false)
                 .title(format!("{} · {} ({})", tx.operation, tx.backend, tx.tx_id))
                 .subtitle(format!(
                     "{} · targets: {}",
@@ -461,10 +470,13 @@ fn render_history_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: History
     // Tracked Flatpak Auto-Masks (`state.db::auto_masks`)
     if !snap.auto_masks.is_empty() {
         let mask_group = adw::PreferencesGroup::builder()
-            .title("Tracked Flatpak Rollback Auto-Masks")
+            .title(gtk4::glib::markup_escape_text(
+                "Tracked Flatpak Rollback Auto-Masks",
+            ))
             .build();
         for m in &snap.auto_masks {
             let row = adw::ActionRow::builder()
+                .use_markup(false)
                 .title(&m.app_id)
                 .subtitle(format!(
                     "Pinned commit: {} · Blocked version: {}",
@@ -494,14 +506,15 @@ fn render_history_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: History
 
     // Live DNF5 History Entries
     let dnf_group = adw::PreferencesGroup::builder()
-        .title(format!(
+        .title(gtk4::glib::markup_escape_text(&format!(
             "DNF5 System Transaction History ({})",
             snap.dnf_entries.len()
-        ))
+        )))
         .build();
     if let Some(ref err) = snap.dnf_err {
         dnf_group.add(
             &adw::ActionRow::builder()
+                .use_markup(false)
                 .title("DNF5 history unavailable")
                 .subtitle(err)
                 .build(),
@@ -509,12 +522,14 @@ fn render_history_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: History
     } else if snap.dnf_entries.is_empty() {
         dnf_group.add(
             &adw::ActionRow::builder()
+                .use_markup(false)
                 .title("No DNF5 history entries returned")
                 .build(),
         );
     } else {
         for entry in &snap.dnf_entries {
             let exp = adw::ExpanderRow::builder()
+                .use_markup(false)
                 .title(format!(
                     "#{} · {}",
                     entry.id,
@@ -566,6 +581,7 @@ fn render_history_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: History
             for ch in entry.changes.iter().take(15) {
                 exp.add_row(
                     &adw::ActionRow::builder()
+                        .use_markup(false)
                         .title(format!("{} {}", ch.action, ch.name))
                         .subtitle(format!("{} ({})", ch.evr, ch.arch))
                         .build(),
@@ -1088,6 +1104,7 @@ fn render_drift_table(
         .chain(drift.security_warnings.iter())
     {
         let r = adw::ActionRow::builder()
+            .use_markup(false)
             .title("Security Policy Warning")
             .subtitle(w)
             .build();
@@ -1096,6 +1113,7 @@ fn render_drift_table(
     }
     for app in &drift.missing_apps {
         let r = adw::ActionRow::builder()
+            .use_markup(false)
             .title(format!("+ Missing App: {}", app.id))
             .subtitle(format!("Desired source: {}", app.source))
             .build();
@@ -1104,6 +1122,7 @@ fn render_drift_table(
     }
     for sm in &drift.source_mismatches {
         let r = adw::ActionRow::builder()
+            .use_markup(false)
             .title(format!("⇄ Source Mismatch: {}", sm.app_id))
             .subtitle(format!(
                 "Live: {} -> Desired: {}",
@@ -1115,6 +1134,7 @@ fn render_drift_table(
     }
     for cli in &drift.missing_cli_tools {
         let r = adw::ActionRow::builder()
+            .use_markup(false)
             .title(format!("+ Missing CLI Tool: {}", cli.name))
             .subtitle(format!(
                 "Atomic backend: {}",
@@ -1126,6 +1146,7 @@ fn render_drift_table(
     }
     for img in &drift.missing_appimages {
         let r = adw::ActionRow::builder()
+            .use_markup(false)
             .title(format!("+ Missing AppImage: {}", img.name))
             .subtitle(&img.source)
             .build();
@@ -1134,6 +1155,7 @@ fn render_drift_table(
     }
     for pd in &drift.permission_drift {
         let r = adw::ActionRow::builder()
+            .use_markup(false)
             .title(format!("Permission Drift: {}", pd.app_id))
             .subtitle(format!(
                 "Missing FS: {:?} · Extra FS: {:?} · Missing Sockets: {:?}",
@@ -1145,6 +1167,7 @@ fn render_drift_table(
     }
     for rd in &drift.repo_drift {
         let r = adw::ActionRow::builder()
+            .use_markup(false)
             .title(format!("Repo Drift: {}", rd.repo_id))
             .subtitle(format!(
                 "Live: {:?} -> Desired enabled: {}",
@@ -1158,6 +1181,7 @@ fn render_drift_table(
     {
         g.add(
             &adw::ActionRow::builder()
+                .use_markup(false)
                 .title("System matches blueprint cleanly")
                 .subtitle(format!(
                     "{} undeclared extra app(s) on host.",
@@ -1387,10 +1411,13 @@ fn render_sideload_report(
     match report {
         SideloadReport::AppImage(Ok(info)) => {
             let g = adw::PreferencesGroup::builder()
-                .title("AppImage Binary, Magic & FUSE Inspection")
+                .title(gtk4::glib::markup_escape_text(
+                    "AppImage Binary, Magic & FUSE Inspection",
+                ))
                 .build();
             g.add(
                 &adw::ActionRow::builder()
+                    .use_markup(false)
                     .title("ELF Header & Payload Magic")
                     .subtitle(format!(
                         "ELF {} · {}-bit · AppImage Type {} · Payload: {:?} @ offset {}",
@@ -1404,12 +1431,13 @@ fn render_sideload_report(
             );
             g.add(
                 &adw::ActionRow::builder()
+                    .use_markup(false)
                     .title("SHA-256 Digest")
                     .subtitle(&info.sha256_hex)
                     .build(),
             );
             g.add(
-                &adw::ActionRow::builder()
+                &adw::ActionRow::builder().use_markup(false)
                     .title("Host FUSE Runtime Check")
                     .subtitle(format!(
                         "libfuse.so.2: {} · libfuse3: {} · Extraction required: {} (est. {} unpacked)",
@@ -1485,15 +1513,20 @@ fn render_sideload_report(
             scripts,
         } => {
             let g = adw::PreferencesGroup::builder()
-                .title(format!("RPM Inspection ({})", format_bytes(size_bytes)))
+                .title(gtk4::glib::markup_escape_text(&format!(
+                    "RPM Inspection ({})",
+                    format_bytes(size_bytes)
+                )))
                 .build();
             g.add(
                 &adw::ActionRow::builder()
+                    .use_markup(false)
                     .title("GPG / Digest Signature Check (rpm -K)")
                     .subtitle(&signature_check)
                     .build(),
             );
             let info_exp = adw::ExpanderRow::builder()
+                .use_markup(false)
                 .title("Package Metadata (rpm -qp --info)")
                 .build();
             info_exp.add_row(
@@ -1511,6 +1544,7 @@ fn render_sideload_report(
             g.add(&info_exp);
 
             let scripts_exp = adw::ExpanderRow::builder()
+                .use_markup(false)
                 .title("Inspect Raw %pre / %post Root Scripts (rpm -qp --scripts)")
                 .subtitle("RPM install scripts run as root — review carefully before approving.")
                 .build();
@@ -1534,7 +1568,11 @@ fn render_sideload_report(
             contents,
         } => {
             let g = adw::PreferencesGroup::builder()
-                .title(format!("{} ({})", kind.label(), format_bytes(size_bytes)))
+                .title(gtk4::glib::markup_escape_text(&format!(
+                    "{} ({})",
+                    kind.label(),
+                    format_bytes(size_bytes)
+                )))
                 .build();
             let lbl = gtk4::Label::builder()
                 .label(&contents)

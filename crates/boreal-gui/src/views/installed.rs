@@ -167,6 +167,7 @@ pub fn build_installed_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
             let group = adw::PreferencesGroup::new();
             for item in matched.into_iter().take(200) {
                 let row = adw::ActionRow::builder()
+                    .use_markup(false)
                     .title(&item.display_name)
                     .subtitle(if item.summary.is_empty() {
                         &item.canonical_id

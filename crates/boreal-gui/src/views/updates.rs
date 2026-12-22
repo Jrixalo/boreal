@@ -449,6 +449,7 @@ fn render_updates_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: Updates
 
     if !snap.plan.rpm_reboot_reasons.is_empty() {
         let reasons_exp = adw::ExpanderRow::builder()
+            .use_markup(false)
             .title("Why Offline Reboot Is Required (Whole-Batch Atomic RPM Rule)")
             .subtitle(format!(
                 "{} trigger(s) detected — all RPMs stay together to prevent partial-upgrade skew",
@@ -456,7 +457,7 @@ fn render_updates_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: Updates
             ))
             .build();
         for r in snap.plan.rpm_reboot_reasons.iter().take(12) {
-            reasons_exp.add_row(&adw::ActionRow::builder().title(r).build());
+            reasons_exp.add_row(&adw::ActionRow::builder().use_markup(false).title(r).build());
         }
         let rg = adw::PreferencesGroup::new();
         rg.add(&reasons_exp);
@@ -469,7 +470,9 @@ fn render_updates_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: Updates
             !snap.fw_updates.is_empty() || snap.plan.has_uefi_capsule || gate.tpm2_luks_detected;
         if show_gate {
             let fw_group = adw::PreferencesGroup::builder()
-                .title("Firmware & UEFI Capsule Pre-Flight Safety Gate (fwupd)")
+                .title(gtk4::glib::markup_escape_text(
+                    "Firmware & UEFI Capsule Pre-Flight Safety Gate (fwupd)",
+                ))
                 .build();
             let power_sub = if gate.is_desktop_ac_sentinel {
                 "Desktop / AC-only host (BatteryLevel=101 sentinel — firmware flashing permitted)"
@@ -481,6 +484,7 @@ fn render_updates_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: Updates
                 )
             };
             let power_row = adw::ActionRow::builder()
+                .use_markup(false)
                 .title("AC Power & Battery Gate")
                 .subtitle(&power_sub)
                 .build();
@@ -499,7 +503,7 @@ fn render_updates_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: Updates
             ));
             fw_group.add(&power_row);
 
-            let tpm_row = adw::ActionRow::builder()
+            let tpm_row = adw::ActionRow::builder().use_markup(false)
                 .title("TPM2 / LUKS Disk Encryption Recovery Checklist")
                 .subtitle(
                     gate.tpm2_luks_advisory.as_deref().unwrap_or(
@@ -528,7 +532,10 @@ fn render_updates_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: Updates
     // Atomic bootc / rpm-ostree Deployments Timeline when running on an Atomic Fedora host
     if snap.host_mode != HostMode::MutableFedora {
         let atomic_group = adw::PreferencesGroup::builder()
-            .title(format!("Atomic OS Deployments ({:?})", snap.host_mode))
+            .title(gtk4::glib::markup_escape_text(&format!(
+                "Atomic OS Deployments ({:?})",
+                snap.host_mode
+            )))
             .build();
         if let Some(ref st) = snap.atomic_status {
             for dep in &st.deployments {
@@ -546,6 +553,7 @@ fn render_updates_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: Updates
                     tags.push("Pinned");
                 }
                 let row = adw::ActionRow::builder()
+                    .use_markup(false)
                     .title(dep.image_ref.as_deref().unwrap_or(&dep.id))
                     .subtitle(format!(
                         "Version: {} · Layered: {}",
@@ -561,6 +569,7 @@ fn render_updates_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: Updates
         } else {
             atomic_group.add(
                 &adw::ActionRow::builder()
+                    .use_markup(false)
                     .title("No deployment metadata returned")
                     .subtitle("Check `bootc status` or `rpm-ostree status`.")
                     .build(),
@@ -611,6 +620,7 @@ fn build_update_item_row(
         .collect();
 
     let row = adw::ActionRow::builder()
+        .use_markup(false)
         .title(&item.pkg_name)
         .subtitle(&sub)
         .build();
