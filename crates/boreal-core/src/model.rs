@@ -175,6 +175,7 @@ impl TrustTier {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ConfinementTier {
+    Unknown = -1,
     UnsandboxedHost = 0,
     EscapeCapableSandbox = 1,
     ScopedSandboxBroad = 2,
@@ -190,6 +191,7 @@ impl ConfinementTier {
             Self::ScopedSandboxBroad => "Scoped Sandbox (Broad Access)",
             Self::EscapeCapableSandbox => "Broad Host Access (Sandbox Escape)",
             Self::UnsandboxedHost => "Unsandboxed Host Package",
+            Self::Unknown => "Unknown Confinement (No Metadata)",
         }
     }
 }

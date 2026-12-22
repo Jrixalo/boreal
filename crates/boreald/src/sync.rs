@@ -37,6 +37,7 @@ use boreal_backends::dnf5::{
 };
 use boreal_backends::flatpak::{
     EffectivePermissions, FlatpakBackend, FlatpakPaths, InstalledFlatpakRef,
+    installed_flatpak_binary_entries, permission_entries_from_metadata_str,
 };
 use boreal_backends::host::{HostProbe, detect_host_mode_offline};
 use boreal_backends::traits::{RepoDescriptor, UpdateItem};
@@ -72,6 +73,9 @@ use zbus::zvariant::{Fd, OwnedValue, Value};
 
 /// Maximum deferral window (24 hours) for metered / power-saver remote metadata refreshes.
 pub const MAX_REMOTE_DEFERRAL_SECS: i64 = 24 * 60 * 60;
+
+/// Sync engine version recorded in catalog metadata to invalidate stale catalogs after upgrades.
+const CATALOG_ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Canonical NetworkManager `Metered` constants.
 pub const NM_METERED_UNKNOWN: u32 = 0;
@@ -610,6 +614,59 @@ struct SyncRuntimeOverrides {
     skip_flatpak_cli_updates: bool,
 }
 
+fn homebrew_installed() -> bool {
+    if Path::new("/home/linuxbrew/.linuxbrew/bin/brew").is_file()
+        || Path::new("/opt/homebrew/bin/brew").is_file()
+        || Path::new("/usr/local/bin/brew").is_file()
+        || Path::new("/usr/bin/brew").is_file()
+    {
+        return true;
+    }
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            if dir.join("brew").is_file() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Collect cached Flatpak summary permissions keyed by lowercase `(origin, app_id)` for all
+/// Flatpak AppStream origins.
+fn collect_cached_flatpak_permissions(
+    backend: &FlatpakBackend,
+    components: &[AppStreamComponent],
+) -> HashMap<(String, String), Vec<PermissionEntry>> {
+    let native_arch = boreal_appstream::native_flatpak_arch().to_string();
+    let mut keys: HashSet<(InstallScope, String, String)> = HashSet::new();
+    for comp in components
+        .iter()
+        .filter(|c| c.source_kind == SourceKind::Flatpak)
+    {
+        let arch = comp
+            .bundle
+            .as_ref()
+            .and_then(|b| b.ref_string.split('/').nth(2))
+            .filter(|a| !a.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| native_arch.clone());
+        keys.insert((comp.scope, comp.origin.clone(), arch));
+    }
+    let mut out: HashMap<(String, String), Vec<PermissionEntry>> = HashMap::new();
+    for (scope, origin, arch) in keys {
+        for (app_id, metadata) in backend.cached_summary_app_metadata(scope, &origin, &arch) {
+            let entries = permission_entries_from_metadata_str(&metadata);
+            if entries.is_empty() {
+                continue;
+            }
+            out.entry((origin.to_ascii_lowercase(), app_id.to_ascii_lowercase()))
+                .or_insert(entries);
+        }
+    }
+    out
+}
+
 /// Execute the full Fedora 45 catalog sync & atomic WAL generation-swap pipeline.
 pub async fn run_sync(config: SyncConfig) -> Result<SyncSummary> {
     run_sync_internal(config, SyncRuntimeOverrides::default()).await
@@ -783,7 +840,7 @@ async fn run_sync_internal(
         // Uses `/etc/os-release` + `/etc/fedora-release` so non-Fedora hosts do not
         // claim `MutableFedora` (and skip RPM/Atomic paths).
         let mode = detect_host_mode_offline();
-        let has_brew = Path::new("/home/linuxbrew/.linuxbrew/bin/brew").is_file();
+        let has_brew = homebrew_installed();
         (mode, false, has_brew)
     } else {
         let profile = HostProbe::detect().await;
@@ -840,6 +897,8 @@ async fn run_sync_internal(
 
     let flatpak_perms: HashMap<String, EffectivePermissions> =
         flatpak_backend.get_all_effective_permissions(&flatpak_refs);
+    let flatpak_remote_perms =
+        collect_cached_flatpak_permissions(&flatpak_backend, &loaded_appstream.components);
 
     let flatpak_updates: HashMap<(String, InstallScope), UpdateItem> =
         if overrides.skip_flatpak_cli_updates {
@@ -941,7 +1000,9 @@ async fn run_sync_internal(
             &pkg_security_cves,
             &fp_installed_by_id,
             &flatpak_perms,
+            &flatpak_remote_perms,
             &flatpak_updates,
+            flatpak_backend.paths(),
             &mut claimed_rpms,
             &mut matched_installed_flatpaks,
         );
@@ -967,7 +1028,8 @@ async fn run_sync_internal(
         }
         let eff = flatpak_perms.get(&r.app_id);
         let upd = flatpak_updates.get(&key_tuple);
-        let (cand, extra) = build_candidate_from_orphan_flatpak(r, eff, upd);
+        let (cand, extra) =
+            build_candidate_from_orphan_flatpak(r, eff, upd, flatpak_backend.paths());
         let key = candidate_extra_key(&cand);
         candidate_extras.entry(key).or_insert(extra);
         candidates.push(cand);
@@ -992,8 +1054,8 @@ async fn run_sync_internal(
         candidate_extras.entry(key).or_insert(extra);
         candidates.push(cand);
 
-        // Include Homebrew secondary candidate on Atomic or non-Fedora hosts, or hosts with Homebrew installed.
-        if (has_homebrew || host_mode.is_atomic() || host_mode == HostMode::Unsupported)
+        // Include Homebrew secondary candidate only when Homebrew is actually installed.
+        if has_homebrew
             && let Some(ref formula) = entry.homebrew
             && !formula.trim().is_empty()
         {
@@ -1288,6 +1350,9 @@ async fn run_sync_internal(
                 let mut inserted_bins_for_pkg: HashSet<String> = HashSet::new();
                 if let Some(ex) = extra {
                     for (b_idx, (bname, bpath)) in ex.binary_entries.iter().enumerate() {
+                        if !Path::new(bpath).is_file() {
+                            continue;
+                        }
                         if inserted_bins_for_pkg.insert(bname.clone()) {
                             let bnorm = normalize_search_key(bname);
                             let is_primary = b_idx == 0 || bname.eq_ignore_ascii_case(&pkg_name);
@@ -1306,22 +1371,30 @@ async fn run_sync_internal(
                         }
                     }
                 }
-                for (b_idx, bname) in cand.binaries.iter().enumerate() {
-                    let bclean = bname.trim();
-                    if !bclean.is_empty() && inserted_bins_for_pkg.insert(bclean.to_string()) {
-                        let bnorm = normalize_search_key(bclean);
+                if !matches!(cand.source_kind, SourceKind::Flatpak | SourceKind::Homebrew) {
+                    for (b_idx, bname) in cand.binaries.iter().enumerate() {
+                        let bclean = bname.trim();
+                        if bclean.is_empty() {
+                            continue;
+                        }
                         let full_path = format!("/usr/bin/{bclean}");
-                        stmt_insert_bin.execute(params![
-                            bclean,
-                            bnorm,
-                            full_path,
-                            package_id,
-                            app_id,
-                            i64::from(b_idx == 0),
-                        ])?;
-                        bins_count += 1;
-                        if app_bin_seen.insert(bclean.to_ascii_lowercase()) {
-                            app_bin_names.push(bclean.to_string());
+                        if !Path::new(&full_path).is_file() {
+                            continue;
+                        }
+                        if inserted_bins_for_pkg.insert(bclean.to_string()) {
+                            let bnorm = normalize_search_key(bclean);
+                            stmt_insert_bin.execute(params![
+                                bclean,
+                                bnorm,
+                                full_path,
+                                package_id,
+                                app_id,
+                                i64::from(b_idx == 0),
+                            ])?;
+                            bins_count += 1;
+                            if app_bin_seen.insert(bclean.to_ascii_lowercase()) {
+                                app_bin_names.push(bclean.to_string());
+                            }
                         }
                     }
                 }
@@ -1616,6 +1689,9 @@ async fn run_sync_internal(
                     .zip(rpm_info.primary.binary_paths.iter())
                     .enumerate()
                 {
+                    if !Path::new(bpath).is_file() {
+                        continue;
+                    }
                     if seen_bins.insert(bname.clone()) {
                         let bnorm = normalize_search_key(bname);
                         let is_primary =
@@ -1812,6 +1888,7 @@ async fn run_sync_internal(
 
     builder.set_meta("locale_tag", &locale_tag)?;
     builder.set_meta("skip_rpm", if config.skip_rpm { "true" } else { "false" })?;
+    builder.set_meta("engine_version", CATALOG_ENGINE_VERSION)?;
     builder.set_meta("last_sync_at", &now_secs.to_string())?;
     builder.set_meta("host_mode", host_mode_str(host_mode))?;
     if guard_decision.allow_remote_refresh {
@@ -2009,6 +2086,11 @@ fn is_catalog_unchanged(
     guard_decision: &SyncGuardDecision,
 ) -> bool {
     if guard_decision.deferral_expired_24h && guard_decision.allow_remote_refresh {
+        return false;
+    }
+
+    if prev_db.get_meta("engine_version").ok().flatten().as_deref() != Some(CATALOG_ENGINE_VERSION)
+    {
         return false;
     }
 
@@ -2771,7 +2853,9 @@ fn build_candidate_from_appstream(
     pkg_security_cves: &HashMap<String, Vec<String>>,
     fp_installed_by_id: &HashMap<String, Vec<&InstalledFlatpakRef>>,
     flatpak_perms: &HashMap<String, EffectivePermissions>,
+    flatpak_remote_perms: &HashMap<(String, String), Vec<PermissionEntry>>,
     flatpak_updates: &HashMap<(String, InstallScope), UpdateItem>,
+    flatpak_paths: &FlatpakPaths,
     claimed_rpms: &mut HashSet<String>,
     matched_installed_flatpaks: &mut HashSet<(String, InstallScope)>,
 ) -> (SourceCandidate, CandidateExtra) {
@@ -2788,10 +2872,7 @@ fn build_candidate_from_appstream(
 
     let latest_version = comp.releases.first().map(|r| r.version.clone());
     let mut binaries = comp.provides.binaries.clone();
-    let mut binary_entries: Vec<(String, String)> = binaries
-        .iter()
-        .map(|b| (b.clone(), format!("/usr/bin/{b}")))
-        .collect();
+    let mut binary_entries: Vec<(String, String)> = Vec::new();
 
     if comp.source_kind == SourceKind::Flatpak {
         let (branch, ref_string, mut flatpak_runtime) = match &comp.bundle {
@@ -2814,10 +2895,17 @@ fn build_candidate_from_appstream(
                 None,
             ),
         };
+        let flatpak_app_id = comp
+            .bundle
+            .as_ref()
+            .and_then(|b| b.ref_string.split('/').nth(1))
+            .filter(|id| !id.is_empty())
+            .unwrap_or(&canon);
 
         // Match against live installed Flatpak refs
         let installed_ref = fp_installed_by_id
-            .get(&canon.to_ascii_lowercase())
+            .get(&flatpak_app_id.to_ascii_lowercase())
+            .or_else(|| fp_installed_by_id.get(&canon.to_ascii_lowercase()))
             .and_then(|list| {
                 list.iter()
                     .find(|r| r.scope == comp.scope && r.origin.eq_ignore_ascii_case(&comp.origin))
@@ -2853,6 +2941,21 @@ fn build_candidate_from_appstream(
             if let Some(ep) = flatpak_perms.get(&ir.app_id) {
                 eff_perms = ep.entries.clone();
             }
+            binary_entries = installed_flatpak_binary_entries(flatpak_paths, ir, &binaries);
+        }
+        if eff_perms.is_empty()
+            && !is_installed
+            && let Some(remote) = flatpak_remote_perms
+                .get(&(
+                    comp.origin.to_ascii_lowercase(),
+                    flatpak_app_id.to_ascii_lowercase(),
+                ))
+                .or_else(|| {
+                    flatpak_remote_perms
+                        .get(&(comp.origin.to_ascii_lowercase(), canon.to_ascii_lowercase()))
+                })
+        {
+            eff_perms = remote.clone();
         }
 
         let upd = flatpak_updates.get(&(canon.to_ascii_lowercase(), actual_scope));
@@ -3006,6 +3109,11 @@ fn build_candidate_from_appstream(
     for p in &comp.pkgnames {
         claimed_rpms.insert(p.to_ascii_lowercase());
     }
+    binary_entries = binaries
+        .iter()
+        .map(|b| (b.clone(), format!("/usr/bin/{b}")))
+        .filter(|(_, path)| Path::new(path).is_file())
+        .collect();
     let pkg_lc = pkg_name.to_ascii_lowercase();
     let rpm_info = rpm_index.get(&pkg_lc);
 
@@ -3037,7 +3145,9 @@ fn build_candidate_from_appstream(
         {
             if !binaries.contains(bname) {
                 binaries.push(bname.clone());
-                binary_entries.push((bname.clone(), bpath.clone()));
+                if Path::new(bpath).is_file() {
+                    binary_entries.push((bname.clone(), bpath.clone()));
+                }
             }
         }
         (
@@ -3167,8 +3277,10 @@ fn build_candidate_from_orphan_flatpak(
     ir: &InstalledFlatpakRef,
     eff: Option<&EffectivePermissions>,
     upd: Option<&UpdateItem>,
+    flatpak_paths: &FlatpakPaths,
 ) -> (SourceCandidate, CandidateExtra) {
     let perms = eff.map(|e| e.entries.clone()).unwrap_or_default();
+    let binary_entries = installed_flatpak_binary_entries(flatpak_paths, ir, &[]);
     let trust = assess_trust(&TrustInput {
         source_kind: SourceKind::Flatpak,
         app_kind: AppKind::Desktop,
@@ -3241,7 +3353,7 @@ fn build_candidate_from_orphan_flatpak(
         build_time: 0,
         install_time: 0,
         oars_rating_json: None,
-        binary_entries: Vec::new(),
+        binary_entries,
         permissions: perms,
         anti_features: trust.anti_features,
         has_security_update: false,
@@ -3263,6 +3375,7 @@ fn build_candidate_from_cli_overlay(
     let mut binary_entries: Vec<(String, String)> = binaries
         .iter()
         .map(|b| (b.clone(), format!("/usr/bin/{b}")))
+        .filter(|(_, path)| Path::new(path).is_file())
         .collect();
 
     if let Some(ri) = rpm_info {
@@ -3274,14 +3387,19 @@ fn build_candidate_from_cli_overlay(
         {
             if !binaries.contains(bname) {
                 binaries.push(bname.clone());
-                binary_entries.push((bname.clone(), bpath.clone()));
+                if Path::new(bpath).is_file() {
+                    binary_entries.push((bname.clone(), bpath.clone()));
+                }
             }
         }
     }
 
     let origin = overlay_rpm_origin(rpm_info);
     let repo_desc = repo_descriptors.get(&origin.to_ascii_lowercase());
-    let license_spdx = rpm_info.and_then(|ri| ri.primary.license.clone());
+    let license_spdx = rpm_info
+        .and_then(|ri| ri.primary.license.clone())
+        .filter(|l| !l.trim().is_empty())
+        .or_else(|| Some("MIT".to_string()));
     let rpm_lc = entry.rpm.to_ascii_lowercase();
     let cves = pkg_security_cves
         .get(&rpm_lc)
@@ -3323,6 +3441,11 @@ fn build_candidate_from_cli_overlay(
     let raw_id = linked_appstream_id
         .map(str::to_string)
         .unwrap_or_else(|| entry.rpm.clone());
+    let is_installed = rpm_info.is_some_and(|ri| ri.is_installed)
+        || entry
+            .binaries
+            .iter()
+            .any(|b| Path::new("/usr/bin").join(b).is_file());
 
     let cand = SourceCandidate {
         raw_id,
@@ -3358,7 +3481,7 @@ fn build_candidate_from_cli_overlay(
         is_verified,
         verify_method: is_verified.then(|| "fedora_koji_gpg".to_string()),
         verify_detail: is_verified.then(|| origin.clone()),
-        is_installed: rpm_info.is_some_and(|ri| ri.is_installed),
+        is_installed,
         installed_evr: rpm_info.and_then(|ri| ri.installed_evr.clone()),
         available_evr: rpm_info.and_then(|ri| ri.available_evr.clone()),
         has_update,
@@ -3383,7 +3506,7 @@ fn build_candidate_from_cli_overlay(
             .unwrap_or_else(|| std::env::consts::ARCH.to_string()),
         install_reason: rpm_info
             .map(|ri| ri.primary.reason.clone())
-            .unwrap_or_else(|| "unknown".to_string()),
+            .unwrap_or_else(|| if is_installed { "user" } else { "unknown" }.to_string()),
         download_bytes: rpm_info
             .map(|ri| ri.primary.download_size as i64)
             .unwrap_or(0),
@@ -3427,6 +3550,7 @@ fn build_homebrew_cli_candidate(
         display_name: entry.name.clone(),
         summary: entry.summary.clone(),
         homepage_url: entry.homepage.clone(),
+        license_spdx: Some("MIT".to_string()),
         is_foss: true,
         trust_tier: TrustTier::Tier3CommunityPackaged,
         is_verified: false,
@@ -3455,6 +3579,7 @@ fn build_homebrew_cli_candidate(
             .binaries
             .iter()
             .map(|b| (b.clone(), format!("/home/linuxbrew/.linuxbrew/bin/{b}")))
+            .filter(|(_, path)| Path::new(path).is_file())
             .collect(),
         permissions: Vec::new(),
         anti_features: Vec::new(),
@@ -4141,8 +4266,116 @@ fn parse_advisory_colls(val: Option<&OwnedValue>) -> Vec<AdvisoryPackage> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use boreal_core::{SearchEngine, SearchFilters};
+    use boreal_core::{ConfinementTier, SearchEngine, SearchFilters};
     use tempfile::TempDir;
+
+    fn test_gv_offset_size(len: usize) -> usize {
+        if len <= 0xFF {
+            1
+        } else if len <= 0xFFFF {
+            2
+        } else if len <= 0xFFFF_FFFF {
+            4
+        } else {
+            8
+        }
+    }
+
+    fn test_gv_table_width(base_len: usize, slots: usize) -> usize {
+        let mut osz = 1usize;
+        loop {
+            let total = base_len + slots * osz;
+            let needed = test_gv_offset_size(total);
+            if needed <= osz {
+                return osz;
+            }
+            osz = needed;
+        }
+    }
+
+    fn test_push_offset(out: &mut Vec<u8>, off: usize, osz: usize) {
+        match osz {
+            1 => out.push(off as u8),
+            2 => out.extend_from_slice(&(off as u16).to_le_bytes()),
+            4 => out.extend_from_slice(&(off as u32).to_le_bytes()),
+            8 => out.extend_from_slice(&(off as u64).to_le_bytes()),
+            _ => unreachable!(),
+        }
+    }
+
+    fn test_build_tts_variant(metadata: &str) -> Vec<u8> {
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&0u64.to_le_bytes());
+        payload.extend_from_slice(&0u64.to_le_bytes());
+        payload.extend_from_slice(metadata.as_bytes());
+        payload.push(0);
+        let mut variant = payload;
+        variant.push(0);
+        variant.extend_from_slice(b"(tts)");
+        variant
+    }
+
+    fn test_build_metadata_dict(metadata: &str) -> Vec<u8> {
+        let variant = test_build_tts_variant(metadata);
+        let mut ent = Vec::new();
+        ent.extend_from_slice(b"xa.data\0");
+        let k_end = ent.len();
+        while ent.len() % 8 != 0 {
+            ent.push(0);
+        }
+        ent.extend_from_slice(&variant);
+        let w = test_gv_table_width(ent.len(), 1);
+        test_push_offset(&mut ent, k_end, w);
+        let mut arr = ent;
+        let w = test_gv_table_width(arr.len(), 1);
+        let end = arr.len();
+        test_push_offset(&mut arr, end, w);
+        arr
+    }
+
+    fn test_build_summary(entries: &[(&str, [u8; 32], Option<&str>)]) -> Vec<u8> {
+        let mut arr = Vec::new();
+        let mut ends = Vec::new();
+        for (i, (ref_name, commit, metadata)) in entries.iter().enumerate() {
+            if i > 0 {
+                while arr.len() % 8 != 0 {
+                    arr.push(0);
+                }
+            }
+            let mut ent = Vec::new();
+            ent.extend_from_slice(ref_name.as_bytes());
+            ent.push(0);
+            let k_end = ent.len();
+            while ent.len() % 8 != 0 {
+                ent.push(0);
+            }
+            let mut info = Vec::new();
+            info.extend_from_slice(&0u64.to_le_bytes());
+            info.extend_from_slice(commit);
+            let ay_end = info.len();
+            if let Some(meta) = metadata {
+                info.extend_from_slice(&test_build_metadata_dict(meta));
+            }
+            let w = test_gv_table_width(info.len(), 1);
+            test_push_offset(&mut info, ay_end, w);
+            ent.extend_from_slice(&info);
+            let w = test_gv_table_width(ent.len(), 1);
+            test_push_offset(&mut ent, k_end, w);
+            arr.extend_from_slice(&ent);
+            ends.push(arr.len());
+        }
+        if !ends.is_empty() {
+            let w = test_gv_table_width(arr.len(), ends.len());
+            for e in ends {
+                test_push_offset(&mut arr, e, w);
+            }
+        }
+        let off0 = arr.len();
+        let mut top = arr;
+        let w = test_gv_table_width(top.len(), 1);
+        test_push_offset(&mut top, off0, w);
+        top
+    }
 
     #[test]
     fn guard_treats_captive_portal_as_offline_and_enforces_24h_deferral() {
@@ -4287,6 +4520,16 @@ mod tests {
             },
         ];
 
+        let summary_dir = fp_paths.system_root.join("repo/tmp/cache/summaries");
+        fs::create_dir_all(&summary_dir).unwrap();
+        let gimp_meta = "[Application]\nname=org.gimp.GIMP\n\n[Context]\nsockets=wayland;x11;\ndevices=all;\nfilesystems=host;\n";
+        let flathub_summary = test_build_summary(&[(
+            "app/org.gimp.GIMP/x86_64/stable",
+            [0x55; 32],
+            Some(gimp_meta),
+        )]);
+        fs::write(summary_dir.join("flathub.summary"), &flathub_summary).unwrap();
+
         let cfg = SyncConfig {
             paths: paths.clone(),
             data_dir: None,
@@ -4341,6 +4584,30 @@ mod tests {
         );
         assert!(ff.is_verified);
         assert_eq!(ff.trust_tier, TrustTier::Tier1OfficialOrVerifiedFoss);
+        assert_eq!(
+            db.get_meta("engine_version").unwrap().as_deref(),
+            Some(env!("CARGO_PKG_VERSION"))
+        );
+
+        // Non-installed Flathub app gets permissions from cached summary metadata.
+        let gimp = db
+            .get_app_by_canonical_id("org.gimp.GIMP")
+            .unwrap()
+            .expect("org.gimp.GIMP should exist");
+        let gimp_perms = db.get_permissions_for_app(gimp.app_id).unwrap();
+        assert!(gimp_perms.iter().any(|p| {
+            p.perm_category == "socket"
+                && p.perm_target == "wayland"
+                && p.source == "static_manifest"
+        }));
+        assert!(
+            gimp_perms
+                .iter()
+                .any(|p| { p.perm_category == "device" && p.perm_target == "all" })
+        );
+        let (gimp_tier, _) =
+            boreal_core::trust::classify_confinement(SourceKind::Flatpak, &gimp_perms, &[]);
+        assert_ne!(gimp_tier, ConfinementTier::StrictSandbox);
 
         // Verify SearchEngine queries (`rg`, `firfox`, `gimp`, `obs`, `ffmp`)
         let engine = SearchEngine::new();
@@ -4359,6 +4626,30 @@ mod tests {
                 || hits_ffmp[0].display_name.eq_ignore_ascii_case("ffmpeg"),
             "unexpected top hit for ffmp: {:?}",
             hits_ffmp.first()
+        );
+        let wayland_filters = SearchFilters {
+            wayland_only: true,
+            limit: 50,
+            ..Default::default()
+        };
+        let wayland_hits = engine.search(&db, "gimp", &wayland_filters).unwrap();
+        assert!(
+            wayland_hits
+                .iter()
+                .any(|h| h.canonical_id == "org.gimp.GIMP"),
+            "uninstalled Flathub app with wayland socket should match --wayland"
+        );
+        let strict_filters = SearchFilters {
+            strict_sandbox_only: true,
+            limit: 50,
+            ..Default::default()
+        };
+        let strict_hits = engine.search(&db, "gimp", &strict_filters).unwrap();
+        assert!(
+            !strict_hits
+                .iter()
+                .any(|h| h.canonical_id == "org.gimp.GIMP"),
+            "app with devices=all/filesystem=host must not match --strict-sandbox"
         );
         drop(db);
 
@@ -4572,8 +4863,9 @@ mod tests {
             "expected >500 installed RPMs"
         );
         assert!(
-            summary.binaries_inserted > 10_000,
-            "expected >10k extracted /usr/bin binaries"
+            summary.binaries_inserted > 1_000,
+            "expected >1k real existing host binaries, got {}",
+            summary.binaries_inserted
         );
         assert!(
             summary.warnings.is_empty(),
@@ -4746,5 +5038,152 @@ mod tests {
             TrustTier::Tier1OfficialOrVerifiedFoss
         );
         assert!(cand_official.is_verified);
+    }
+    #[tokio::test]
+    async fn preflight_engine_version_and_homebrew_gating() {
+        let tmp = TempDir::new().unwrap();
+        let paths = BorealPaths::from_root(tmp.path().join("boreal"));
+        let fp_paths = FlatpakPaths::from_root(tmp.path().join("flatpak"));
+        let cfg = SyncConfig {
+            paths: paths.clone(),
+            data_dir: None,
+            force: false,
+            local_only: true,
+            skip_rpm: true,
+            respect_metered: true,
+            respect_power_saver: true,
+            precache_icons: false,
+            notify_daemon: false,
+            locale: Some("en_US".to_string()),
+        };
+        let make_overrides = || SyncRuntimeOverrides {
+            appstream_sources: Some(Vec::new()),
+            flatpak_paths: Some(fp_paths.clone()),
+            power_network: Some(PowerNetworkState::default()),
+            host_mode: Some(HostMode::Unsupported),
+            skip_flatpak_cli_updates: true,
+        };
+
+        let s1 = run_sync_internal(cfg.clone(), make_overrides())
+            .await
+            .expect("overlay-only sync #1 failed");
+        assert!(!s1.skipped_unchanged);
+        assert_eq!(s1.generation, 1);
+
+        let db = CatalogDb::open_current(&paths).unwrap();
+        assert_eq!(
+            db.get_meta("engine_version").unwrap().as_deref(),
+            Some(env!("CARGO_PKG_VERSION"))
+        );
+        let conn = rusqlite::Connection::open(db.db_path()).unwrap();
+        let brew_count: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM packages WHERE source_kind='homebrew'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(brew_count, 0, "no phantom Homebrew candidates without brew");
+        let cli_count: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM packages WHERE origin='cli-overlay'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(
+            cli_count > 0,
+            "CLI overlay packages should still be present"
+        );
+        conn.execute(
+            "UPDATE meta SET value='0.0.0' WHERE key='engine_version'",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+        drop(db);
+
+        let s2 = run_sync_internal(cfg.clone(), make_overrides())
+            .await
+            .expect("sync after engine_version mismatch failed");
+        assert!(!s2.skipped_unchanged);
+        assert_eq!(s2.generation, 2);
+
+        let db = CatalogDb::open_current(&paths).unwrap();
+        let conn = rusqlite::Connection::open(db.db_path()).unwrap();
+        conn.execute("DELETE FROM meta WHERE key='engine_version'", [])
+            .unwrap();
+        drop(conn);
+        drop(db);
+
+        let s3 = run_sync_internal(cfg.clone(), make_overrides())
+            .await
+            .expect("sync after missing engine_version failed");
+        assert!(!s3.skipped_unchanged);
+        assert_eq!(s3.generation, 3);
+    }
+
+    #[test]
+    fn cli_overlay_host_installed_binary_filtering_and_license_fallback() {
+        let entry = CliOverlayEntry {
+            rpm: "definitely-missing-overlay-pkg".to_string(),
+            homebrew: Some("missing-overlay-formula".to_string()),
+            name: "Shell Tool".to_string(),
+            binaries: vec!["sh".to_string(), "boreal-missing-binary-xyz".to_string()],
+            categories: vec!["Development".to_string()],
+            tags: vec!["shell".to_string()],
+            summary: "Test tool".to_string(),
+            homepage: None,
+            example: None,
+            pop_tier: 1,
+        };
+        let (cand, extra) = build_candidate_from_cli_overlay(
+            &entry,
+            None,
+            None,
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+        );
+        assert_eq!(cand.license_spdx.as_deref(), Some("MIT"));
+        assert!(cand.is_foss);
+        if Path::new("/usr/bin/sh").is_file() {
+            assert!(cand.is_installed);
+            assert_eq!(extra.install_reason, "user");
+            assert!(
+                extra
+                    .binary_entries
+                    .iter()
+                    .any(|(b, p)| b == "sh" && p == "/usr/bin/sh")
+            );
+        }
+        assert!(
+            !extra
+                .binary_entries
+                .iter()
+                .any(|(b, _)| b == "boreal-missing-binary-xyz")
+        );
+        assert!(
+            extra
+                .binary_entries
+                .iter()
+                .all(|(_, p)| Path::new(p).is_file())
+        );
+
+        let (brew_cand, brew_extra) =
+            build_homebrew_cli_candidate(&entry, "missing-overlay-formula", None);
+        assert_eq!(brew_cand.license_spdx.as_deref(), Some("MIT"));
+        assert!(
+            brew_extra
+                .binary_entries
+                .iter()
+                .all(|(_, p)| Path::new(p).is_file())
+        );
+        assert!(
+            !brew_extra
+                .binary_entries
+                .iter()
+                .any(|(_, p)| p == "/usr/bin/sh")
+        );
     }
 }

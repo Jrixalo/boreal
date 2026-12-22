@@ -153,6 +153,7 @@ pub fn confinement_badge(tier: ConfinementTier, palette: &Palette) -> String {
         ConfinementTier::ScopedSandboxBroad => palette.yellow("Broad Sandbox"),
         ConfinementTier::EscapeCapableSandbox => palette.bold_yellow("Sandbox Escape"),
         ConfinementTier::UnsandboxedHost => palette.red("Unsandboxed Host"),
+        ConfinementTier::Unknown => palette.dim("Unknown (No Metadata)"),
     }
 }
 

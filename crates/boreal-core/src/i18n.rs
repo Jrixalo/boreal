@@ -325,6 +325,7 @@ impl FluentBundle {
             ConfinementTier::ScopedSandboxBroad => "confinement-broad",
             ConfinementTier::EscapeCapableSandbox => "confinement-escape",
             ConfinementTier::UnsandboxedHost => "confinement-host",
+            ConfinementTier::Unknown => "confinement-unknown",
         };
         self.get(key)
     }

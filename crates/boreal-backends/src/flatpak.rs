@@ -76,6 +76,52 @@ impl FlatpakPaths {
     }
 }
 
+/// Derive existing binary paths for an installed Flatpak from its deployment tree and exports.
+pub fn installed_flatpak_binary_entries(
+    paths: &FlatpakPaths,
+    installed: &InstalledFlatpakRef,
+    binaries: &[String],
+) -> Vec<(String, String)> {
+    let mut entries = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut push = |name: &str, path: PathBuf| {
+        let name = name.trim();
+        if name.is_empty() || seen.contains(name) || !path.is_file() {
+            return;
+        }
+        seen.insert(name.to_string());
+        entries.push((name.to_string(), path.to_string_lossy().into_owned()));
+    };
+
+    if let Some(active_dir) = installed.metadata_path.parent() {
+        let bin_dir = active_dir.join("files/bin");
+        for bin in binaries {
+            let bclean = bin.trim();
+            if bclean.is_empty() {
+                continue;
+            }
+            let path = bin_dir.join(bclean);
+            if path.is_file() {
+                push(bclean, path);
+            }
+        }
+    }
+
+    let export_root = paths
+        .root_for(installed.scope)
+        .join("exports/bin")
+        .join(&installed.app_id);
+    if export_root.is_file() {
+        push(&installed.app_id, export_root);
+    } else if let Some(active_dir) = installed.metadata_path.parent() {
+        let deployed_export = active_dir.join("export/bin").join(&installed.app_id);
+        if deployed_export.is_file() {
+            push(&installed.app_id, deployed_export);
+        }
+    }
+    entries
+}
+
 /// Installed Flatpak app or runtime parsed directly from disk (zero root privileges).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InstalledFlatpakRef {
@@ -423,6 +469,47 @@ impl FlatpakBackend {
             ) {
                 out.insert(r.app_id.clone(), eff);
             }
+        }
+        out
+    }
+
+    /// Enumerate cached remote summary `xa.data` metadata INI strings for app refs of
+    /// `(scope, origin, arch)`. Returns `(app_id, metadata_ini)` pairs.
+    pub fn cached_summary_app_metadata(
+        &self,
+        scope: InstallScope,
+        origin: &str,
+        arch: &str,
+    ) -> Vec<(String, String)> {
+        let Some(path) = resolve_cached_summary_path(&self.paths, scope, origin, arch) else {
+            return Vec::new();
+        };
+        let Ok(bytes) = std::fs::read(&path) else {
+            return Vec::new();
+        };
+        let mut out: Vec<(String, String)> = Vec::new();
+        let mut branches: Vec<String> = Vec::new();
+        let mut index: HashMap<String, usize> = HashMap::new();
+        for (ref_name, metadata) in parse_summary_metadata_entries(&bytes) {
+            let mut parts = ref_name.split('/');
+            if parts.next() != Some("app") {
+                continue;
+            }
+            let Some(app_id) = parts.next().filter(|id| !id.is_empty()) else {
+                continue;
+            };
+            let _arch = parts.next();
+            let branch = parts.next().unwrap_or("");
+            if let Some(&idx) = index.get(app_id) {
+                if branch == "stable" && branches[idx] != "stable" {
+                    out[idx].1 = metadata;
+                    branches[idx] = branch.to_string();
+                }
+                continue;
+            }
+            index.insert(app_id.to_string(), out.len());
+            out.push((app_id.to_string(), metadata));
+            branches.push(branch.to_string());
         }
         out
     }
@@ -2075,6 +2162,158 @@ fn parse_deploy_gvariant_bytes(buf: &[u8]) -> Option<DeployFileInfo> {
     })
 }
 
+/// Extract the metadata INI string from a summary entry's `xa.data` variant `(tts)`.
+fn summary_xa_data_variant_metadata(variant: &[u8]) -> Option<String> {
+    const SIG: &[u8] = b"(tts)";
+    if variant.len() < SIG.len() + 2 || !variant.ends_with(SIG) {
+        return None;
+    }
+    let sep = variant.len() - SIG.len() - 1;
+    if variant[sep] != 0 {
+        return None;
+    }
+    let payload = &variant[..sep];
+    if payload.len() < 17 {
+        return None;
+    }
+    let raw = &payload[16..];
+    let text = raw.strip_suffix(b"\0").unwrap_or(raw);
+    std::str::from_utf8(text).ok().map(str::to_string)
+}
+
+/// Look up `xa.data` in a GVariant `a{sv}` metadata dictionary and return its metadata INI.
+fn parse_summary_metadata_dict(meta: &[u8]) -> Option<String> {
+    if meta.is_empty() {
+        return None;
+    }
+    let mosz = gvariant_offset_size(meta.len());
+    if meta.len() < mosz {
+        return None;
+    }
+    let table_start = gvariant_read_offset(meta, meta.len() - mosz, mosz)?;
+    if table_start > meta.len() - mosz || !(meta.len() - table_start).is_multiple_of(mosz) {
+        return None;
+    }
+    let count = (meta.len() - table_start) / mosz;
+    let mut prev_end = 0usize;
+    for i in 0..count {
+        let end = gvariant_read_offset(meta, table_start + i * mosz, mosz)?;
+        let start = if i == 0 { 0 } else { gvariant_align8(prev_end) };
+        prev_end = end;
+        if start >= end || end > table_start {
+            continue;
+        }
+        let ent = &meta[start..end];
+        let eosz = gvariant_offset_size(ent.len());
+        if ent.len() <= eosz {
+            continue;
+        }
+        let Some(k_end) = gvariant_read_offset(ent, ent.len() - eosz, eosz) else {
+            continue;
+        };
+        if k_end == 0 || k_end > ent.len() - eosz {
+            continue;
+        }
+        let key_raw = &ent[..k_end];
+        let key_clean = key_raw.strip_suffix(b"\0").unwrap_or(key_raw);
+        if key_clean != b"xa.data" {
+            continue;
+        }
+        let v_start = gvariant_align8(k_end);
+        let v_end = ent.len() - eosz;
+        if v_start >= v_end {
+            continue;
+        }
+        if let Some(metadata) = summary_xa_data_variant_metadata(&ent[v_start..v_end]) {
+            return Some(metadata);
+        }
+    }
+    None
+}
+
+/// Parse one OSTree summary entry `(s(taya{sv}))` into `(ref_name, metadata_ini)`.
+fn parse_summary_entry_metadata(ent: &[u8]) -> Option<(String, String)> {
+    let eosz = gvariant_offset_size(ent.len());
+    if ent.len() <= eosz {
+        return None;
+    }
+    let k_end = gvariant_read_offset(ent, ent.len() - eosz, eosz)?;
+    if k_end == 0 || k_end > ent.len() - eosz {
+        return None;
+    }
+    let key_raw = &ent[..k_end];
+    let key_clean = key_raw.strip_suffix(b"\0").unwrap_or(key_raw);
+    let ref_name = std::str::from_utf8(key_clean).ok()?.to_string();
+
+    let info_start = gvariant_align8(k_end);
+    let info_end = ent.len() - eosz;
+    if info_start >= info_end {
+        return None;
+    }
+    let info = &ent[info_start..info_end];
+    let iosz = gvariant_offset_size(info.len());
+    if info.len() < 8 + iosz {
+        return None;
+    }
+    let ay_end = gvariant_read_offset(info, info.len() - iosz, iosz)?;
+    if ay_end < 8 || ay_end > info.len() - iosz {
+        return None;
+    }
+    let meta_start = gvariant_align8(ay_end);
+    let meta_end = info.len() - iosz;
+    if meta_start > meta_end {
+        return None;
+    }
+    let metadata = parse_summary_metadata_dict(&info[meta_start..meta_end])?;
+    Some((ref_name, metadata))
+}
+
+/// Enumerate all cached OSTree summary entries that carry Flatpak `xa.data` metadata.
+/// Returns `(ref_name, metadata_ini)` pairs.
+pub fn parse_summary_metadata_entries(buf: &[u8]) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    if buf.len() < 2 {
+        return out;
+    }
+    let osz = gvariant_offset_size(buf.len());
+    if buf.len() <= osz {
+        return out;
+    }
+    let Some(arr_len) = gvariant_read_offset(buf, buf.len() - osz, osz) else {
+        return out;
+    };
+    if arr_len == 0 || arr_len > buf.len() - osz {
+        return out;
+    }
+    let arr = &buf[..arr_len];
+    let aosz = gvariant_offset_size(arr.len());
+    if arr.len() <= aosz {
+        return out;
+    }
+    let Some(table_start) = gvariant_read_offset(arr, arr.len() - aosz, aosz) else {
+        return out;
+    };
+    if table_start > arr.len() - aosz || !(arr.len() - table_start).is_multiple_of(aosz) {
+        return out;
+    }
+    let count = (arr.len() - table_start) / aosz;
+    let mut prev_end = 0usize;
+    for i in 0..count {
+        let Some(end) = gvariant_read_offset(arr, table_start + i * aosz, aosz) else {
+            break;
+        };
+        let start = if i == 0 { 0 } else { gvariant_align8(prev_end) };
+        prev_end = end;
+        if start >= end || end > table_start {
+            continue;
+        }
+        if let Some(pair) = parse_summary_entry_metadata(&arr[start..end]) {
+            out.push(pair);
+        }
+    }
+    out
+}
+
 /// Resolve the local cached summary or subsummary file for `(scope, origin, arch)`.
 fn resolve_cached_summary_path(
     paths: &FlatpakPaths,
@@ -2395,6 +2634,21 @@ pub fn parse_permission_ini(ini: &Ini) -> FlatpakPermissionSet {
     let mut set = FlatpakPermissionSet::default();
     apply_override_ini(&mut set, ini);
     set
+}
+
+/// Build static-manifest [`PermissionEntry`] rows from Flatpak metadata INI text
+/// (base permissions == effective permissions, as no local overrides apply).
+pub fn permission_entries_from_metadata_str(metadata: &str) -> Vec<PermissionEntry> {
+    let Ok(ini) = Ini::load_from_str(metadata) else {
+        return Vec::new();
+    };
+    permission_entries_from_ini(&ini)
+}
+
+/// Build static-manifest [`PermissionEntry`] rows from a parsed Flatpak metadata INI.
+pub fn permission_entries_from_ini(ini: &Ini) -> Vec<PermissionEntry> {
+    let base = parse_permission_ini(ini);
+    build_permission_entries(&base, &base)
 }
 
 pub fn apply_override_ini(target: &mut FlatpakPermissionSet, ini: &Ini) {
@@ -3364,5 +3618,236 @@ mod tests {
             "bd1e73102a06bfbeca637cff97d5bc18d273313fde5f0843ca2b0d9d4ef4bfa1",
             Some("31d2a2a4b5c1f5d6f513033d76ac6ccdf66067969c2a26035c1b8bfc04591afa"),
         ));
+    }
+    fn gv_table_width(base_len: usize, slots: usize) -> usize {
+        let mut osz = 1usize;
+        loop {
+            let total = base_len + slots * osz;
+            let needed = gvariant_offset_size(total);
+            if needed <= osz {
+                return osz;
+            }
+            osz = needed;
+        }
+    }
+
+    fn build_mock_tts_variant(metadata: &str) -> Vec<u8> {
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&0u64.to_le_bytes());
+        payload.extend_from_slice(&0u64.to_le_bytes());
+        payload.extend_from_slice(metadata.as_bytes());
+        payload.push(0);
+        let mut variant = payload;
+        variant.push(0);
+        variant.extend_from_slice(b"(tts)");
+        variant
+    }
+
+    fn build_mock_dict_entry(key: &str, variant: &[u8]) -> Vec<u8> {
+        let mut ent = Vec::new();
+        ent.extend_from_slice(key.as_bytes());
+        ent.push(0);
+        let k_end = ent.len();
+        while ent.len() % 8 != 0 {
+            ent.push(0);
+        }
+        ent.extend_from_slice(variant);
+        let w = gv_table_width(ent.len(), 1);
+        push_gv_offset(&mut ent, k_end, w);
+        ent
+    }
+
+    fn build_mock_metadata_dict(entries: &[(&str, Vec<u8>)]) -> Vec<u8> {
+        let mut arr = Vec::new();
+        let mut ends = Vec::new();
+        for (i, (key, variant)) in entries.iter().enumerate() {
+            if i > 0 {
+                while arr.len() % 8 != 0 {
+                    arr.push(0);
+                }
+            }
+            let ent = build_mock_dict_entry(key, variant);
+            arr.extend_from_slice(&ent);
+            ends.push(arr.len());
+        }
+        if !ends.is_empty() {
+            let w = gv_table_width(arr.len(), ends.len());
+            for e in ends {
+                push_gv_offset(&mut arr, e, w);
+            }
+        }
+        arr
+    }
+
+    fn build_mock_info(commit: &[u8; 32], metadata: &[u8]) -> Vec<u8> {
+        let mut info = Vec::new();
+        info.extend_from_slice(&0u64.to_le_bytes());
+        info.extend_from_slice(commit);
+        let ay_end = info.len();
+        info.extend_from_slice(metadata);
+        let w = gv_table_width(info.len(), 1);
+        push_gv_offset(&mut info, ay_end, w);
+        info
+    }
+
+    fn build_mock_summary_entry_with_metadata(
+        ref_name: &str,
+        commit: &[u8; 32],
+        metadata: Option<&str>,
+    ) -> Vec<u8> {
+        let mut ent = Vec::new();
+        ent.extend_from_slice(ref_name.as_bytes());
+        ent.push(0);
+        let k_end = ent.len();
+        while ent.len() % 8 != 0 {
+            ent.push(0);
+        }
+        let metadata_bytes = metadata
+            .map(|m| build_mock_metadata_dict(&[("xa.data", build_mock_tts_variant(m))]))
+            .unwrap_or_default();
+        let info = build_mock_info(commit, &metadata_bytes);
+        ent.extend_from_slice(&info);
+        let w = gv_table_width(ent.len(), 1);
+        push_gv_offset(&mut ent, k_end, w);
+        ent
+    }
+
+    fn build_mock_summary_with_metadata(entries: &[(&str, [u8; 32], Option<&str>)]) -> Vec<u8> {
+        let mut arr = Vec::new();
+        let mut ends = Vec::new();
+        for (i, (ref_name, commit, metadata)) in entries.iter().enumerate() {
+            if i > 0 {
+                while arr.len() % 8 != 0 {
+                    arr.push(0);
+                }
+            }
+            let ent = build_mock_summary_entry_with_metadata(ref_name, commit, *metadata);
+            arr.extend_from_slice(&ent);
+            ends.push(arr.len());
+        }
+        if !ends.is_empty() {
+            let w = gv_table_width(arr.len(), ends.len());
+            for e in ends {
+                push_gv_offset(&mut arr, e, w);
+            }
+        }
+        let off0 = arr.len();
+        let mut top = arr;
+        let w = gv_table_width(top.len(), 1);
+        push_gv_offset(&mut top, off0, w);
+        top
+    }
+
+    #[test]
+    fn parses_summary_xa_data_metadata_and_permission_entries() {
+        let metadata = "[Application]\nname=org.example.Steam\nruntime=org.gnome.Platform/x86_64/51\n\n[Context]\nshared=ipc;network;\nsockets=pulseaudio;wayland;x11;\ndevices=all;\nfilesystems=xdg-download;host;\n";
+        let summary = build_mock_summary_with_metadata(&[
+            (
+                "app/org.example.Steam/x86_64/stable",
+                [0x11; 32],
+                Some(metadata),
+            ),
+            ("app/org.example.NoMeta/x86_64/stable", [0x22; 32], None),
+            (
+                "runtime/org.example.Platform/x86_64/51",
+                [0x33; 32],
+                Some("[Runtime]\nname=org.example.Platform\n"),
+            ),
+        ]);
+
+        let parsed = parse_summary_metadata_entries(&summary);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].0, "app/org.example.Steam/x86_64/stable");
+        assert_eq!(parsed[0].1, metadata);
+        assert_eq!(parsed[1].0, "runtime/org.example.Platform/x86_64/51");
+
+        let entries = permission_entries_from_metadata_str(metadata);
+        assert!(entries.iter().any(|p| {
+            p.source == "static_manifest"
+                && p.perm_category == "socket"
+                && p.perm_target == "wayland"
+        }));
+        assert!(entries.iter().any(|p| {
+            p.source == "static_manifest"
+                && p.perm_category == "device"
+                && p.perm_target == "all"
+                && p.risk_tier == "elevated"
+        }));
+        assert!(entries.iter().any(|p| {
+            p.source == "static_manifest"
+                && p.perm_category == "filesystem"
+                && p.perm_target == "host"
+        }));
+
+        let fit = boreal_core::trust::classify_wayland_fit(&boreal_core::trust::WaylandFitInput {
+            app_kind: Some(boreal_core::AppKind::Desktop),
+            static_perms: &entries,
+            ..Default::default()
+        });
+        assert_eq!(fit, boreal_core::WaylandFit::WaylandNative);
+
+        let (tier, holes) =
+            boreal_core::trust::classify_confinement(SourceKind::Flatpak, &entries, &[]);
+        assert_ne!(tier, ConfinementTier::StrictSandbox);
+        assert!(holes.iter().any(|h| h.contains("device=all")));
+        assert!(holes.iter().any(|h| h.contains("host")));
+    }
+
+    #[test]
+    fn cached_summary_app_metadata_resolves_legacy_summary_file() {
+        let tmp = TempDir::new().unwrap();
+        let paths = FlatpakPaths::from_root(tmp.path());
+        let summary_dir = paths.user_root.join("repo/tmp/cache/summaries");
+        std::fs::create_dir_all(&summary_dir).unwrap();
+        let metadata = "[Application]\nname=org.example.App\n\n[Context]\nsockets=wayland;\n";
+        let summary = build_mock_summary_with_metadata(&[(
+            "app/org.example.App/x86_64/stable",
+            [0x44; 32],
+            Some(metadata),
+        )]);
+        std::fs::write(summary_dir.join("flathub.summary"), &summary).unwrap();
+
+        let backend = FlatpakBackend::with_paths(paths);
+        let apps = backend.cached_summary_app_metadata(InstallScope::User, "flathub", "x86_64");
+        assert_eq!(apps.len(), 1);
+        assert_eq!(apps[0].0, "org.example.App");
+        assert_eq!(apps[0].1, metadata);
+    }
+
+    #[test]
+    fn installed_flatpak_binary_entries_only_records_existing_paths() {
+        let tmp = TempDir::new().unwrap();
+        let paths = FlatpakPaths::from_root(tmp.path());
+        let commit = "abcdef123456";
+        let commit_dir = paths
+            .user_root
+            .join("app/org.example.App/x86_64/stable")
+            .join(commit);
+        let bin_dir = commit_dir.join("files/bin");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        std::fs::write(bin_dir.join("real-tool"), b"#!/bin/sh\n").unwrap();
+        std::fs::write(
+            commit_dir.join("metadata"),
+            "[Application]\nname=org.example.App\n\n[Context]\nsockets=wayland;\n",
+        )
+        .unwrap();
+        let branch_dir = paths.user_root.join("app/org.example.App/x86_64/stable");
+        std::os::unix::fs::symlink(commit, branch_dir.join("active")).unwrap();
+        let exports_dir = paths.user_root.join("exports/bin");
+        std::fs::create_dir_all(&exports_dir).unwrap();
+        std::fs::write(exports_dir.join("org.example.App"), b"#!/bin/sh\n").unwrap();
+
+        let backend = FlatpakBackend::with_paths(paths);
+        let refs = backend.list_installed_refs(false).unwrap();
+        assert_eq!(refs.len(), 1);
+        let entries = installed_flatpak_binary_entries(
+            backend.paths(),
+            &refs[0],
+            &["real-tool".to_string(), "missing-tool".to_string()],
+        );
+        assert!(entries.iter().all(|(_, p)| Path::new(p).is_file()));
+        assert!(entries.iter().any(|(name, _)| name == "real-tool"));
+        assert!(!entries.iter().any(|(name, _)| name == "missing-tool"));
+        assert!(entries.iter().any(|(name, _)| name == "org.example.App"));
     }
 }

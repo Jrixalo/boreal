@@ -1759,6 +1759,7 @@ fn confinement_color(tier: ConfinementTier) -> Color {
         ConfinementTier::ScopedSandboxBroad => Color::Yellow,
         ConfinementTier::EscapeCapableSandbox => Color::LightRed,
         ConfinementTier::UnsandboxedHost => Color::Red,
+        ConfinementTier::Unknown => Color::DarkGray,
     }
 }
 

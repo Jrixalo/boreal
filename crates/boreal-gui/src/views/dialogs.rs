@@ -1260,16 +1260,14 @@ pub fn open_about_dialog(ctx: &Rc<AppContext>) {
         .debug_info(&debug_info)
         .debug_info_filename("boreal-diagnostics.txt")
         .release_notes(
-            "<p>Boreal 0.3.3:</p>\
+            "<p>Boreal 0.3.4:</p>\
              <ul>\
-               <li>Non-Fedora hosts report an explicit Unsupported mode instead of MutableFedora</li>\
-               <li>Clear RPM backend unavailable errors when dnf5daemon or dnf5 is missing</li>\
-               <li>Search --source works on browse queries and accepts SOURCES labels like 3p-rpm and fedora-rpm</li>\
-               <li>Curated CLI overlay entries no longer claim false Fedora verification</li>\
-               <li>Installed counts agree across status, search --installed, and the Installed view</li>\
-               <li>Pin resolves the current installed version, info deduplicates binaries, and delegated sync reports real Flatpak counts</li>\
-               <li>README and User Guide document non-Fedora Linux support and Fedora-only features</li>\
-               <li>User installs correctly locate boreal-sync for catalog sync</li>\
+               <li>Real Flatpak permissions and Wayland metadata for all apps; unknown metadata reported honestly</li>\
+               <li>Catalog records only real binary paths; Homebrew sources appear only when Homebrew is installed</li>\
+               <li>Catalog engine-version check rebuilds stale catalogs after upgrades</li>\
+               <li>Safer install --source, local file handling, remove, perms, snapshot, and RPM sideload behavior</li>\
+               <li>Blueprint export excludes runtimes/addons and exports real effective permissions</li>\
+               <li>Fix-It hides Fedora-only recovery workflows on unsupported hosts</li>\
              </ul>",
         )
         .build();

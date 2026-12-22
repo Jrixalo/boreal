@@ -137,7 +137,17 @@ pub fn canonicalize_blueprint(bp: &Blueprint) -> Blueprint {
 /// Serialize a [`Blueprint`] to deterministic, canonically ordered YAML using `serde-saphyr`.
 pub fn to_yaml(bp: &Blueprint) -> Result<String, BlueprintError> {
     let canonical = canonicalize_blueprint(bp);
-    serde_saphyr::to_string(&canonical).map_err(|e| BlueprintError::Serialize(e.to_string()))
+    let mut out = String::new();
+    // Folded block scalars hard-wrap long unbroken values (e.g. Flatpak env PATH/XDG_DATA_DIRS)
+    // and YAML folding turns the wrap into a space, corrupting the value on roundtrip.
+    // Emit single-line scalars instead so export -> parse -> diff stays lossless.
+    let options = serde_saphyr::SerializerOptions {
+        prefer_block_scalars: false,
+        ..Default::default()
+    };
+    serde_saphyr::to_fmt_writer_with_options(&mut out, &canonical, options)
+        .map_err(|e| BlueprintError::Serialize(e.to_string()))?;
+    Ok(out)
 }
 
 /// Deserialize a [`Blueprint`] from YAML using pure-Rust `serde-saphyr`.
@@ -559,6 +569,25 @@ mod tests {
         assert_eq!(parsed.cli_tools[0].name, "fd-find");
         assert_eq!(parsed.cli_tools[1].name, "ripgrep");
         assert!(validate_blueprint(&parsed, BlueprintOrigin::RemoteUri).is_ok());
+    }
+
+    #[test]
+    fn long_env_values_round_trip_exactly() {
+        let mut bp = sample_blueprint();
+        let long = "/app/share:/usr/share:/usr/share/runtime/share:/run/host/user-share:/run/host/share:/var/lib/flatpak/exports/share:/var/lib/snapd/desktop".to_string();
+        bp.apps[0]
+            .permissions
+            .env
+            .insert("XDG_DATA_DIRS".to_string(), long.clone());
+        let app_id = bp.apps[0].id.clone();
+        let yaml = to_yaml(&bp).expect("serialize");
+        let parsed = from_yaml(&yaml).expect("deserialize");
+        let app = parsed
+            .apps
+            .iter()
+            .find(|a| a.id == app_id)
+            .expect("app present");
+        assert_eq!(app.permissions.env.get("XDG_DATA_DIRS"), Some(&long));
     }
 
     #[test]

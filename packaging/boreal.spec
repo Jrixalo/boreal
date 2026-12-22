@@ -15,7 +15,7 @@
 %global selinux_module boreal_helper
 
 Name:           boreal
-Version:        0.3.3
+Version:        0.3.4
 Release:        %{?autorelease}%{!?autorelease:1%{?dist}}
 Summary:        Next-generation Fedora Linux app and program store (GTK4 / Libadwaita)
 
@@ -413,7 +413,9 @@ fi
 %endif
 
 %changelog
-%{?autochangelog}%{!?autochangelog:* Wed Dec 23 2026 Boreal Contributors <dev@boreal.dev> - 0.3.3-1
+%{?autochangelog}%{!?autochangelog:* Wed Dec 23 2026 Boreal Contributors <dev@boreal.dev> - 0.3.4-1
+- Trust/catalog truth and CLI safety fixes: Flatpak permission metadata for all apps, real binary paths only, Homebrew gating, host-installed overlay detection, catalog engine-version invalidation, install source/file validation, blueprint export filtering/permissions, perms/snapshot/remove guards, sideload RPM warnings, and Fix-It host gating.
+* Wed Dec 23 2026 Boreal Contributors <dev@boreal.dev> - 0.3.3-1
 - Fix non-Fedora host detection and doctor reporting, dnf5 unavailable errors, browse/source-label search filtering, curated CLI overlay provenance, consistent installed counts, pin version resolution, info binary dedupe, sibling sync Flatpak counts, non-Fedora docs, and user-install boreal-sync lookup.
 * Tue Dec 22 2026 Boreal Contributors <dev@boreal.dev> - 0.3.2-1
 - Add custom flat ChatGPT and Google Antigravity app icons, fresh AI hub/vendor dialog screenshots, and updated docs.

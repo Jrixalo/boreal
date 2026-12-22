@@ -60,6 +60,7 @@ confinement-tight = Entorno aislado acotado
 confinement-broad = Entorno aislado (Acceso amplio)
 confinement-escape = Acceso amplio al anfitrión (Escape de sandbox)
 confinement-host = Paquete sin aislamiento en el anfitrión
+confinement-unknown = Confinamiento desconocido (sin metadatos)
 
 # Planos declarativos (Blueprints)
 blueprint-drift-count = { $count ->

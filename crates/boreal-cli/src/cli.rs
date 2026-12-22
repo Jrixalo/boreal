@@ -234,7 +234,8 @@ impl From<ScopeArg> for boreal_core::InstallScope {
 
 #[derive(Debug, Clone, Args)]
 pub struct InstallArgs {
-    /// Canonical app ID, package name, or binary name to install.
+    /// Canonical app ID, package name, or binary name to install (use `boreal sideload`
+    /// for local .rpm/.flatpak/.AppImage package files).
     pub id: String,
 
     /// Preferred source origin (e.g. flathub, fedora, rpm, homebrew).
@@ -323,7 +324,8 @@ pub struct SideloadArgs {
     /// Path to a local .rpm, .flatpak, .flatpakref, .flatpakrepo, or .AppImage file.
     pub file: PathBuf,
 
-    /// Integrate a verified AppImage into $XDG_DATA_HOME/boreal/appimages/.
+    /// Integrate a verified AppImage into $XDG_DATA_HOME/boreal/appimages/ (AppImage only;
+    /// rejected with a clear error for RPMs).
     #[arg(long)]
     pub integrate: bool,
 

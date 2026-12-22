@@ -23,7 +23,7 @@ use boreal_backends::{
     Dnf5Backend, FlatpakBackend, GpgKeyImportRequest, OrphanedAppData, PermissionOverrideDiff,
     TxRequest,
 };
-use boreal_core::InstallScope;
+use boreal_core::{HostMode, InstallScope};
 use gtk4::prelude::*;
 use libadwaita as adw;
 use libadwaita::prelude::*;
@@ -70,6 +70,86 @@ impl FixItScenario {
             Self::BrokenCoprRepo { .. } => "Fix-It · Broken COPR Repository Recovery",
         }
     }
+}
+
+/// Returns the live host mode from the cached `HostProfile` when present, falling back to cheap
+/// offline detection (`/etc/os-release`, no D-Bus) so the UI never blocks waiting for a probe.
+pub fn current_fixit_host_mode(ctx: &AppContext) -> HostMode {
+    if let Some(profile) = ctx.host_profile.borrow().as_ref() {
+        return profile.mode;
+    }
+    boreal_backends::host::detect_host_mode_offline()
+}
+
+/// Whether a Fix-It recovery workflow applies to the given host mode.
+///
+/// DNF5 package conflict resolution, Fedora media codecs / third-party repositories, and
+/// broken COPR repository recovery are Fedora-only and must never be offered or executed on
+/// unsupported (non-Fedora) hosts. Generic Flatpak/Wayland, disk space, and GPG inspection
+/// workflows remain available everywhere.
+pub fn workflow_available_on_host(mode: HostMode, workflow: &FixItScenario) -> bool {
+    match workflow {
+        FixItScenario::DnfConflict { .. }
+        | FixItScenario::MediaCodecsAndThirdParty { .. }
+        | FixItScenario::BrokenCoprRepo { .. } => mode.is_fedora_family(),
+        FixItScenario::LowDiskSpace { .. }
+        | FixItScenario::UntrustedGpgKey { .. }
+        | FixItScenario::BlurryElectronWayland { .. } => true,
+    }
+}
+
+/// Whether the Fedora media codecs & third-party repositories workflow may be shown/run.
+pub fn show_media_codecs_on_host(mode: HostMode) -> bool {
+    workflow_available_on_host(
+        mode,
+        &FixItScenario::MediaCodecsAndThirdParty { context_note: None },
+    )
+}
+
+/// Short implementation-free reason shown when a Fedora-only workflow is unavailable.
+fn fedora_only_unavailable_message(scenario: &FixItScenario) -> &'static str {
+    match scenario {
+        FixItScenario::DnfConflict { .. } => {
+            "DNF5 package conflict recovery requires a Fedora-family host with DNF5 and is not available on this non-Fedora host. Use your distribution's package manager or Flatpak instead."
+        }
+        FixItScenario::MediaCodecsAndThirdParty { .. } => {
+            "Fedora's OpenH264 repository and third-party repository mechanism only apply to Fedora-family hosts, so this workflow is unavailable on this host. Install codecs through your distribution's package manager or Flatpak/Flathub runtime extensions instead."
+        }
+        FixItScenario::BrokenCoprRepo { .. } => {
+            "COPR repository recovery only applies to Fedora-family hosts and is not available on this non-Fedora host. Use your distribution's package manager or Flatpak instead."
+        }
+        FixItScenario::LowDiskSpace { .. }
+        | FixItScenario::UntrustedGpgKey { .. }
+        | FixItScenario::BlurryElectronWayland { .. } => {
+            "This recovery workflow is not available on this host."
+        }
+    }
+}
+
+/// Renders the informative Fedora-only notice (no copyable/run commands or action buttons)
+/// used when a Fedora-specific workflow is invoked on an unsupported host.
+fn build_fedora_only_unavailable_ui(
+    dialog: &adw::Dialog,
+    body: &gtk4::Box,
+    footer: &gtk4::Box,
+    scenario: &FixItScenario,
+) {
+    body.append(&jx_section_overline("FEDORA-ONLY RECOVERY WORKFLOW"));
+    body.append(&jx_alert(
+        "warning",
+        "boreal-warning-symbolic",
+        "Unavailable on This Host (Fedora-Only)",
+        Some(fedora_only_unavailable_message(scenario)),
+    ));
+
+    let close_btn = gtk4::Button::builder().label("Close").build();
+    {
+        let dlg = dialog.clone();
+        close_btn.connect_clicked(move |_| {
+            dlg.close();
+        });
+    }
+    footer.append(&close_btn);
 }
 
 /// Optional callbacks invoked when a user completes a Fix-It action (e.g. Retry or GPG Trust).
@@ -321,8 +401,14 @@ pub fn open_fixit_dialog(ctx: &Rc<AppContext>, scenario: FixItScenario, callback
         .margin_end(16)
         .build();
     let footer = build_footer_bar();
+    let host_mode = current_fixit_host_mode(ctx);
 
     let (dialog, toast_overlay) = present_jx_dialog(ctx, title, 660, 520, &body, Some(&footer));
+
+    if !workflow_available_on_host(host_mode, &scenario) {
+        build_fedora_only_unavailable_ui(&dialog, &body, &footer, &scenario);
+        return;
+    }
 
     match scenario {
         FixItScenario::DnfConflict {
@@ -396,6 +482,7 @@ pub fn open_fixit_dialog(ctx: &Rc<AppContext>, scenario: FixItScenario, callback
 
 /// Present the central Fix-It Recovery Hub allowing the user to launch any of the 6 workflows.
 pub fn open_fixit_hub_dialog(ctx: &Rc<AppContext>) {
+    let host_mode = current_fixit_host_mode(ctx);
     let body = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(12)
@@ -418,12 +505,16 @@ pub fn open_fixit_hub_dialog(ctx: &Rc<AppContext>) {
 
     let group = plain_pref_group("Recovery Tools", None);
 
-    // Filter to ENABLED COPR repositories only
-    let enabled_copr_repos: Vec<String> = Dnf5Backend::scan_repo_files()
-        .into_iter()
-        .filter(|r| r.enabled && r.id.to_ascii_lowercase().contains("copr"))
-        .map(|r| r.id)
-        .collect();
+    // Filter to ENABLED COPR repositories only (Fedora-only; skip repo scanning elsewhere)
+    let enabled_copr_repos: Vec<String> = if host_mode.is_fedora_family() {
+        Dnf5Backend::scan_repo_files()
+            .into_iter()
+            .filter(|r| r.enabled && r.id.to_ascii_lowercase().contains("copr"))
+            .map(|r| r.id)
+            .collect()
+    } else {
+        Vec::new()
+    };
 
     let workflows: Vec<(&str, &str, &str, FixItScenario)> = vec![
         (
@@ -512,7 +603,12 @@ pub fn open_fixit_hub_dialog(ctx: &Rc<AppContext>) {
         });
     }
 
+    let mut hid_fedora_only_workflow = false;
     for (title, sub, icon, scenario) in workflows {
+        if !workflow_available_on_host(host_mode, &scenario) {
+            hid_fedora_only_workflow = true;
+            continue;
+        }
         let row = plain_action_row(title, Some(sub));
         row.set_activatable(true);
         row.add_prefix(&gtk4::Image::from_icon_name(icon));
@@ -529,6 +625,14 @@ pub fn open_fixit_hub_dialog(ctx: &Rc<AppContext>) {
         group.add(&row);
     }
 
+    if hid_fedora_only_workflow {
+        body.append(&jx_alert(
+            "info",
+            "boreal-info-symbolic",
+            "Fedora-Only Workflows Hidden",
+            Some("DNF5 package conflict, Fedora media codecs & third-party repos, and COPR repository recovery are Fedora-only recovery workflows and are unavailable on this host."),
+        ));
+    }
     body.append(&group);
 }
 
@@ -759,9 +863,12 @@ fn build_low_disk_space_ui(
         .spacing(8)
         .build();
     loading_row.append(&gtk4::Spinner::builder().spinning(true).build());
-    loading_row.append(&gtk4::Label::new(Some(
-        "Scanning unused Flatpak runtimes, orphaned ~/.var/app directories, and installed kernels…",
-    )));
+    let is_fedora_host = current_fixit_host_mode(ctx).is_fedora_family();
+    loading_row.append(&gtk4::Label::new(Some(if is_fedora_host {
+        "Scanning unused Flatpak runtimes, orphaned ~/.var/app directories, and installed kernels…"
+    } else {
+        "Scanning unused Flatpak runtimes and orphaned ~/.var/app directories…"
+    })));
     findings_box.append(&loading_row);
     body.append(&findings_box);
 
@@ -823,12 +930,18 @@ fn build_low_disk_space_ui(
         let done_flag = Rc::clone(&scan_complete);
         let free_btn_weak = free_btn.downgrade();
         let mp = mount_point.clone();
+        let fedora_bg = is_fedora_host;
         ctx.spawn_bg(
             async move {
                 let fp = FlatpakBackend::new();
                 let orphans = fp.scan_orphaned_var_app().unwrap_or_default();
                 let dup_rt = fp.calculate_cross_scope_runtime_cost().ok();
-                let kernels = list_installed_kernels().await;
+                // `rpm -q kernel-core` is Fedora/RPM-only; skip it on unsupported hosts.
+                let kernels = if fedora_bg {
+                    list_installed_kernels().await
+                } else {
+                    Vec::new()
+                };
                 let df_line = read_df_free_line(&mp).await;
                 (orphans, dup_rt, kernels, df_line)
             },
@@ -893,20 +1006,27 @@ fn build_low_disk_space_ui(
                     g.add(&r);
                 }
 
-                let kernel_sub = if kernels.len() > 2 {
-                    format!(
-                        "{} kernel packages installed ({}). To prune old /boot kernels safely: sudo dnf5 remove --oldinstallonly",
-                        kernels.len(),
-                        kernels.join(", ")
-                    )
-                } else {
-                    format!(
-                        "{} kernel package(s) installed (within standard Fedora installonly_limit).",
-                        kernels.len()
-                    )
-                };
-                {
+                if is_fedora_host {
+                    let kernel_sub = if kernels.len() > 2 {
+                        format!(
+                            "{} kernel packages installed ({}). To prune old /boot kernels safely: sudo dnf5 remove --oldinstallonly",
+                            kernels.len(),
+                            kernels.join(", ")
+                        )
+                    } else {
+                        format!(
+                            "{} kernel package(s) installed (within standard Fedora installonly_limit).",
+                            kernels.len()
+                        )
+                    };
                     let r = plain_action_row("Installed Kernels (/boot)", Some(&kernel_sub));
+                    row_icon(&r, "boreal-snapshot-symbolic");
+                    g.add(&r);
+                } else {
+                    let r = plain_action_row(
+                        "Installed Kernels",
+                        Some("Use your distribution's package manager to review and remove old kernels."),
+                    );
                     row_icon(&r, "boreal-snapshot-symbolic");
                     g.add(&r);
                 }
@@ -1099,13 +1219,18 @@ fn build_untrusted_gpg_ui(
 ) {
     body.append(&jx_section_overline("OPENPGP KEY VERIFICATION"));
 
+    let is_fedora_host = current_fixit_host_mode(ctx).is_fedora_family();
     let is_preview = is_gpg_preview_placeholder(&request);
     if is_preview {
         body.append(&jx_alert(
             "info",
             "boreal-info-symbolic",
             "Automatic GPG Approval Preview",
-            Some("No repository GPG key import is currently pending. Real GPG key approval triggers automatically during a transaction when DNF5 encounters an untrusted key."),
+            Some(if is_fedora_host {
+                "No repository GPG key import is currently pending. Real GPG key approval triggers automatically during a transaction when DNF5 encounters an untrusted key."
+            } else {
+                "No repository GPG key import is currently pending. Real GPG key approval triggers automatically during a package transaction when an untrusted repository signing key is encountered."
+            }),
         ));
     } else {
         body.append(&jx_alert(
@@ -1173,17 +1298,22 @@ fn build_untrusted_gpg_ui(
     body.append(&fp_card);
 
     let keyring = Dnf5Backend::scan_gpg_keyrings();
-    body.append(&build_pill(
-        &format!(
+    let keyring_summary = if is_fedora_host {
+        format!(
             "System keyring: {} official Fedora keys ({}), {} local keys ({})",
             keyring.fedora_keys.len(),
             keyring.primary_dir.display(),
             keyring.local_keys.len(),
             keyring.fallback_dir.display()
-        ),
-        "pill-muted",
-        None,
-    ));
+        )
+    } else {
+        format!(
+            "System keyring inspected: {} local keys ({})",
+            keyring.local_keys.len(),
+            keyring.fallback_dir.display()
+        )
+    };
+    body.append(&build_pill(&keyring_summary, "pill-muted", None));
 
     // Strictly fail-closed decision guard: Esc / X / backdrop close ALWAYS invokes on_decision(false)!
     let decided = Rc::new(Cell::new(false));
@@ -1272,6 +1402,12 @@ fn build_media_codecs_ui(
     footer: &gtk4::Box,
     context_note: Option<String>,
 ) {
+    if !show_media_codecs_on_host(current_fixit_host_mode(ctx)) {
+        let scenario = FixItScenario::MediaCodecsAndThirdParty { context_note };
+        build_fedora_only_unavailable_ui(dialog, body, footer, &scenario);
+        return;
+    }
+
     body.append(&jx_section_overline("MEDIA CODECS & REPOSITORIES"));
     body.append(&jx_alert(
         "info",
@@ -1397,6 +1533,12 @@ fn build_media_codecs_ui(
         let tp_btn_c = tp_btn.clone();
 
         enable_h264_btn.connect_clicked(move |btn| {
+            if !show_media_codecs_on_host(current_fixit_host_mode(&ctx_c)) {
+                buf.set_text(
+                    "This workflow is Fedora-only and unavailable on this host.\nNo commands were run and no system changes were made.\n",
+                );
+                return;
+            }
             if busy.replace(true) {
                 return;
             }
@@ -1481,6 +1623,12 @@ fn build_media_codecs_ui(
         let h264_btn_c = enable_h264_btn.clone();
 
         tp_btn.connect_clicked(move |btn| {
+            if !show_media_codecs_on_host(current_fixit_host_mode(&ctx_c)) {
+                buf.set_text(
+                    "This workflow is Fedora-only and unavailable on this host.\nNo commands were run and no system changes were made.\n",
+                );
+                return;
+            }
             if busy.replace(true) {
                 return;
             }
@@ -2240,6 +2388,123 @@ mod tests {
             timestamp: 1_700_000_000,
         };
         assert!(!is_gpg_preview_placeholder(&real));
+    }
+
+    fn sample_scenario() -> FixItScenario {
+        FixItScenario::DnfConflict {
+            targets: Vec::new(),
+            summary: String::new(),
+            problems: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn unsupported_host_hides_fedora_only_workflows() {
+        let mode = HostMode::Unsupported;
+        let fedora_only = [
+            sample_scenario(),
+            FixItScenario::MediaCodecsAndThirdParty { context_note: None },
+            FixItScenario::BrokenCoprRepo {
+                repo_ids: Vec::new(),
+                error_detail: String::new(),
+            },
+        ];
+        for workflow in &fedora_only {
+            assert!(
+                !workflow_available_on_host(mode, workflow),
+                "Fedora-only workflow must be hidden on non-Fedora hosts"
+            );
+        }
+        assert!(!show_media_codecs_on_host(mode));
+
+        let generic = [
+            FixItScenario::LowDiskSpace {
+                mount_point: "/var".to_string(),
+                detail: String::new(),
+            },
+            FixItScenario::UntrustedGpgKey {
+                request: GpgKeyImportRequest {
+                    session_path: String::new(),
+                    key_id: "No Pending Key".to_string(),
+                    user_ids: Vec::new(),
+                    key_fingerprint: String::new(),
+                    key_url: String::new(),
+                    timestamp: 0,
+                },
+            },
+            FixItScenario::BlurryElectronWayland {
+                app_id: String::new(),
+                display_name: String::new(),
+            },
+        ];
+        for workflow in &generic {
+            assert!(
+                workflow_available_on_host(mode, workflow),
+                "Generic Flatpak/Wayland/disk/GPG workflows stay available on non-Fedora hosts"
+            );
+        }
+    }
+
+    #[test]
+    fn fedora_family_hosts_keep_all_fixit_workflows() {
+        let workflows = [
+            sample_scenario(),
+            FixItScenario::LowDiskSpace {
+                mount_point: "/boot".to_string(),
+                detail: String::new(),
+            },
+            FixItScenario::UntrustedGpgKey {
+                request: GpgKeyImportRequest {
+                    session_path: String::new(),
+                    key_id: "No Pending Key".to_string(),
+                    user_ids: Vec::new(),
+                    key_fingerprint: String::new(),
+                    key_url: String::new(),
+                    timestamp: 0,
+                },
+            },
+            FixItScenario::MediaCodecsAndThirdParty { context_note: None },
+            FixItScenario::BlurryElectronWayland {
+                app_id: String::new(),
+                display_name: String::new(),
+            },
+            FixItScenario::BrokenCoprRepo {
+                repo_ids: Vec::new(),
+                error_detail: String::new(),
+            },
+        ];
+        for mode in [
+            HostMode::MutableFedora,
+            HostMode::AtomicRpmOstree,
+            HostMode::AtomicBootc,
+            HostMode::UniversalBlue,
+        ] {
+            for workflow in &workflows {
+                assert!(
+                    workflow_available_on_host(mode, workflow),
+                    "{mode:?} must keep Fix-It workflow available"
+                );
+            }
+            assert!(show_media_codecs_on_host(mode));
+        }
+    }
+
+    #[test]
+    fn fedora_only_unavailable_message_offers_no_commands() {
+        for scenario in [
+            sample_scenario(),
+            FixItScenario::MediaCodecsAndThirdParty { context_note: None },
+            FixItScenario::BrokenCoprRepo {
+                repo_ids: Vec::new(),
+                error_detail: String::new(),
+            },
+        ] {
+            let msg = fedora_only_unavailable_message(&scenario);
+            assert!(msg.to_ascii_lowercase().contains("fedora"));
+            assert!(!msg.contains("sudo "));
+            assert!(!msg.contains("dnf5 config-manager"));
+            assert!(!msg.contains("fedora-third-party enable"));
+        }
     }
 
     #[test]

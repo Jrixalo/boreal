@@ -2,13 +2,17 @@
 
 use crate::cli::*;
 use crate::commands::{
-    StoreStatusReport, UnifiedHistoryRow, dispatch, evaluate_blueprint_yaml, format_info_binaries,
-    format_waybar_payload, hydrate_app_bundle, resolve_app_bundle, resolve_installed_pin_version,
-    update_check_exit_code,
+    StoreStatusReport, UnifiedHistoryRow, cmd_perms_with_backend, cmd_snapshot_with_backend,
+    collect_live_blueprint_and_state_with_flatpak, dispatch, evaluate_blueprint_yaml,
+    format_info_binaries, format_waybar_payload, hydrate_app_bundle, inspect_rpm_file,
+    local_file_install_error, plan_remove_fallback_target, resolve_app_bundle,
+    resolve_installed_pin_version, update_check_exit_code,
 };
 use crate::format::*;
 use crate::tui::{ActiveOverlay, AppState, TuiFilter, TuiTab, handle_key_event, render_frame};
-use boreal_backends::{DuplicateRuntimeCost, OrphanedAppData, TwoLanePlan, UpdateItem};
+use boreal_backends::{
+    DuplicateRuntimeCost, FlatpakBackend, FlatpakPaths, OrphanedAppData, TwoLanePlan, UpdateItem,
+};
 use boreal_core::blueprint::{BlueprintOrigin, LiveAppState, LiveSystemState, to_yaml};
 use boreal_core::{
     AntiFeature, AppKind, AppRecord, BinaryRecord, Blueprint, BlueprintApp, BlueprintCliTool,
@@ -1333,4 +1337,851 @@ fn overlay_provenance_distinguishes_curated_metadata_from_fedora_rpms() {
         assert_eq!(fallback.verify_method, None);
         assert_eq!(fallback.verify_detail, None);
     }
+}
+
+// ============================================================================
+// 5. Regression tests for install source/local-file, remove, perms/snapshot,
+//    sideload RPM warnings and blueprint export filtering/permissions.
+// ============================================================================
+
+fn make_app_record(
+    canonical_id: &str,
+    display_name: &str,
+    app_kind: AppKind,
+    installed_mask: i64,
+    source_mask: i64,
+) -> AppRecord {
+    AppRecord {
+        app_id: 0,
+        canonical_id: canonical_id.to_string(),
+        app_kind,
+        display_name: display_name.to_string(),
+        name_norm: normalize_search_key(display_name),
+        name_en: display_name.to_string(),
+        summary: format!("{display_name} test application"),
+        summary_en: format!("{display_name} test application"),
+        description_md: None,
+        developer_name: None,
+        homepage_url: None,
+        vcs_url: None,
+        bugtracker_url: None,
+        license_spdx: Some("MIT".to_string()),
+        is_foss: true,
+        trust_tier: TrustTier::Tier1OfficialOrVerifiedFoss,
+        is_verified: true,
+        verify_method: None,
+        verify_detail: None,
+        source_mask,
+        installed_mask,
+        has_update: false,
+        has_security_update: false,
+        icon_local_path: None,
+        icon_remote_url: None,
+        accent_color_hex: None,
+        screenshots: Vec::new(),
+        categories: vec!["Utility".to_string()],
+        keywords: vec![normalize_search_key(display_name)],
+        oars_rating_json: None,
+        popularity_score: 10.0,
+        desktop_id: None,
+        aliases: Vec::new(),
+        updated_at: 1_760_000_000,
+    }
+}
+
+fn make_pkg(
+    app_id: i64,
+    source_kind: SourceKind,
+    origin: &str,
+    pkg_name: &str,
+    scope: InstallScope,
+    is_installed: bool,
+) -> PackageRecord {
+    PackageRecord {
+        package_id: 0,
+        app_id,
+        source_kind,
+        origin: origin.to_string(),
+        pkg_name: pkg_name.to_string(),
+        pkg_name_norm: normalize_search_key(pkg_name),
+        arch: "x86_64".to_string(),
+        scope,
+        branch: if source_kind == SourceKind::Flatpak {
+            "stable".to_string()
+        } else {
+            String::new()
+        },
+        ref_string: pkg_name.to_string(),
+        is_installed,
+        installed_evr: is_installed.then(|| "1.0-1".to_string()),
+        available_evr: Some("1.0-1".to_string()),
+        has_update: false,
+        install_reason: if is_installed {
+            "user".to_string()
+        } else {
+            "available".to_string()
+        },
+        download_bytes: 1024,
+        install_bytes: 2048,
+        license_spdx: Some("MIT".to_string()),
+        summary: format!("{pkg_name} package"),
+        homepage_url: None,
+        source_rpm: None,
+        comps_group: None,
+        flatpak_runtime: None,
+        flatpak_eol: None,
+        build_time: 0,
+        install_time: 0,
+        provenance_json: None,
+    }
+}
+
+/// Seed catalog fixture covering blueprint export (#21/#22), remove (#24) and source lookup (#13).
+fn seed_issue_catalog(paths: &BorealPaths) -> CatalogDb {
+    let mut builder = CatalogBuilder::begin(paths).expect("begin issue catalog");
+
+    // Flatpak runtime (must not appear under blueprint apps)
+    let runtime_id = builder
+        .insert_app(&make_app_record(
+            "org.freedesktop.Platform",
+            "Freedesktop Platform",
+            AppKind::Runtime,
+            source_bits::FLATPAK_FLATHUB,
+            source_bits::FLATPAK_FLATHUB,
+        ))
+        .unwrap();
+    builder
+        .insert_package(&make_pkg(
+            runtime_id,
+            SourceKind::Flatpak,
+            "flathub",
+            "org.freedesktop.Platform",
+            InstallScope::System,
+            true,
+        ))
+        .unwrap();
+
+    // Flatpak addon (must not appear under blueprint apps)
+    let addon_id = builder
+        .insert_app(&make_app_record(
+            "org.freedesktop.Platform.codecs-extra",
+            "Platform Codecs",
+            AppKind::Addon,
+            source_bits::FLATPAK_FLATHUB,
+            source_bits::FLATPAK_FLATHUB,
+        ))
+        .unwrap();
+    builder
+        .insert_package(&make_pkg(
+            addon_id,
+            SourceKind::Flatpak,
+            "flathub",
+            "org.freedesktop.Platform.codecs-extra",
+            InstallScope::System,
+            true,
+        ))
+        .unwrap();
+
+    // User-facing desktop app
+    let mc_id = builder
+        .insert_app(&make_app_record(
+            "io.missioncenter.MissionCenter",
+            "Mission Center",
+            AppKind::Desktop,
+            source_bits::FLATPAK_FLATHUB,
+            source_bits::FLATPAK_FLATHUB,
+        ))
+        .unwrap();
+    builder
+        .insert_package(&make_pkg(
+            mc_id,
+            SourceKind::Flatpak,
+            "flathub",
+            "io.missioncenter.MissionCenter",
+            InstallScope::System,
+            true,
+        ))
+        .unwrap();
+
+    // Flatpak console app (in `apps`, never in `cli_tools` as homebrew)
+    let vi_id = builder
+        .insert_app(&make_app_record(
+            "org.freedesktop.Platform.VulkanInfo",
+            "VulkanInfo",
+            AppKind::Console,
+            source_bits::FLATPAK_FLATHUB,
+            source_bits::FLATPAK_FLATHUB,
+        ))
+        .unwrap();
+    builder
+        .insert_package(&make_pkg(
+            vi_id,
+            SourceKind::Flatpak,
+            "flathub",
+            "org.freedesktop.Platform.VulkanInfo",
+            InstallScope::System,
+            true,
+        ))
+        .unwrap();
+
+    // Curated Fedora RPM CLI tool
+    let rg_id = builder
+        .insert_app(&make_app_record(
+            "cli:ripgrep",
+            "ripgrep",
+            AppKind::CliCurated,
+            source_bits::RPM_FEDORA,
+            source_bits::RPM_FEDORA,
+        ))
+        .unwrap();
+    builder
+        .insert_package(&make_pkg(
+            rg_id,
+            SourceKind::Rpm,
+            "fedora",
+            "ripgrep",
+            InstallScope::System,
+            true,
+        ))
+        .unwrap();
+
+    // Host-managed CLI overlay tool + available Homebrew formula (bat)
+    let bat_id = builder
+        .insert_app(&make_app_record(
+            "cli:bat",
+            "bat",
+            AppKind::CliCurated,
+            source_bits::RPM_THIRDPARTY,
+            source_bits::RPM_THIRDPARTY | source_bits::HOMEBREW,
+        ))
+        .unwrap();
+    builder
+        .insert_package(&make_pkg(
+            bat_id,
+            SourceKind::Rpm,
+            "cli-overlay",
+            "bat",
+            InstallScope::System,
+            true,
+        ))
+        .unwrap();
+    builder
+        .insert_package(&make_pkg(
+            bat_id,
+            SourceKind::Homebrew,
+            "homebrew-core",
+            "bat",
+            InstallScope::User,
+            false,
+        ))
+        .unwrap();
+
+    // Non-installed Flatpak app (org.example.NotInstalledApp)
+    let missing_id = builder
+        .insert_app(&make_app_record(
+            "org.example.NotInstalledApp",
+            "Not Installed App",
+            AppKind::Desktop,
+            0,
+            source_bits::FLATPAK_FLATHUB,
+        ))
+        .unwrap();
+    builder
+        .insert_package(&make_pkg(
+            missing_id,
+            SourceKind::Flatpak,
+            "flathub",
+            "org.example.NotInstalledApp",
+            InstallScope::System,
+            false,
+        ))
+        .unwrap();
+
+    builder.finish().expect("finish issue catalog");
+    CatalogDb::open_current(paths).expect("open issue catalog")
+}
+
+fn write_fake_flatpak_app(root: &std::path::Path, app_id: &str, metadata: &str) {
+    let active = root
+        .join("app")
+        .join(app_id)
+        .join("x86_64")
+        .join("stable")
+        .join("active");
+    std::fs::create_dir_all(&active).unwrap();
+    std::fs::write(active.join("metadata"), metadata).unwrap();
+}
+
+fn perm_app_metadata() -> &'static str {
+    "[Application]\nname=PermApp\nruntime=org.freedesktop.Platform/x86_64/24.08\n\
+     [Context]\nfilesystems=xdg-download;\nsockets=wayland;\n"
+}
+
+fn vulkan_info_metadata() -> &'static str {
+    "[Application]\nname=VulkanInfo\nruntime=org.freedesktop.Platform/x86_64/24.08\n\
+     [Context]\nsockets=wayland;\n"
+}
+
+fn extract_perms_args(cli: &Cli) -> &PermsArgs {
+    match &cli.command {
+        Command::Perms(args) => args,
+        _ => panic!("expected perms command"),
+    }
+}
+
+fn extract_snapshot_args(cli: &Cli) -> &SnapshotArgs {
+    match &cli.command {
+        Command::Snapshot(args) => args,
+        _ => panic!("expected snapshot command"),
+    }
+}
+
+#[tokio::test]
+async fn install_source_mismatch_errors_and_never_falls_back() {
+    let tmp = TestTempDir::new("install-source");
+    let paths = BorealPaths::from_root(&tmp.path);
+    let _db = seed_issue_catalog(&paths);
+
+    // `bat` only has cli-overlay (rpm) and homebrew-core (homebrew), not `3p-rpm`.
+    let cli = Cli::parse_from([
+        "boreal",
+        "--root",
+        tmp.path.to_str().unwrap(),
+        "--dry-run",
+        "--no-color",
+        "install",
+        "bat",
+        "--source",
+        "3p-rpm",
+    ]);
+    let err = dispatch(&cli).await.unwrap_err().to_string();
+    assert!(err.contains("'bat' has no '3p-rpm' source"), "{err}");
+    assert!(err.contains("cli-overlay"), "{err}");
+    assert!(err.contains("homebrew-core"), "{err}");
+
+    // Arbitrary bogus source on a Flatpak-only app is also rejected, not ignored.
+    let cli = Cli::parse_from([
+        "boreal",
+        "--root",
+        tmp.path.to_str().unwrap(),
+        "--dry-run",
+        "--no-color",
+        "install",
+        "io.missioncenter.MissionCenter",
+        "--source",
+        "bogus",
+    ]);
+    let err = dispatch(&cli).await.unwrap_err().to_string();
+    assert!(
+        err.contains("'io.missioncenter.MissionCenter' has no 'bogus' source"),
+        "{err}"
+    );
+    assert!(err.contains("flathub"), "{err}");
+
+    // Valid requested source still resolves and succeeds.
+    let cli = Cli::parse_from([
+        "boreal",
+        "--root",
+        tmp.path.to_str().unwrap(),
+        "--dry-run",
+        "--no-color",
+        "install",
+        "io.missioncenter.MissionCenter",
+        "--source",
+        "flathub",
+    ]);
+    assert_eq!(dispatch(&cli).await.unwrap(), BorealExitCode::Success);
+
+    // Matching by source kind (`rpm`) resolves to the Fedora RPM package.
+    let cli = Cli::parse_from([
+        "boreal",
+        "--root",
+        tmp.path.to_str().unwrap(),
+        "--dry-run",
+        "--no-color",
+        "install",
+        "cli:ripgrep",
+        "--source",
+        "rpm",
+    ]);
+    assert_eq!(dispatch(&cli).await.unwrap(), BorealExitCode::Success);
+}
+
+#[tokio::test]
+async fn install_rejects_local_package_file_paths() {
+    let tmp = TestTempDir::new("install-local-file");
+    let paths = BorealPaths::from_root(&tmp.path);
+    let _db = seed_issue_catalog(&paths);
+
+    let rpm_path = tmp.path.join("chatgpt-x86_64.rpm");
+    std::fs::write(&rpm_path, b"\xED\xAB\xEE\xDBdummy-rpm").unwrap();
+    let appimage_path = tmp.path.join("demo.AppImage");
+    std::fs::write(&appimage_path, b"\x7fELF-dummy").unwrap();
+
+    let candidates: Vec<String> = vec![
+        rpm_path.display().to_string(),
+        appimage_path.display().to_string(),
+        "/tmp/boreal-missing-test/chatgpt-x86_64.rpm".to_string(),
+        "./chatgpt-x86_64.rpm".to_string(),
+        "missing.flatpakref".to_string(),
+    ];
+    for id in candidates {
+        let cli = Cli::parse_from([
+            "boreal",
+            "--root",
+            tmp.path.to_str().unwrap(),
+            "--dry-run",
+            "--no-color",
+            "install",
+            id.as_str(),
+        ]);
+        let err = dispatch(&cli).await.unwrap_err().to_string();
+        assert!(err.contains("looks like a local file"), "{id}: {err}");
+        assert!(err.contains("boreal sideload"), "{id}: {err}");
+    }
+
+    // Existing non-package file path is also treated as a local file.
+    let plain_file = tmp.path.join("local-file");
+    std::fs::write(&plain_file, b"data").unwrap();
+    let err = local_file_install_error(plain_file.to_str().unwrap())
+        .unwrap_or_else(|| panic!("plain local file path should be rejected"));
+    assert!(err.contains("boreal sideload"), "{err}");
+
+    // Normal app IDs and bare binary names are unaffected.
+    assert!(local_file_install_error("org.mozilla.firefox").is_none());
+    assert!(local_file_install_error("io.missioncenter.MissionCenter").is_none());
+    assert!(local_file_install_error("ripgrep").is_none());
+    assert!(local_file_install_error("bat").is_none());
+}
+
+#[test]
+fn remove_non_installed_and_host_managed_targets_do_not_fall_back_to_dnf5() {
+    let tmp = TestTempDir::new("remove-plan");
+    let paths = BorealPaths::from_root(&tmp.path);
+    let db = seed_issue_catalog(&paths);
+
+    // Non-installed Flatpak catalog app -> clear "not installed" error (no dnf5).
+    let missing = resolve_app_bundle(&db, "org.example.NotInstalledApp").unwrap();
+    let err = plan_remove_fallback_target("org.example.NotInstalledApp", None, Some(&missing))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("'org.example.NotInstalledApp' is not installed"),
+        "{err}"
+    );
+    assert!(!err.contains("RPM backend unavailable"), "{err}");
+
+    // cli-overlay host-managed tool (`bat`) -> explain host package manager, never dnf5.
+    let bat = resolve_app_bundle(&db, "bat").unwrap();
+    let err = plan_remove_fallback_target("bat", None, Some(&bat))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("host package manager"), "{err}");
+    assert!(err.contains("Boreal cannot remove"), "{err}");
+    assert!(!err.contains("RPM backend unavailable"), "{err}");
+    assert!(!err.contains("dnf5daemon"), "{err}");
+
+    // Installed, dnf5-managed RPM -> returns the package name for the dnf5 path.
+    let ripgrep = resolve_app_bundle(&db, "ripgrep").unwrap();
+    assert_eq!(
+        plan_remove_fallback_target("cli:ripgrep", None, Some(&ripgrep)).unwrap(),
+        "ripgrep"
+    );
+
+    // Explicit `--source rpm` may target a raw RPM package name not found in the catalog.
+    assert_eq!(
+        plan_remove_fallback_target("some-raw-pkg", Some("rpm"), None).unwrap(),
+        "some-raw-pkg"
+    );
+    // Without an explicit RPM source, an unknown target is reported as not installed.
+    let err = plan_remove_fallback_target("ghost-app", None, None)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("'ghost-app' is not installed"), "{err}");
+}
+
+#[tokio::test]
+async fn remove_dispatch_reports_not_installed_without_rpm_backend_error() {
+    let tmp = TestTempDir::new("remove-dispatch");
+    let paths = BorealPaths::from_root(&tmp.path);
+    let _db = seed_issue_catalog(&paths);
+
+    let cli = Cli::parse_from([
+        "boreal",
+        "--root",
+        tmp.path.to_str().unwrap(),
+        "--dry-run",
+        "--no-color",
+        "remove",
+        "org.example.NotInstalledApp",
+    ]);
+    let err = dispatch(&cli).await.unwrap_err().to_string();
+    assert!(
+        err.contains("'org.example.NotInstalledApp' is not installed"),
+        "{err}"
+    );
+    assert!(!err.contains("RPM backend unavailable"), "{err}");
+
+    let cli = Cli::parse_from([
+        "boreal",
+        "--root",
+        tmp.path.to_str().unwrap(),
+        "--dry-run",
+        "--no-color",
+        "remove",
+        "bat",
+    ]);
+    let err = dispatch(&cli).await.unwrap_err().to_string();
+    assert!(err.contains("host package manager"), "{err}");
+    assert!(!err.contains("RPM backend unavailable"), "{err}");
+}
+
+#[test]
+fn perms_and_snapshot_reject_non_installed_apps_and_allow_installed_apps() {
+    let tmp = TestTempDir::new("perms-installed-check");
+    let fp_paths = FlatpakPaths::from_root(&tmp.path);
+    let fp = FlatpakBackend::with_paths(fp_paths.clone());
+    write_fake_flatpak_app(
+        &fp_paths.user_root,
+        "org.example.InstalledApp",
+        perm_app_metadata(),
+    );
+
+    // Non-installed app: set (dry-run and real) rejected with the standard message.
+    for argv in [
+        vec![
+            "boreal",
+            "--dry-run",
+            "perms",
+            "set",
+            "org.example.NotInstalled",
+            "--no-filesystem",
+            "host",
+        ],
+        vec![
+            "boreal",
+            "perms",
+            "set",
+            "org.example.NotInstalled",
+            "--no-filesystem",
+            "host",
+        ],
+        vec![
+            "boreal",
+            "--dry-run",
+            "perms",
+            "reset",
+            "org.example.NotInstalled",
+        ],
+        vec!["boreal", "perms", "reset", "org.example.NotInstalled"],
+        vec![
+            "boreal",
+            "--dry-run",
+            "snapshot",
+            "create",
+            "org.example.NotInstalled",
+        ],
+    ] {
+        let cli = Cli::parse_from(argv);
+        let result = match &cli.command {
+            Command::Perms(_) => {
+                cmd_perms_with_backend(&cli, &Palette::plain(), extract_perms_args(&cli), &fp)
+            }
+            Command::Snapshot(_) => {
+                cmd_snapshot_with_backend(&cli, &Palette::plain(), extract_snapshot_args(&cli), &fp)
+            }
+            _ => unreachable!(),
+        };
+        let err = result.unwrap_err().to_string();
+        assert!(
+            err.contains("Flatpak app 'org.example.NotInstalled' is not installed"),
+            "{err}"
+        );
+    }
+    assert!(
+        !fp_paths
+            .user_root
+            .join("overrides/org.example.NotInstalled")
+            .exists()
+    );
+
+    // Installed app: set writes the override, reset removes it, snapshot dry-run succeeds.
+    let cli = Cli::parse_from([
+        "boreal",
+        "perms",
+        "set",
+        "org.example.InstalledApp",
+        "--no-filesystem",
+        "host",
+    ]);
+    assert_eq!(
+        cmd_perms_with_backend(&cli, &Palette::plain(), extract_perms_args(&cli), &fp).unwrap(),
+        BorealExitCode::Success
+    );
+    let override_path = fp_paths
+        .user_root
+        .join("overrides/org.example.InstalledApp");
+    assert!(override_path.is_file());
+    let content = std::fs::read_to_string(&override_path).unwrap();
+    assert!(content.contains("!host"), "{content}");
+    assert!(
+        fp.get_effective_permissions("org.example.InstalledApp")
+            .unwrap()
+            .has_user_override
+    );
+
+    let cli = Cli::parse_from([
+        "boreal",
+        "--dry-run",
+        "snapshot",
+        "create",
+        "org.example.InstalledApp",
+    ]);
+    assert_eq!(
+        cmd_snapshot_with_backend(&cli, &Palette::plain(), extract_snapshot_args(&cli), &fp)
+            .unwrap(),
+        BorealExitCode::Success
+    );
+
+    let cli = Cli::parse_from(["boreal", "perms", "reset", "org.example.InstalledApp"]);
+    assert_eq!(
+        cmd_perms_with_backend(&cli, &Palette::plain(), extract_perms_args(&cli), &fp).unwrap(),
+        BorealExitCode::Success
+    );
+    assert!(!override_path.exists());
+}
+
+#[tokio::test]
+async fn blueprint_export_filters_non_user_apps_and_console_duplicates() {
+    let tmp = TestTempDir::new("blueprint-filter");
+    let paths = BorealPaths::from_root(&tmp.path);
+    let _db = seed_issue_catalog(&paths);
+
+    let fp_paths = FlatpakPaths::from_root(&tmp.path);
+    write_fake_flatpak_app(
+        &fp_paths.user_root,
+        "org.freedesktop.Platform.VulkanInfo",
+        vulkan_info_metadata(),
+    );
+    write_fake_flatpak_app(
+        &fp_paths.user_root,
+        "org.example.PermApp",
+        perm_app_metadata(),
+    );
+    let fp = FlatpakBackend::with_paths(fp_paths);
+
+    let (bp, live) =
+        collect_live_blueprint_and_state_with_flatpak(&paths, Some("Filter Test"), &fp).await;
+
+    let app_ids: Vec<&str> = bp.apps.iter().map(|a| a.id.as_str()).collect();
+    assert!(
+        !app_ids.contains(&"org.freedesktop.Platform"),
+        "runtime leaked into apps: {app_ids:?}"
+    );
+    assert!(
+        !app_ids.contains(&"org.freedesktop.Platform.codecs-extra"),
+        "addon leaked into apps: {app_ids:?}"
+    );
+    assert!(
+        app_ids.contains(&"io.missioncenter.MissionCenter"),
+        "{app_ids:?}"
+    );
+    assert!(
+        app_ids
+            .iter()
+            .filter(|id| **id == "org.freedesktop.Platform.VulkanInfo")
+            .count()
+            == 1,
+        "console Flatpak should appear once in apps: {app_ids:?}"
+    );
+    assert!(
+        !live.installed_apps.contains_key("org.freedesktop.Platform"),
+        "runtime leaked into live state"
+    );
+    assert!(
+        !live
+            .installed_apps
+            .contains_key("org.freedesktop.Platform.codecs-extra"),
+        "addon leaked into live state"
+    );
+
+    // Flatpak console app must not be duplicated as a Homebrew CLI tool.
+    let cli_names: Vec<&str> = bp.cli_tools.iter().map(|t| t.name.as_str()).collect();
+    assert!(
+        !cli_names.contains(&"org.freedesktop.Platform.VulkanInfo"),
+        "Flatpak console app leaked into cli_tools: {cli_names:?}"
+    );
+    let ripgrep = bp
+        .cli_tools
+        .iter()
+        .find(|t| t.name == "ripgrep")
+        .expect("ripgrep CLI tool present");
+    assert_eq!(
+        ripgrep.atomic_backend, None,
+        "Fedora RPM tool must not be labelled homebrew"
+    );
+    let bat = bp
+        .cli_tools
+        .iter()
+        .find(|t| t.name == "bat")
+        .expect("bat CLI tool present");
+    assert_eq!(
+        bat.atomic_backend, None,
+        "host cli-overlay tool must not be labelled homebrew"
+    );
+}
+
+#[tokio::test]
+async fn blueprint_export_includes_effective_permissions_without_user_override() {
+    let tmp = TestTempDir::new("blueprint-perms");
+    let paths = BorealPaths::from_root(&tmp.path);
+    let _db = seed_issue_catalog(&paths);
+
+    let fp_paths = FlatpakPaths::from_root(&tmp.path);
+    write_fake_flatpak_app(
+        &fp_paths.user_root,
+        "org.example.PermApp",
+        perm_app_metadata(),
+    );
+    let fp = FlatpakBackend::with_paths(fp_paths);
+
+    let eff = fp.get_effective_permissions("org.example.PermApp").unwrap();
+    assert!(!eff.has_user_override, "fixture must have no user override");
+
+    let (bp, live) =
+        collect_live_blueprint_and_state_with_flatpak(&paths, Some("Perm Test"), &fp).await;
+
+    let exported = bp
+        .apps
+        .iter()
+        .find(|a| a.id == "org.example.PermApp")
+        .expect("PermApp in exported blueprint");
+    assert_eq!(
+        exported.permissions.filesystems,
+        vec!["xdg-download".to_string()]
+    );
+    assert_eq!(exported.permissions.sockets, vec!["wayland".to_string()]);
+
+    let live_perm = &live
+        .installed_apps
+        .get("org.example.PermApp")
+        .expect("PermApp in live state")
+        .permissions;
+    assert_eq!(live_perm.filesystems, exported.permissions.filesystems);
+    assert_eq!(live_perm.sockets, exported.permissions.sockets);
+
+    // Export -> diff roundtrip must converge instead of reporting permission drift.
+    let yaml = to_yaml(&bp).expect("serialize blueprint");
+    let (_, drift, _warnings) =
+        evaluate_blueprint_yaml(&yaml, &live, BlueprintOrigin::LocalFile).expect("diff");
+    assert!(
+        drift.is_converged(),
+        "exported blueprint should converge: {drift:?}"
+    );
+}
+
+#[tokio::test]
+async fn sideload_rpm_warns_when_rpm_binary_missing_or_fails() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = TestTempDir::new("sideload-rpm");
+    let rpm_file = tmp.path.join("sample.rpm");
+    std::fs::write(&rpm_file, b"\xED\xAB\xEE\xDBdummy-rpm").unwrap();
+
+    // Missing rpm binary -> explicit warning, empty details not silent.
+    let mut details = BTreeMap::new();
+    let mut warnings = Vec::new();
+    inspect_rpm_file(
+        &rpm_file,
+        std::path::Path::new("/nonexistent/boreal-test/missing-rpm"),
+        &mut details,
+        &mut warnings,
+    )
+    .await;
+    assert!(details.is_empty());
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("rpm binary not found") && w.contains("skipped")),
+        "{warnings:?}"
+    );
+
+    // Non-zero rpm exit -> warning instead of silence.
+    let failing = tmp.path.join("fake-rpm-fail");
+    std::fs::write(&failing, "#!/bin/sh\nexit 1\n").unwrap();
+    std::fs::set_permissions(&failing, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut details = BTreeMap::new();
+    let mut warnings = Vec::new();
+    inspect_rpm_file(&rpm_file, &failing, &mut details, &mut warnings).await;
+    assert!(details.is_empty());
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("rpm failed to inspect") && w.contains("skipped")),
+        "{warnings:?}"
+    );
+
+    // Working rpm binary populates details (and scriptlet/unsigned warnings).
+    let working = tmp.path.join("fake-rpm-ok");
+    std::fs::write(
+        &working,
+        "#!/bin/sh\n\
+         case \"$*\" in\n\
+           *--scripts*) echo '/bin/sh scriptlet'; ;;\n\
+           *) printf 'demo\\n1.0-1\\nx86_64\\nMIT\\nDemo package\\n(none)\\n';;\n\
+         esac\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&working, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut details = BTreeMap::new();
+    let mut warnings = Vec::new();
+    inspect_rpm_file(&rpm_file, &working, &mut details, &mut warnings).await;
+    assert_eq!(details.get("name").map(String::as_str), Some("demo"));
+    assert_eq!(details.get("evr").map(String::as_str), Some("1.0-1"));
+    assert_eq!(details.get("arch").map(String::as_str), Some("x86_64"));
+    assert_eq!(details.get("license").map(String::as_str), Some("MIT"));
+    assert_eq!(
+        details.get("summary").map(String::as_str),
+        Some("Demo package")
+    );
+    assert_eq!(details.get("signature").map(String::as_str), Some("(none)"));
+    assert_eq!(
+        details.get("root_scripts").map(String::as_str),
+        Some("present")
+    );
+    assert!(
+        warnings.iter().any(|w| w.contains("unsigned")),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings.iter().any(|w| w.contains("scriptlets")),
+        "{warnings:?}"
+    );
+}
+
+#[tokio::test]
+async fn sideload_rpm_integrate_is_rejected_with_clear_error() {
+    let tmp = TestTempDir::new("sideload-integrate");
+    let paths = BorealPaths::from_root(&tmp.path);
+    let rpm_file = tmp.path.join("sample.rpm");
+    std::fs::write(&rpm_file, b"\xED\xAB\xEE\xDBdummy-rpm").unwrap();
+
+    let cli = Cli::parse_from([
+        "boreal",
+        "--root",
+        tmp.path.to_str().unwrap(),
+        "--no-color",
+        "sideload",
+        rpm_file.to_str().unwrap(),
+        "--integrate",
+    ]);
+    let err = dispatch(&cli).await.unwrap_err().to_string();
+    assert!(
+        err.contains("--integrate is not supported for RPM"),
+        "{err}"
+    );
+    assert!(err.contains("dnf5 install"), "{err}");
+
+    // Confirm no accidental AppImage integration occurred.
+    assert!(!paths.appimages_dir().exists());
 }

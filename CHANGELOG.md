@@ -2,6 +2,25 @@
 
 All notable user-facing changes to **Boreal** are documented in this file.
 
+## [0.3.4] — 2026-12-23
+
+### Fixed
+- **Flatpak Metadata Permissions:** Sync now parses cached remote OSTree summary metadata (`xa.data`) and stores real base permissions for all Flatpak apps, not just installed refs; installed refs still layer user overrides (#15).
+- **Wayland Filter & Display Pillar:** `search --wayland` now matches uninstalled Flathub apps from their real manifest sockets instead of only the three installed apps, and the Display pillar reports Wayland fit honestly (#16).
+- **Unknown Confinement Honesty:** Apps without permission metadata are reported as `Unknown` instead of falsely claiming `Strict Sandbox` / "no static sandbox holes" (#15).
+- **Real Binary Paths Only:** Catalog binary rows now include only paths that actually exist on the host (or real Flatpak deployment/export paths); fabricated `/usr/bin/...` and Homebrew paths are gone, so `bin:` search only matches real binaries (#14).
+- **Homebrew Candidate Gating:** Phantom Homebrew source candidates are only created when Homebrew is actually installed, never merely because the host is Atomic or non-Fedora (#12).
+- **Host-installed Overlay Detection:** The daemon sync path checks `/usr/bin` for CLI-overlay binaries, so host-installed tools (pacman/apt/etc.) are marked installed and appear in `search --installed` (#20).
+- **Catalog Engine Version:** Sync stores the Boreal engine version in catalog metadata and preflight invalidates catalogs built by a previous version, automatically rebuilding after upgrades (#17).
+- **Overlay License Fallback:** CLI-overlay entries persist the FOSS license fallback used by trust assessment instead of leaving `license_spdx` NULL; `boreal trust` no longer labels FOSS tools as "Proprietary / Unknown" (#25).
+- **Blueprint Export Filtering & Permissions:** Blueprint export excludes Flatpak runtimes/addons/libraries and duplicate Flatpak console apps from `cli_tools`, hardcodes `homebrew` only when genuinely installed, and exports real effective permissions without requiring a user override; export → diff roundtrips converge (#21, #22).
+- **Install Source & Local File Validation:** `boreal install --source` now errors with available sources when the requested source does not match instead of silently choosing another; local file paths are rejected with a `boreal sideload` hint instead of being passed to Flatpak (#13, #19).
+- **Safe Remove, Perms & Snapshot Checks:** `boreal remove` errors for non-installed or host-managed apps instead of falling into dnf5; `perms set/reset` and `snapshot create` validate the Flatpak app is installed even on `--dry-run` (#24, #23).
+- **Sideload RPM Honesty:** Missing/failing `rpm` inspection emits explicit warnings instead of silently returning empty details; `--integrate` with an RPM fails clearly as unsupported (#26).
+- **Fix-It Host Gating:** Non-Fedora hosts hide Fedora-only DNF5/COPR/media-codec recovery workflows and never display `dnf5`/`fedora-third-party` commands (#18).
+
+---
+
 ## [0.3.3] — 2026-12-23
 
 ### Fixed

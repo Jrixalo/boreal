@@ -320,6 +320,10 @@ pub fn classify_confinement(
         return (ConfinementTier::UnsandboxedHost, vec![hole]);
     }
 
+    if source_kind == SourceKind::Flatpak && static_perms.is_empty() {
+        return (ConfinementTier::Unknown, Vec::new());
+    }
+
     let effective = resolve_effective_flatpak_perms(static_perms);
 
     let mut tier = ConfinementTier::StrictSandbox;
@@ -894,6 +898,7 @@ mod tests {
         let (c_escape, _) = classify_confinement(SourceKind::Flatpak, &escape_perms, &[]);
         let (c_rpm, _) = classify_confinement(SourceKind::Rpm, &[], &[]);
         let (c_brew, _) = classify_confinement(SourceKind::Homebrew, &[], &[]);
+        let (c_unknown, unknown_holes) = classify_confinement(SourceKind::Flatpak, &[], &[]);
 
         assert_eq!(c_strict, ConfinementTier::StrictSandbox);
         assert!(holes_strict.is_empty());
@@ -902,6 +907,9 @@ mod tests {
         assert_eq!(c_escape, ConfinementTier::EscapeCapableSandbox);
         assert_eq!(c_rpm, ConfinementTier::UnsandboxedHost);
         assert_eq!(c_brew, ConfinementTier::UnsandboxedHost);
+        assert_eq!(c_unknown, ConfinementTier::Unknown);
+        assert!(unknown_holes.is_empty());
+        assert!(c_unknown < c_rpm);
 
         // Strict Anti-Paradox ordering invariant:
         assert!(c_strict > c_tight);

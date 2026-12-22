@@ -9,8 +9,12 @@ use boreal_appstream::{
     AppStreamComponent, LocaleChain, discover_all_catalogs, load_all_catalogs,
     load_cli_overlay_with_user_override, load_id_equivalences,
 };
+use boreal_backends::flatpak::{
+    installed_flatpak_binary_entries, permission_entries_from_metadata_str,
+};
 use boreal_backends::{
-    Dnf5Backend, FlatpakBackend, HostProbe, InstalledFlatpakRef, RpmListOptions, StreamedRpmPackage,
+    Dnf5Backend, FlatpakBackend, FlatpakPaths, HostProbe, InstalledFlatpakRef, RpmListOptions,
+    StreamedRpmPackage,
 };
 use boreal_core::trust::is_fedora_official_rpm_origin;
 use boreal_core::{
@@ -21,9 +25,65 @@ use boreal_core::{
     strip_desktop_suffix,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use tracing::{debug, warn};
+
+/// Sync engine version recorded in catalog metadata to invalidate stale catalogs after upgrades.
+const CATALOG_ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+fn homebrew_installed() -> bool {
+    if Path::new("/home/linuxbrew/.linuxbrew/bin/brew").is_file()
+        || Path::new("/opt/homebrew/bin/brew").is_file()
+        || Path::new("/usr/local/bin/brew").is_file()
+        || Path::new("/usr/bin/brew").is_file()
+    {
+        return true;
+    }
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            if dir.join("brew").is_file() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Collect cached Flatpak summary permissions keyed by lowercase `(origin, app_id)` for all
+/// Flatpak AppStream origins.
+fn collect_cached_flatpak_permissions(
+    backend: &FlatpakBackend,
+    components: &[AppStreamComponent],
+) -> HashMap<(String, String), Vec<PermissionEntry>> {
+    let native_arch = boreal_appstream::native_flatpak_arch().to_string();
+    let mut keys: HashSet<(InstallScope, String, String)> = HashSet::new();
+    for comp in components
+        .iter()
+        .filter(|c| c.source_kind == SourceKind::Flatpak)
+    {
+        let arch = comp
+            .bundle
+            .as_ref()
+            .and_then(|b| b.ref_string.split('/').nth(2))
+            .filter(|a| !a.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| native_arch.clone());
+        keys.insert((comp.scope, comp.origin.clone(), arch));
+    }
+    let mut out: HashMap<(String, String), Vec<PermissionEntry>> = HashMap::new();
+    for (scope, origin, arch) in keys {
+        for (app_id, metadata) in backend.cached_summary_app_metadata(scope, &origin, &arch) {
+            let entries = permission_entries_from_metadata_str(&metadata);
+            if entries.is_empty() {
+                continue;
+            }
+            out.entry((origin.to_ascii_lowercase(), app_id.to_ascii_lowercase()))
+                .or_insert(entries);
+        }
+    }
+    out
+}
 
 /// Options controlling `boreal sync`.
 #[derive(Debug, Clone)]
@@ -310,6 +370,7 @@ pub async fn run_builtin_sync(paths: &BorealPaths, opts: &SyncOptions) -> Result
     // Read installed Flatpak refs directly from disk (zero root)
     let fp_backend = FlatpakBackend::new();
     let installed_flatpaks = fp_backend.list_installed_refs(false).unwrap_or_default();
+    let flatpak_remote_perms = collect_cached_flatpak_permissions(&fp_backend, &loaded.components);
     let installed_fp_map: HashMap<(String, InstallScope), InstalledFlatpakRef> = installed_flatpaks
         .iter()
         .map(|r| ((r.app_id.clone(), r.scope), r.clone()))
@@ -364,6 +425,7 @@ pub async fn run_builtin_sync(paths: &BorealPaths, opts: &SyncOptions) -> Result
             &installed_fp_map,
             &installed_fp_by_id,
             &installed_rpm_by_name,
+            fp_backend.paths(),
             &mut extra_pkg_meta,
         );
         candidates.push(cand);
@@ -399,7 +461,7 @@ pub async fn run_builtin_sync(paths: &BorealPaths, opts: &SyncOptions) -> Result
                     download_bytes: 0,
                     flatpak_runtime: fp.runtime.clone(),
                     flatpak_eol: fp.eol.clone(),
-                    binary_paths: Vec::new(),
+                    binary_paths: installed_flatpak_binary_entries(fp_backend.paths(), fp, &[]),
                     source_rpm: None,
                     build_time: 0,
                     install_time: 0,
@@ -458,10 +520,13 @@ pub async fn run_builtin_sync(paths: &BorealPaths, opts: &SyncOptions) -> Result
             .binaries
             .iter()
             .map(|b| (b.clone(), format!("/usr/bin/{b}")))
+            .filter(|(_, path)| Path::new(path).is_file())
             .collect();
         if let Some(p) = rpm_hit {
             for (bn, bp) in p.binary_names.iter().zip(p.binary_paths.iter()) {
-                if !binary_paths.iter().any(|(existing, _)| existing == bn) {
+                if Path::new(bp).is_file()
+                    && !binary_paths.iter().any(|(existing, _)| existing == bn)
+                {
                     binary_paths.push((bn.clone(), bp.clone()));
                 }
             }
@@ -507,7 +572,10 @@ pub async fn run_builtin_sync(paths: &BorealPaths, opts: &SyncOptions) -> Result
             summary: cli.summary.clone(),
             description_md: desc,
             homepage_url: cli.homepage.clone(),
-            license_spdx: rpm_hit.and_then(|p| p.license.clone()),
+            license_spdx: rpm_hit
+                .and_then(|p| p.license.clone())
+                .filter(|l| !l.trim().is_empty())
+                .or_else(|| Some("MIT".to_string())),
             is_foss: true,
             trust_tier,
             is_verified,
@@ -523,8 +591,35 @@ pub async fn run_builtin_sync(paths: &BorealPaths, opts: &SyncOptions) -> Result
             ..Default::default()
         });
 
-        // Also add Homebrew source candidate if declared in overlay
-        if let Some(brew_name) = &cli.homebrew {
+        // Also add Homebrew source candidate when declared in overlay and Homebrew is installed
+        if homebrew_installed()
+            && let Some(brew_name) = &cli.homebrew
+        {
+            let brew_binary_paths: Vec<(String, String)> = cli
+                .binaries
+                .iter()
+                .map(|b| (b.clone(), format!("/home/linuxbrew/.linuxbrew/bin/{b}")))
+                .filter(|(_, path)| Path::new(path).is_file())
+                .collect();
+            extra_pkg_meta.insert(
+                (
+                    SourceKind::Homebrew,
+                    "homebrew".to_string(),
+                    brew_name.clone(),
+                    InstallScope::User,
+                ),
+                ExtraPkgMeta {
+                    arch: std::env::consts::ARCH.to_string(),
+                    install_bytes: 0,
+                    download_bytes: 0,
+                    flatpak_runtime: None,
+                    flatpak_eol: None,
+                    binary_paths: brew_binary_paths,
+                    source_rpm: None,
+                    build_time: 0,
+                    install_time: 0,
+                },
+            );
             candidates.push(SourceCandidate {
                 raw_id: format!("cli:{}", cli.rpm),
                 pkg_name: brew_name.clone(),
@@ -537,6 +632,7 @@ pub async fn run_builtin_sync(paths: &BorealPaths, opts: &SyncOptions) -> Result
                 display_name: cli.name.clone(),
                 summary: cli.summary.clone(),
                 homepage_url: cli.homepage.clone(),
+                license_spdx: Some("MIT".to_string()),
                 is_foss: true,
                 trust_tier: boreal_core::TrustTier::Tier3CommunityPackaged,
                 binaries: cli.binaries.clone(),
@@ -555,6 +651,7 @@ pub async fn run_builtin_sync(paths: &BorealPaths, opts: &SyncOptions) -> Result
     builder.set_meta("synced_at", &now.to_string())?;
     builder.set_meta("locale", locale.primary_tag())?;
     builder.set_meta("host_mode", &format!("{:?}", host.mode))?;
+    builder.set_meta("engine_version", CATALOG_ENGINE_VERSION)?;
 
     let mut apps_written = 0usize;
     let mut packages_written = 0usize;
@@ -671,10 +768,13 @@ pub async fn run_builtin_sync(paths: &BorealPaths, opts: &SyncOptions) -> Result
             seen_pkg_keys.insert(unique_key, pkg_id);
             packages_written += 1;
 
-            // Insert binaries from candidate + streamed RPM metadata
+            // Insert binaries from candidate + streamed RPM metadata (only real host paths)
             let mut bin_inserted = false;
             if let Some(em) = meta {
                 for (idx, (bn, bp)) in em.binary_paths.iter().enumerate() {
+                    if !Path::new(bp).is_file() {
+                        continue;
+                    }
                     builder.insert_binary(&BinaryRecord {
                         bin_name: bn.clone(),
                         full_path: bp.clone(),
@@ -686,11 +786,16 @@ pub async fn run_builtin_sync(paths: &BorealPaths, opts: &SyncOptions) -> Result
                     bin_inserted = true;
                 }
             }
-            if !bin_inserted {
+            if !bin_inserted && !matches!(c.source_kind, SourceKind::Flatpak | SourceKind::Homebrew)
+            {
                 for (idx, bn) in c.binaries.iter().enumerate() {
+                    let full_path = format!("/usr/bin/{bn}");
+                    if !Path::new(&full_path).is_file() {
+                        continue;
+                    }
                     builder.insert_binary(&BinaryRecord {
                         bin_name: bn.clone(),
-                        full_path: format!("/usr/bin/{bn}"),
+                        full_path,
                         package_id: pkg_id,
                         app_id,
                         is_primary: idx == 0,
@@ -699,13 +804,25 @@ pub async fn run_builtin_sync(paths: &BorealPaths, opts: &SyncOptions) -> Result
                 }
             }
 
-            // Populate live permissions for installed Flatpaks
-            if c.source_kind == SourceKind::Flatpak
-                && c.is_installed
-                && let Ok(eff) = fp_backend.get_effective_permissions(&pkg_name)
-            {
-                for perm in &eff.entries {
-                    let _ = builder.insert_permission(app_id, Some(pkg_id), perm);
+            // Populate live permissions for installed Flatpaks, and cached remote metadata
+            // permissions for non-installed Flatpaks.
+            if c.source_kind == SourceKind::Flatpak {
+                let mut handled = false;
+                if c.is_installed
+                    && let Ok(eff) = fp_backend.get_effective_permissions(&pkg_name)
+                {
+                    for perm in &eff.entries {
+                        let _ = builder.insert_permission(app_id, Some(pkg_id), perm);
+                    }
+                    handled = true;
+                }
+                if !handled
+                    && let Some(entries) = flatpak_remote_perms
+                        .get(&(c.origin.to_ascii_lowercase(), pkg_name.to_ascii_lowercase()))
+                {
+                    for perm in entries {
+                        let _ = builder.insert_permission(app_id, Some(pkg_id), perm);
+                    }
                 }
             }
         }
@@ -819,12 +936,14 @@ struct ExtraPkgMeta {
     install_time: i64,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn component_to_candidate(
     comp: &AppStreamComponent,
     icon_dirs: &[PathBuf],
     installed_fp_map: &HashMap<(String, InstallScope), InstalledFlatpakRef>,
     installed_fp_by_id: &HashMap<String, InstalledFlatpakRef>,
     installed_rpm_by_name: &HashMap<String, &StreamedRpmPackage>,
+    fp_paths: &FlatpakPaths,
     extra_pkg_meta: &mut HashMap<(SourceKind, String, String, InstallScope), ExtraPkgMeta>,
 ) -> SourceCandidate {
     let raw_id = comp.canonical_id().to_string();
@@ -916,7 +1035,11 @@ fn component_to_candidate(
                             .clone()
                             .or_else(|| comp.bundle.as_ref().and_then(|b| b.runtime.clone())),
                         flatpak_eol: fp.eol.clone(),
-                        binary_paths: Vec::new(),
+                        binary_paths: installed_flatpak_binary_entries(
+                            fp_paths,
+                            fp,
+                            &comp.provides.binaries,
+                        ),
                         source_rpm: None,
                         build_time: 0,
                         install_time: 0,
@@ -955,6 +1078,7 @@ fn component_to_candidate(
                     .iter()
                     .cloned()
                     .zip(rpm.binary_paths.iter().cloned())
+                    .filter(|(_, bp)| Path::new(bp).is_file())
                     .collect();
                 (
                     true,
@@ -977,6 +1101,7 @@ fn component_to_candidate(
                     .binaries
                     .iter()
                     .map(|b| (b.clone(), format!("/usr/bin/{b}")))
+                    .filter(|(_, bp)| Path::new(bp).is_file())
                     .collect();
                 (
                     false,

@@ -60,6 +60,7 @@ confinement-tight = Scoped Sandbox
 confinement-broad = Scoped Sandbox (Broad Access)
 confinement-escape = Broad Host Access (Sandbox Escape)
 confinement-host = Unsandboxed Host Package
+confinement-unknown = Unknown Confinement (No Metadata)
 
 # Workstation Blueprints
 blueprint-drift-count = { $count ->

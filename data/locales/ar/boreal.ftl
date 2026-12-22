@@ -78,6 +78,7 @@ confinement-tight = عزل محدد النطاق
 confinement-broad = عزل واسع النطاق
 confinement-escape = وصول واسع للمضيف (قابل لتجاوز العزل)
 confinement-host = حزمة غير معزولة على المضيف
+confinement-unknown = عزل غير معروف (لا توجد بيانات وصفية)
 
 # مخططات محطة العمل (Blueprints)
 blueprint-drift-count = { $count ->

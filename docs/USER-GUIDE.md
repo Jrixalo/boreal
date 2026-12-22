@@ -19,7 +19,7 @@ boreal sync
 boreal-gui
 ```
 
-This downloads the latest prebuilt release bundle, verifies its SHA-256 checksum, and installs Boreal into `~/.local`. It can also install a specific version (`--version v0.3.3`), a custom prefix (`--prefix DIR`), or a manually downloaded tarball (`--bundle PATH`). Remove it cleanly with:
+This downloads the latest prebuilt release bundle, verifies its SHA-256 checksum, and installs Boreal into `~/.local`. It can also install a specific version (`--version v0.3.4`), a custom prefix (`--prefix DIR`), or a manually downloaded tarball (`--bundle PATH`). Remove it cleanly with:
 
 ```bash
 curl -fsSL https://github.com/Jrixalo/boreal/releases/latest/download/install.sh | bash -s -- --uninstall
@@ -174,6 +174,7 @@ Opening any installed application opens Boreal's **5-Tab Lifecycle Cockpit**:
      boreal perms set com.obsproject.Studio --no-filesystem=home --filesystem=xdg-videos:rw
      boreal perms reset com.obsproject.Studio
      ```
+     `perms set`/`perms reset` require an installed Flatpak app (even with `--dry-run`). For uninstalled Flatpaks, Boreal reads cached remote OSTree summary metadata so Trust, `--strict-sandbox`, and `--wayland` reflect the real manifest; apps without metadata report `Unknown` confinement instead of claiming Strict Sandbox.
 3. **Storage & Data (Warehouse Replacement):**
    * Visual storage breakdown across app binary, `~/.var/app/<id>` data, cache, and shared runtimes.
    * **Instant CoW Snapshots:** Uses Btrfs `FICLONE` reflinks (instant, near-zero disk) or compressed `tar.zst` archives on ext4/XFS:
@@ -200,7 +201,7 @@ Opening any installed application opens Boreal's **5-Tab Lifecycle Cockpit**:
      ```bash
      boreal sideload ./MyApp.AppImage --integrate --sha256 <expected-hex>
      ```
-     For AppImages on Fedora 45 (which ships `fuse3` without legacy `libfuse.so.2`), Boreal inspects the ELF payload, probes FUSE compatibility, verifies optional SHA-256 digests, and safely extracts with symlink-escape protection when needed.
+     For AppImages on Fedora 45 (which ships `fuse3` without legacy `libfuse.so.2`), Boreal inspects the ELF payload, probes FUSE compatibility, verifies optional SHA-256 digests, and safely extracts with symlink-escape protection when needed. For RPMs, missing `rpm` tooling produces an explicit warning instead of silent empty details; `--integrate` is AppImage-only and rejects RPMs with a clear error. `boreal install <local file>` also rejects file paths and directs you to `boreal sideload`.
 
 ---
 
@@ -220,7 +221,7 @@ boreal --dry-run blueprint apply workstation.yaml
 boreal blueprint apply workstation.yaml
 ```
 
-Blueprints are portable between Mutable Fedora and Atomic Fedora: `cli_tools` map automatically to `dnf5` on Mutable hosts and to `homebrew` / `distrobox` on Atomic hosts. Remote `boreal://blueprint/<url>` links never disable SHA-256 checks, silently widen sandbox permissions, or apply changes without explicit drift review.
+Blueprint export writes the effective Flatpak permissions (manifest plus any user overrides) so export → diff roundtrips converge, excludes Flatpak runtimes/addons/libraries, and emits only genuine CLI tools with their actual backend (for example `homebrew` only when Homebrew is installed and used). Blueprints are portable between Mutable Fedora and Atomic Fedora: `cli_tools` map automatically to `dnf5` on Mutable hosts and to `homebrew` / `distrobox` on Atomic hosts. Remote `boreal://blueprint/<url>` links never disable SHA-256 checks, silently widen sandbox permissions, or apply changes without explicit drift review.
 
 ---
 

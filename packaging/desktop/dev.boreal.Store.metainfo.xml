@@ -79,6 +79,11 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.3.4" date="2026-12-23">
+      <description>
+        <p>Catalog truth and CLI safety patch: real Flatpak permissions and Wayland metadata for all apps from cached remote summaries, honest unknown confinement, existing binary paths only, Homebrew gating, host-installed overlay detection, catalog engine-version invalidation, overlay license fallback, filtered blueprint exports with real permissions, install source/file validation, safer remove/perms/snapshot guards, honest RPM sideload warnings, and Fedora-only Fix-It gating.</p>
+      </description>
+    </release>
     <release version="0.3.3" date="2026-12-23">
       <description>
         <p>Reliability patch: non-Fedora hosts now report an explicit unsupported mode, dnf5 operations explain when the RPM backend is unavailable, search source filters work on browse queries and accept SOURCES labels (3p-rpm, fedora-rpm, brew, rpm), curated CLI overlay entries no longer claim false Fedora provenance, installed counts agree across status/search/GUI, user installs correctly locate boreal-sync, pin resolves the installed version, info deduplicates binaries, sibling sync reports real Flatpak counts, and docs explain non-Fedora Linux support.</p>

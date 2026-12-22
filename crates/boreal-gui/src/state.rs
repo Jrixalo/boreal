@@ -1944,6 +1944,7 @@ pub fn confinement_badge(tier: ConfinementTier) -> (&'static str, &'static str) 
         ConfinementTier::ScopedSandboxBroad => ("Broad Sandbox", "pill-warn"),
         ConfinementTier::EscapeCapableSandbox => ("Sandbox Escape", "pill-danger"),
         ConfinementTier::UnsandboxedHost => ("Unsandboxed Host", "pill-warn"),
+        ConfinementTier::Unknown => ("Unknown", "pill-muted"),
     }
 }
 

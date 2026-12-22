@@ -8,13 +8,13 @@
 
 Browse Flatpaks, native Fedora apps, fonts, add-ons, and terminal tools in one calm interface — with instant search, built-in sandbox permissions, safe updates, and zero background bloat when closed.
 
-[![Release](https://img.shields.io/badge/release-v0.3.3-FF7055?style=flat-square)](https://github.com/Jrixalo/boreal/releases/tag/v0.3.3)
+[![Release](https://img.shields.io/badge/release-v0.3.4-FF7055?style=flat-square)](https://github.com/Jrixalo/boreal/releases/tag/v0.3.4)
 [![Fedora 45+](https://img.shields.io/badge/Fedora-45%2B-51A2DA?style=flat-square&logo=fedora&logoColor=white)](https://fedoraproject.org/)
 [![GTK4 & Libadwaita](https://img.shields.io/badge/UI-GTK4%20%C2%B7%20Libadwaita-4A86CF?style=flat-square)](https://gtk.org/)
 [![Built in Rust](https://img.shields.io/badge/Rust-2024%20Edition-B7410E?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-3FB950?style=flat-square)](LICENSE)
 
-[Why Boreal](#-why-boreal) · [Screenshots](#-screenshots) · [Features](#-everything-in-one-place) · [Quick Install](#-install-on-fedora) · [What's New](#-whats-new-in-v033) · [Documentation](#-documentation)
+[Why Boreal](#-why-boreal) · [Screenshots](#-screenshots) · [Features](#-everything-in-one-place) · [Quick Install](#-install-on-fedora) · [What's New](#-whats-new-in-v034) · [Documentation](#-documentation)
 
 <br />
 
@@ -143,8 +143,8 @@ Non-interactive options are also supported:
 
 ```bash
 ./install.sh --prefix /custom/prefix
-./install.sh --version v0.3.3
-./install.sh --bundle ./boreal-0.3.3-linux-x86_64.tar.gz
+./install.sh --version v0.3.4
+./install.sh --bundle ./boreal-0.3.4-linux-x86_64.tar.gz
 ```
 
 To keep your catalog refreshed automatically in the background (lightweight and battery-aware):
@@ -207,19 +207,16 @@ boreal tui                       # Full interactive terminal storefront
 
 ---
 
-## 🎉 What's New in v0.3.3
+## 🎉 What's New in v0.3.4
 
-See the full release notes in [CHANGELOG.md](CHANGELOG.md). Highlights of **v0.3.3**:
+See the full release notes in [CHANGELOG.md](CHANGELOG.md). Highlights of **v0.3.4**:
 
-- **Honest Non-Fedora Host Detection:** `boreal doctor` reports `Unsupported (non-Fedora host)` instead of claiming `MutableFedora`; CLI, TUI, GUI, blueprints, and daemon paths no longer route non-Fedora systems into RPM or Atomic workflows.
-- **Clear RPM Backend Errors:** dnf5 operations and `sudo dnf5` fallbacks explain when dnf5daemon or dnf5 is missing instead of surfacing raw D-Bus or spawn errors.
-- **Smarter Search Filters:** `--source` now works on browse queries and accepts the SOURCES labels (`flathub`, `fedora-oci`, `flatpak`, `fedora-rpm`, `3p-rpm`, `brew`, `distrobox`, `appimage`) plus `rpm`; anti-feature, sandbox, and Wayland browse filters now fill full result pages.
-- **Honest Curated CLI Provenance:** overlay-only CLI entries use the `cli-overlay` origin with unverified curated metadata instead of claiming Fedora Koji/GPG verification.
-- **Consistent Installed Counts:** `status`, `search --installed`, and the GUI Installed view now agree by excluding runtimes and libraries from the default installed count (`--include-libraries` expands it).
-- **Reliable Pin, Sync & Info Output:** `boreal pin` resolves the real installed EVR/Flatpak commit, delegated `boreal sync` reports real installed Flatpak counts, and `boreal info` lists each binary only once when an app has multiple package sources.
-- **User-Install Sync Fix:** user installs correctly locate `boreal-sync` in `$PREFIX/libexec/boreal/` and include a `$PREFIX/bin/boreal-sync` symlink.
-- **Non-Fedora Support Guide:** README and User Guide explain which features work on non-Fedora Linux (Flatpak, fwupd, AppImage, CLI, optional DevTools) and which are Fedora-only (RPM/dnf5, Atomic OS, SELinux helper).
-- **Includes v0.3.2:** custom ChatGPT and Google Antigravity icons, flat JX styling polish, and refreshed documentation.
+- **Real Flatpak Permissions & Wayland Data:** Sync now reads cached remote OSTree summary metadata (`xa.data`) for all Flathub apps, so Trust, `--strict-sandbox`, `--wayland`, and the Display pillar reflect real manifest sockets/devices/filesystems instead of assuming strict portals-only confinement; apps without metadata report `Unknown`.
+- **Honest Catalog Contents:** Binary rows only include paths that actually exist on the host (no fabricated `/usr/bin` or Homebrew paths), Homebrew sources appear only when Homebrew is installed, and host-installed CLI-overlay tools are marked installed by the daemon sync.
+- **Upgrade-Safe Catalog & Overlay Licensing:** Catalog metadata tracks the Boreal engine version so upgrades rebuild stale catalogs automatically; CLI-overlay FOSS licenses persist a fallback instead of showing "Proprietary / Unknown".
+- **Safer CLI Workflows:** `install --source` refuses silent fallbacks, local package paths direct to `sideload`, `remove`/`perms`/`snapshot` validate real installation state, and `sideload`/`--integrate` handle missing `rpm` and RPM integration honestly.
+- **Cleaner Blueprints & Fix-It:** Blueprint export excludes runtimes/addons, avoids duplicate/phantom CLI tools, and exports real effective permissions; Fix-It hides Fedora-only recovery workflows on non-Fedora hosts.
+- **Includes v0.3.3:** non-Fedora host detection, clearer RPM errors, searchable source labels, consistent installed counts, pin/sync/info fixes, and non-Fedora support docs.
 
 ---
 

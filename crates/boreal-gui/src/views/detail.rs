@@ -1345,7 +1345,14 @@ fn open_trust_pillar_dialog(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>, pil
             body.append(&g_conf);
 
             let g_holes = plain_pref_group("Static Sandbox Holes / Host Access", None);
-            if a.confinement_holes.is_empty() {
+            if a.confinement == ConfinementTier::Unknown {
+                let r = plain_action_row(
+                    "No Permission Metadata",
+                    Some("Sandbox confinement could not be determined from catalog metadata."),
+                );
+                row_icon(&r, "boreal-warning-symbolic");
+                g_holes.add(&r);
+            } else if a.confinement_holes.is_empty() {
                 let r = plain_action_row(
                     "No Static Sandbox Holes Detected",
                     Some("Strict portal-only confinement."),

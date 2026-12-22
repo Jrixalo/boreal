@@ -701,20 +701,24 @@ fn cmd_trust(
         trust_tier_badge(bundle.trust.provenance, palette)
     );
     println!("   {}", bundle.trust.provenance_reason);
-    println!(
-        "   FOSS License: {}",
-        if bundle.trust.is_foss {
-            palette.green(bundle.app.license_spdx.as_deref().unwrap_or("Yes"))
-        } else {
-            palette.yellow(
-                bundle
-                    .app
-                    .license_spdx
-                    .as_deref()
-                    .unwrap_or("Proprietary / Unknown"),
-            )
-        }
-    );
+    let license_display = if bundle.trust.is_foss || bundle.app.is_foss {
+        palette.green(
+            bundle
+                .app
+                .license_spdx
+                .as_deref()
+                .unwrap_or("Unknown (FOSS)"),
+        )
+    } else {
+        palette.yellow(
+            bundle
+                .app
+                .license_spdx
+                .as_deref()
+                .unwrap_or("Proprietary / Unknown"),
+        )
+    };
+    println!("   FOSS License: {license_display}");
     println!();
 
     // Pillar 2: Capability Nutrition
@@ -748,6 +752,11 @@ fn cmd_trust(
         for hole in &bundle.trust.confinement_holes {
             println!("     • {hole}");
         }
+    } else if bundle.trust.confinement == ConfinementTier::Unknown {
+        println!(
+            "   {}",
+            palette.dim("No permission metadata available; sandbox confinement is unknown.")
+        );
     } else {
         println!(
             "   {}",
@@ -801,12 +810,71 @@ struct InstallPreviewOutput {
     solver_failure: Option<PlanFailure>,
 }
 
+/// Detect local package file paths passed to `install` so they are redirected to `sideload`
+/// instead of being misclassified as Flatpak IDs by the dot-count heuristic.
+pub(crate) fn local_file_install_error(id: &str) -> Option<String> {
+    let path = Path::new(id);
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase());
+    let package_ext = matches!(
+        ext.as_deref(),
+        Some("rpm" | "flatpak" | "flatpakref" | "flatpakrepo" | "appimage")
+    );
+    let path_like = path.is_absolute()
+        || id.contains('/')
+        || id.starts_with("./")
+        || id.starts_with("../")
+        || id.starts_with('~');
+    if package_ext || path_like || path.is_file() {
+        Some(format!(
+            "'{id}' looks like a local file — use `boreal sideload {id}` instead"
+        ))
+    } else {
+        None
+    }
+}
+
+/// Format the error returned when `--source <X>` matches no package in the resolved bundle.
+pub(crate) fn format_missing_source_error(
+    id: &str,
+    src_req: &str,
+    bundle: &ResolvedAppBundle,
+) -> String {
+    let mut origins = BTreeSet::new();
+    let mut kinds = BTreeSet::new();
+    for p in &bundle.packages {
+        if !p.origin.trim().is_empty() {
+            origins.insert(p.origin.clone());
+        }
+        kinds.insert(p.source_kind.as_str().to_string());
+    }
+    let origins: Vec<String> = origins.into_iter().collect();
+    let kinds: Vec<String> = kinds.into_iter().collect();
+    let available = match (origins.is_empty(), kinds.is_empty()) {
+        (true, true) => "none".to_string(),
+        (false, true) => origins.join(", "),
+        (true, false) => kinds.join(", "),
+        (false, false) => format!(
+            "{} [source kinds: {}]",
+            origins.join(", "),
+            kinds.join(", ")
+        ),
+    };
+    format!("'{id}' has no '{src_req}' source (available: {available})")
+}
+
 async fn cmd_install(
     cli: &Cli,
     paths: &BorealPaths,
     palette: &Palette,
     args: &InstallArgs,
 ) -> Result<BorealExitCode> {
+    if let Some(msg) = local_file_install_error(&args.id) {
+        bail!("{msg}");
+    }
+
     let host = HostProbe::detect().await;
     let is_atomic = host.mode.is_atomic();
 
@@ -842,14 +910,16 @@ async fn cmd_install(
     {
         resolved_trust_tier = Some(bundle.trust.provenance);
         let picked = if let Some(src_req) = &args.source {
-            bundle
-                .packages
-                .iter()
-                .find(|p| {
-                    p.origin.eq_ignore_ascii_case(src_req)
-                        || p.source_kind.as_str().eq_ignore_ascii_case(src_req)
-                })
-                .or_else(|| bundle.packages.first())
+            match bundle.packages.iter().find(|p| {
+                p.origin.eq_ignore_ascii_case(src_req)
+                    || p.source_kind.as_str().eq_ignore_ascii_case(src_req)
+            }) {
+                Some(pkg) => Some(pkg),
+                None => bail!(
+                    "{}",
+                    format_missing_source_error(&args.id, src_req, &bundle)
+                ),
+            }
         } else if is_atomic {
             // Prefer Flatpak / Homebrew over host RPM layering on Atomic systems
             bundle
@@ -1414,6 +1484,150 @@ fn print_plan_failure(failure: &PlanFailure, palette: &Palette) {
 // 6. `remove`
 // ============================================================================
 
+fn explicit_rpm_source_request(src: &str) -> bool {
+    matches!(
+        src.trim().to_ascii_lowercase().as_str(),
+        "rpm" | "dnf" | "dnf5" | "fedora-rpm"
+    )
+}
+
+fn is_host_managed_overlay_origin(origin: &str) -> bool {
+    origin.eq_ignore_ascii_case("cli-overlay") || origin.eq_ignore_ascii_case("local")
+}
+
+fn is_dnf5_managed_installed_rpm(pkg: &PackageRecord) -> bool {
+    pkg.is_installed
+        && pkg.source_kind == SourceKind::Rpm
+        && !is_host_managed_overlay_origin(&pkg.origin)
+}
+
+/// Decide how to handle a `remove` target that did not match an installed Flatpak.
+/// Returns the dnf5 package name when host RPM removal is appropriate, or a clear error
+/// explaining that the target is not installed / is managed by another backend.
+pub(crate) fn plan_remove_fallback_target(
+    id: &str,
+    source_req: Option<&str>,
+    bundle_opt: Option<&ResolvedAppBundle>,
+) -> Result<String> {
+    let Some(bundle) = bundle_opt else {
+        if source_req.is_some_and(explicit_rpm_source_request) {
+            return Ok(id.to_string());
+        }
+        bail!(
+            "'{id}' is not installed (no catalog entry found; pass `--source rpm` to remove a raw RPM package)"
+        );
+    };
+
+    let source_matches: Vec<&PackageRecord> = match source_req {
+        Some(src) => bundle
+            .packages
+            .iter()
+            .filter(|p| {
+                p.origin.eq_ignore_ascii_case(src)
+                    || p.source_kind.as_str().eq_ignore_ascii_case(src)
+                    || (explicit_rpm_source_request(src) && p.source_kind == SourceKind::Rpm)
+            })
+            .collect(),
+        None => bundle.packages.iter().collect(),
+    };
+    if let Some(src_req) = source_req
+        && source_matches.is_empty()
+    {
+        bail!("{}", format_missing_source_error(id, src_req, bundle));
+    }
+
+    if let Some(pkg) = source_matches
+        .iter()
+        .copied()
+        .find(|p| is_dnf5_managed_installed_rpm(p))
+    {
+        return Ok(pkg.pkg_name.clone());
+    }
+
+    if let Some(pkg) = source_matches
+        .iter()
+        .copied()
+        .find(|p| p.is_installed && is_host_managed_overlay_origin(&p.origin))
+    {
+        bail!(
+            "'{id}' is provided by the host package manager (origin: {}, package: '{}'), not managed by Boreal. \
+             Boreal cannot remove host-managed tools or packages; use your host system package manager instead \
+             (for example `sudo pacman -R {}` on Arch-based systems, or the equivalent remove command for your distro).",
+            pkg.origin,
+            pkg.pkg_name,
+            pkg.pkg_name
+        );
+    }
+
+    if let Some(pkg) = source_matches.iter().copied().find(|p| {
+        p.is_installed
+            && (p.source_kind == SourceKind::Homebrew
+                || p.origin.eq_ignore_ascii_case("homebrew")
+                || p.origin.eq_ignore_ascii_case("homebrew-core"))
+    }) {
+        bail!(
+            "'{id}' is installed via Homebrew ('{}'); Boreal remove does not manage Homebrew packages — run `brew uninstall {}`",
+            pkg.pkg_name,
+            pkg.pkg_name
+        );
+    }
+
+    if let Some(pkg) = source_matches.iter().copied().find(|p| p.is_installed) {
+        match pkg.source_kind {
+            SourceKind::Flatpak => {
+                bail!(
+                    "'{id}' is not installed as a Flatpak on this host (catalog lists '{}' from '{}')",
+                    pkg.pkg_name,
+                    pkg.origin
+                );
+            }
+            SourceKind::AppImage => {
+                bail!(
+                    "'{id}' is a locally managed AppImage ('{}'); remove it via its AppImage management entry instead of `boreal remove`",
+                    pkg.pkg_name
+                );
+            }
+            _ => {
+                bail!(
+                    "'{id}' is installed via {} (origin: '{}'), which `boreal remove` does not manage",
+                    pkg.source_kind.as_str(),
+                    pkg.origin
+                );
+            }
+        }
+    }
+
+    // No package is recorded as installed. A CLI-overlay package means the tool is (or may
+    // be) provided by the host package manager; explain that instead of invoking dnf5.
+    if let Some(pkg) = source_matches
+        .iter()
+        .copied()
+        .find(|p| is_host_managed_overlay_origin(&p.origin))
+    {
+        bail!(
+            "'{id}' is provided by the host package manager (origin: {}, package: '{}'), not managed by Boreal. \
+             Boreal cannot remove host-managed tools or packages; use your host system package manager instead \
+             (for example `sudo pacman -R {}` on Arch-based systems, or the equivalent remove command for your distro).",
+            pkg.origin,
+            pkg.pkg_name,
+            pkg.pkg_name
+        );
+    }
+
+    // Explicit `--source rpm` (or an explicit origin/source-kind naming an RPM) may remove a
+    // non-installed package name via dnf5 (dnf5 will report if it isn't installed).
+    if source_req.is_some()
+        && let Some(pkg) = source_matches
+            .iter()
+            .copied()
+            .find(|p| p.source_kind == SourceKind::Rpm)
+    {
+        return Ok(pkg.pkg_name.clone());
+    }
+
+    bail!("'{id}' is not installed")
+}
+
 async fn cmd_remove(
     cli: &Cli,
     paths: &BorealPaths,
@@ -1515,25 +1729,13 @@ async fn cmd_remove(
         return Ok(BorealExitCode::Success);
     }
 
-    // Fall back to RPM removal via Dnf5Backend
-    let target_pkg = if let Ok(db) = CatalogDb::open_current(paths)
-        && let Ok(bundle) = resolve_app_bundle(&db, &args.id)
-    {
-        bundle
-            .packages
-            .iter()
-            .find(|p| p.source_kind == SourceKind::Rpm && p.is_installed)
-            .or_else(|| {
-                bundle
-                    .packages
-                    .iter()
-                    .find(|p| p.source_kind == SourceKind::Rpm)
-            })
-            .map(|p| p.pkg_name.clone())
-            .unwrap_or_else(|| args.id.clone())
-    } else {
-        args.id.clone()
-    };
+    // Fall back to RPM removal via Dnf5Backend only when the target is genuinely
+    // dnf5-managed (or the caller explicitly asked for `--source rpm`).
+    let catalog_bundle = CatalogDb::open_current(paths)
+        .ok()
+        .and_then(|db| resolve_app_bundle(&db, &args.id).ok());
+    let target_pkg =
+        plan_remove_fallback_target(&args.id, args.source.as_deref(), catalog_bundle.as_ref())?;
 
     let dnf = Dnf5Backend::new();
     let req = TxRequest::remove(vec![target_pkg.clone()]);
@@ -1798,6 +2000,102 @@ struct SideloadInspection {
     warnings: Vec<String>,
 }
 
+/// Inspect an RPM file with the external `rpm` binary, recording metadata in `details` and
+/// any failures / skipped checks as explicit warnings (never silently returning empty details).
+pub(crate) async fn inspect_rpm_file(
+    path: &Path,
+    rpm_bin: &Path,
+    details: &mut BTreeMap<String, String>,
+    warnings: &mut Vec<String>,
+) {
+    match tokio::process::Command::new(rpm_bin)
+        .args([
+            "-qp",
+            "--qf",
+            "%{NAME}\n%{EVR}\n%{ARCH}\n%{LICENSE}\n%{SUMMARY}\n%{SIGPGP:pgpsig}",
+            "--",
+        ])
+        .arg(path)
+        .output()
+        .await
+    {
+        Ok(out) if out.status.success() => {
+            let lines: Vec<String> = String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .map(str::to_string)
+                .collect();
+            if let Some(v) = lines.first() {
+                details.insert("name".into(), v.clone());
+            }
+            if let Some(v) = lines.get(1) {
+                details.insert("evr".into(), v.clone());
+            }
+            if let Some(v) = lines.get(2) {
+                details.insert("arch".into(), v.clone());
+            }
+            if let Some(v) = lines.get(3) {
+                details.insert("license".into(), v.clone());
+            }
+            if let Some(v) = lines.get(4) {
+                details.insert("summary".into(), v.clone());
+            }
+            if let Some(sig) = lines.get(5) {
+                details.insert("signature".into(), sig.clone());
+                if sig.contains("(none)") || sig.trim().is_empty() {
+                    warnings.push("RPM package is unsigned (Tier 5 local sideload).".into());
+                }
+            }
+        }
+        Ok(out) => {
+            warnings.push(format!(
+                "rpm failed to inspect '{}' ({}) — RPM metadata, signature and scriptlet checks skipped",
+                path.display(),
+                out.status
+            ));
+            return;
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            warnings.push(
+                "rpm binary not found — RPM metadata, signature and scriptlet checks skipped"
+                    .to_string(),
+            );
+            return;
+        }
+        Err(err) => {
+            warnings.push(format!(
+                "failed to run rpm ({err}) — RPM metadata, signature and scriptlet checks skipped"
+            ));
+            return;
+        }
+    }
+
+    match tokio::process::Command::new(rpm_bin)
+        .args(["-qp", "--scripts", "--"])
+        .arg(path)
+        .output()
+        .await
+    {
+        Ok(sc) if sc.status.success() => {
+            if !String::from_utf8_lossy(&sc.stdout).trim().is_empty() {
+                details.insert("root_scripts".into(), "present".into());
+                warnings
+                    .push("RPM contains install/uninstall scriptlets that execute as root.".into());
+            }
+        }
+        Ok(sc) => {
+            warnings.push(format!(
+                "rpm scriptlet inspection failed ({}) — RPM root scriptlet checks skipped",
+                sc.status
+            ));
+        }
+        Err(err) => {
+            warnings.push(format!(
+                "failed to run rpm for scriptlet inspection ({err}) — RPM root scriptlet checks skipped"
+            ));
+        }
+    }
+}
+
 async fn cmd_sideload(
     cli: &Cli,
     paths: &BorealPaths,
@@ -1826,6 +2124,14 @@ async fn cmd_sideload(
     let is_rpm = ext == "rpm" || magic[0..4] == [0xED, 0xAB, 0xEE, 0xDB];
     let is_flatpak = matches!(ext.as_str(), "flatpak" | "flatpakref" | "flatpakrepo");
     let is_appimage = ext == "appimage" || &magic[0..4] == b"\x7fELF";
+
+    if is_rpm && args.integrate {
+        bail!(
+            "--integrate is not supported for RPM packages: '{}' is a local RPM. Install it with your distribution package manager (on Fedora: `sudo dnf5 install {}`; elsewhere use your distro's package manager), or run `boreal sideload` without --integrate to inspect it.",
+            path.display(),
+            path.display()
+        );
+    }
 
     if is_appimage && !is_rpm && !is_flatpak {
         let backend = LocalAppImageBackend::with_dirs(
@@ -1948,56 +2254,7 @@ async fn cmd_sideload(
     let mut details = BTreeMap::new();
     let mut warnings = Vec::new();
     let kind = if is_rpm {
-        // Inspect RPM header & scripts via read-only `rpm -qp`
-        if let Ok(out) = tokio::process::Command::new("rpm")
-            .args([
-                "-qp",
-                "--qf",
-                "%{NAME}\n%{EVR}\n%{ARCH}\n%{LICENSE}\n%{SUMMARY}\n%{SIGPGP:pgpsig}",
-                "--",
-            ])
-            .arg(path)
-            .output()
-            .await
-            && out.status.success()
-        {
-            let lines: Vec<String> = String::from_utf8_lossy(&out.stdout)
-                .lines()
-                .map(str::to_string)
-                .collect();
-            if let Some(v) = lines.first() {
-                details.insert("name".into(), v.clone());
-            }
-            if let Some(v) = lines.get(1) {
-                details.insert("evr".into(), v.clone());
-            }
-            if let Some(v) = lines.get(2) {
-                details.insert("arch".into(), v.clone());
-            }
-            if let Some(v) = lines.get(3) {
-                details.insert("license".into(), v.clone());
-            }
-            if let Some(v) = lines.get(4) {
-                details.insert("summary".into(), v.clone());
-            }
-            if let Some(sig) = lines.get(5) {
-                details.insert("signature".into(), sig.clone());
-                if sig.contains("(none)") || sig.trim().is_empty() {
-                    warnings.push("RPM package is unsigned (Tier 5 local sideload).".into());
-                }
-            }
-        }
-        if let Ok(sc) = tokio::process::Command::new("rpm")
-            .args(["-qp", "--scripts", "--"])
-            .arg(path)
-            .output()
-            .await
-            && sc.status.success()
-            && !String::from_utf8_lossy(&sc.stdout).trim().is_empty()
-        {
-            details.insert("root_scripts".into(), "present".into());
-            warnings.push("RPM contains install/uninstall scriptlets that execute as root.".into());
-        }
+        inspect_rpm_file(path, Path::new("rpm"), &mut details, &mut warnings).await;
         "rpm".to_string()
     } else if is_flatpak {
         if let Ok(text) = std::fs::read_to_string(path) {
@@ -2632,7 +2889,15 @@ fn cmd_soak(
 
 fn cmd_perms(cli: &Cli, palette: &Palette, args: &PermsArgs) -> Result<BorealExitCode> {
     let fp = FlatpakBackend::new();
+    cmd_perms_with_backend(cli, palette, args, &fp)
+}
 
+pub(crate) fn cmd_perms_with_backend(
+    cli: &Cli,
+    palette: &Palette,
+    args: &PermsArgs,
+    fp: &FlatpakBackend,
+) -> Result<BorealExitCode> {
     match &args.action {
         PermsAction::List { id } => {
             let eff = fp.get_effective_permissions(id)?;
@@ -2702,6 +2967,8 @@ fn cmd_perms(cli: &Cli, palette: &Palette, args: &PermsArgs) -> Result<BorealExi
                 own_name,
                 no_talk_name,
             } = set_args.as_ref();
+            // Reject non-installed app IDs before building/writing any override.
+            let _ = fp.get_effective_permissions(id)?;
             let mut diff = PermissionOverrideDiff {
                 shared_add: share.clone(),
                 shared_remove: no_share.clone(),
@@ -2760,6 +3027,8 @@ fn cmd_perms(cli: &Cli, palette: &Palette, args: &PermsArgs) -> Result<BorealExi
             Ok(BorealExitCode::Success)
         }
         PermsAction::Reset { id } => {
+            // Reject non-installed app IDs before dry-run or file removal.
+            let _ = fp.get_effective_permissions(id)?;
             if cli.dry_run {
                 if emit_if_structured(
                     &serde_json::json!({ "app_id": id, "reset": true, "dry_run": true }),
@@ -2807,9 +3076,19 @@ fn cmd_perms(cli: &Cli, palette: &Palette, args: &PermsArgs) -> Result<BorealExi
 
 fn cmd_snapshot(cli: &Cli, palette: &Palette, args: &SnapshotArgs) -> Result<BorealExitCode> {
     let fp = FlatpakBackend::new();
+    cmd_snapshot_with_backend(cli, palette, args, &fp)
+}
 
+pub(crate) fn cmd_snapshot_with_backend(
+    cli: &Cli,
+    palette: &Palette,
+    args: &SnapshotArgs,
+    fp: &FlatpakBackend,
+) -> Result<BorealExitCode> {
     match &args.action {
         SnapshotAction::Create { id, note } => {
+            // Reject non-installed app IDs consistently for both dry-run and real runs.
+            let _ = fp.get_effective_permissions(id)?;
             if cli.dry_run {
                 if emit_if_structured(
                     &serde_json::json!({ "action": "snapshot_create", "app_id": id, "note": note, "dry_run": true }),
@@ -3620,8 +3899,17 @@ pub async fn collect_live_blueprint_and_state(
     paths: &BorealPaths,
     name: Option<&str>,
 ) -> (Blueprint, LiveSystemState) {
-    let host = HostProbe::detect().await;
     let fp = FlatpakBackend::new();
+    collect_live_blueprint_and_state_with_flatpak(paths, name, &fp).await
+}
+
+/// Testable variant of [`collect_live_blueprint_and_state`] with an injected Flatpak backend.
+pub(crate) async fn collect_live_blueprint_and_state_with_flatpak(
+    paths: &BorealPaths,
+    name: Option<&str>,
+    fp: &FlatpakBackend,
+) -> (Blueprint, LiveSystemState) {
+    let host = HostProbe::detect().await;
     let dev = DevToolsBackend::new();
     let ai =
         LocalAppImageBackend::with_dirs(paths.appimages_dir(), paths.data_dir.join("applications"));
@@ -3639,13 +3927,11 @@ pub async fn collect_live_blueprint_and_state(
     let mut apps = Vec::new();
     let mut live_apps = BTreeMap::new();
 
-    // 1. Live installed Flatpaks + user permission overrides
+    // 1. Live installed Flatpaks + effective permissions (whether or not a user override exists)
     if let Ok(fp_refs) = fp.list_installed_refs(false) {
         for r in fp_refs {
             let mut perms = BlueprintPermissions::default();
-            if let Ok(eff) = fp.get_effective_permissions(&r.app_id)
-                && eff.has_user_override
-            {
+            if let Ok(eff) = fp.get_effective_permissions(&r.app_id) {
                 perms.filesystems = eff.effective.filesystems.into_iter().collect();
                 perms.sockets = eff.effective.sockets.into_iter().collect();
                 perms.env = eff.effective.environment;
@@ -3674,29 +3960,53 @@ pub async fn collect_live_blueprint_and_state(
         }
     }
 
-    // 2. Installed apps & explicit CLI tools from CatalogDb if available
+    // 2. Installed user-facing apps & explicit CLI tools from CatalogDb if available
     let mut cli_set = BTreeSet::new();
     let mut cli_tools = Vec::new();
     if let Ok(db) = CatalogDb::open_current(paths)
         && let Ok(installed_apps) = db.list_installed_apps()
     {
         for app in installed_apps {
+            // Runtimes, libraries, addons, fonts, input methods, shell extensions and
+            // meta-groups are not standalone user-facing applications.
+            if !matches!(
+                app.app_kind,
+                AppKind::Desktop | AppKind::Console | AppKind::CliCurated | AppKind::CliTool
+            ) {
+                continue;
+            }
             let pkgs = db.get_packages_for_app(app.app_id).unwrap_or_default();
             let installed_pkg = pkgs.iter().find(|p| p.is_installed);
-            if matches!(
-                app.app_kind,
-                AppKind::CliCurated | AppKind::CliTool | AppKind::Console
-            ) {
+            let is_flatpak_pkg =
+                installed_pkg.is_some_and(|p| p.source_kind == SourceKind::Flatpak);
+            let live_has_app = live_apps
+                .keys()
+                .any(|k| k.eq_ignore_ascii_case(&app.canonical_id));
+            if matches!(app.app_kind, AppKind::CliCurated | AppKind::CliTool) {
+                // Flatpak console/CLI apps belong to `apps` (from live Flatpak refs), never
+                // to Homebrew-backed `cli_tools`.
+                if is_flatpak_pkg || live_has_app {
+                    continue;
+                }
                 let tool_name = installed_pkg
                     .map(|p| p.pkg_name.clone())
                     .unwrap_or_else(|| app.canonical_id.clone());
+                let atomic_backend = installed_pkg.and_then(|p| {
+                    let is_homebrew = p.source_kind == SourceKind::Homebrew
+                        || p.origin.eq_ignore_ascii_case("homebrew")
+                        || p.origin.eq_ignore_ascii_case("homebrew-core");
+                    (is_homebrew && host.has_homebrew).then(|| "homebrew".to_string())
+                });
                 if cli_set.insert(tool_name.clone()) {
                     cli_tools.push(BlueprintCliTool {
                         name: tool_name,
-                        atomic_backend: Some("homebrew".to_string()),
+                        atomic_backend,
                     });
                 }
-            } else if !live_apps.contains_key(&app.canonical_id)
+            } else if !live_has_app
+                && !apps
+                    .iter()
+                    .any(|a| a.id.eq_ignore_ascii_case(&app.canonical_id))
                 && let Some(pkg) = installed_pkg
             {
                 live_apps.insert(
