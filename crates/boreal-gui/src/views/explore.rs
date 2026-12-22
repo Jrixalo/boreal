@@ -64,11 +64,24 @@ impl ExploreFilterSelection {
     }
 }
 
-/// Filter curated YAML tabs according to the active view mode, hiding `audience: power` tabs
-/// in Standard mode.
-pub fn visible_curated_tabs(tabs: &[CuratedTab], power_mode: bool) -> Vec<CuratedTab> {
+/// Whether the current host is Fedora-family (for host-aware storefront labels/content).
+pub fn host_is_fedora_family(ctx: &AppContext) -> bool {
+    crate::views::fixit::current_fixit_host_mode(ctx).is_fedora_family()
+}
+
+/// Filter curated YAML tabs according to the active view mode and host family: hides
+/// `audience: power` tabs in Standard mode and Fedora-only tabs (e.g. `fedora-picks`) on
+/// non-Fedora hosts.
+pub fn visible_curated_tabs(
+    tabs: &[CuratedTab],
+    power_mode: bool,
+    is_fedora_host: bool,
+) -> Vec<CuratedTab> {
     tabs.iter()
-        .filter(|t| power_mode || !t.audience.trim().eq_ignore_ascii_case("power"))
+        .filter(|t| {
+            (power_mode || !t.audience.trim().eq_ignore_ascii_case("power"))
+                && (is_fedora_host || !t.id.eq_ignore_ascii_case("fedora-picks"))
+        })
         .cloned()
         .collect()
 }
@@ -228,8 +241,11 @@ pub fn build_explore_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
         .build();
     outer.append(&content_box);
 
-    let initial_visible_tabs =
-        visible_curated_tabs(&ctx.curated_tabs.borrow(), ctx.is_power_mode());
+    let initial_visible_tabs = visible_curated_tabs(
+        &ctx.curated_tabs.borrow(),
+        ctx.is_power_mode(),
+        host_is_fedora_family(ctx),
+    );
     let default_tab = ctx.ui_settings.borrow().default_explore_tab.clone();
     let initial_tab = if default_tab == "categories" {
         "categories".to_string()
@@ -405,7 +421,11 @@ pub fn build_explore_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
             rebuilding_tabs.set(true);
             clear_box(&tab_bar);
 
-            let tabs = visible_curated_tabs(&ctx.curated_tabs.borrow(), ctx.is_power_mode());
+            let tabs = visible_curated_tabs(
+                &ctx.curated_tabs.borrow(),
+                ctx.is_power_mode(),
+                host_is_fedora_family(&ctx),
+            );
             let current = active_tab_id.borrow().clone();
             let selected_id = if current == "categories" || tabs.iter().any(|t| t.id == current) {
                 current
@@ -776,7 +796,16 @@ fn render_curated_tab(
 ) {
     clear_box(container);
 
-    let visible_tabs = visible_curated_tabs(&ctx.curated_tabs.borrow(), ctx.is_power_mode());
+    let featured_title = if host_is_fedora_family(ctx) {
+        "Picked for Fedora"
+    } else {
+        "Picked for You"
+    };
+    let visible_tabs = visible_curated_tabs(
+        &ctx.curated_tabs.borrow(),
+        ctx.is_power_mode(),
+        host_is_fedora_family(ctx),
+    );
     let tab: Option<CuratedTab> = visible_tabs
         .iter()
         .find(|t| t.id == tab_id)
@@ -899,10 +928,15 @@ fn render_curated_tab(
     // Single unified empty-catalog onboarding state when local catalog DB isn't synced yet.
     if ctx.catalog.borrow().is_none() {
         let ctx_sync = Rc::clone(ctx);
+        let sync_blurb = if host_is_fedora_family(ctx) {
+            "Sync your local Fedora RPM, Flatpak, and CLI catalog to browse verified applications, sandbox ratings, and updates."
+        } else {
+            "Sync your local Flatpak and CLI catalog to browse verified applications, sandbox ratings, and updates."
+        };
         let empty = jx_empty_state(
             "dev.boreal.Store",
             "Welcome to Boreal",
-            "Sync your local Fedora RPM, Flatpak, and CLI catalog to browse verified applications, sandbox ratings, and updates.",
+            sync_blurb,
             Some((
                 "Sync Software Catalog",
                 Box::new(move || ctx_sync.trigger_catalog_sync()),
@@ -937,7 +971,7 @@ fn render_curated_tab(
                 ctx,
                 container,
                 Some("FEATURED"),
-                "Picked for Fedora",
+                featured_title,
                 "",
                 None,
                 &initial_cards,
@@ -994,7 +1028,7 @@ fn render_curated_tab(
                 ctx,
                 container,
                 Some("FEATURED"),
-                "Picked for Fedora",
+                featured_title,
                 "",
                 None,
                 &unique_cached,
@@ -2257,16 +2291,37 @@ mod tests {
             dummy_tab("privacy", "all"),
         ];
 
-        let std_tabs = visible_curated_tabs(&tabs, false);
+        let std_tabs = visible_curated_tabs(&tabs, false, true);
         let std_ids: Vec<&str> = std_tabs.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(std_ids, vec!["featured", "privacy"]);
 
-        let power_tabs = visible_curated_tabs(&tabs, true);
+        let power_tabs = visible_curated_tabs(&tabs, true, true);
         let power_ids: Vec<&str> = power_tabs.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(
             power_ids,
             vec!["featured", "dev-systems", "ops-lab", "privacy"]
         );
+    }
+
+    #[test]
+    fn visible_curated_tabs_hides_fedora_picks_on_non_fedora_hosts() {
+        let tabs = vec![
+            dummy_tab("featured", "all"),
+            dummy_tab("fedora-picks", "all"),
+            dummy_tab("privacy", "all"),
+        ];
+
+        let fedora_ids: Vec<String> = visible_curated_tabs(&tabs, false, true)
+            .into_iter()
+            .map(|t| t.id)
+            .collect();
+        assert_eq!(fedora_ids, vec!["featured", "fedora-picks", "privacy"]);
+
+        let non_fedora_ids: Vec<String> = visible_curated_tabs(&tabs, false, false)
+            .into_iter()
+            .map(|t| t.id)
+            .collect();
+        assert_eq!(non_fedora_ids, vec!["featured", "privacy"]);
     }
 
     #[test]

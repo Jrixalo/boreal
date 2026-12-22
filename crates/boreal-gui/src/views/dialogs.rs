@@ -9,7 +9,7 @@
 //!   license, release highlights, and live copyable workstation troubleshooting diagnostics.
 
 use crate::state::{AppContext, NavPage, UiColorScheme};
-use crate::views::explore::visible_curated_tabs;
+use crate::views::explore::{host_is_fedora_family, visible_curated_tabs};
 use crate::views::fixit::{FixItCallbacks, FixItScenario, open_fixit_dialog};
 use crate::views::power::prompt_sideload_file;
 use crate::views::widgets::{
@@ -138,19 +138,22 @@ pub fn open_preferences_dialog(ctx: &Rc<AppContext>, initial_page: Option<&str>)
     grp_workspace.add(&sw_status);
 
     // Default Explore landing tab (curated tabs + synthetic Categories tab).
+    let is_fedora_host = host_is_fedora_family(ctx);
     let tab_ids: Vec<String> = {
-        let mut ids: Vec<String> = visible_curated_tabs(&ctx.curated_tabs.borrow(), true)
-            .into_iter()
-            .map(|tab| tab.id)
-            .collect();
+        let mut ids: Vec<String> =
+            visible_curated_tabs(&ctx.curated_tabs.borrow(), true, is_fedora_host)
+                .into_iter()
+                .map(|tab| tab.id)
+                .collect();
         ids.push("categories".to_string());
         ids
     };
     let tab_labels: Vec<String> = {
-        let mut labels: Vec<String> = visible_curated_tabs(&ctx.curated_tabs.borrow(), true)
-            .into_iter()
-            .map(|tab| tab.title)
-            .collect();
+        let mut labels: Vec<String> =
+            visible_curated_tabs(&ctx.curated_tabs.borrow(), true, is_fedora_host)
+                .into_iter()
+                .map(|tab| tab.title)
+                .collect();
         labels.push("Categories".to_string());
         labels
     };

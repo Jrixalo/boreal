@@ -2,7 +2,7 @@
 schema_version: 1
 id: featured
 title: "Featured"
-subtitle: "Open-source software tested on Fedora Linux"
+subtitle: "Open-source software for Linux desktops"
 icon: "boreal-featured-symbolic"
 order: 10
 audience: all

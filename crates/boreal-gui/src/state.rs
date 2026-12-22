@@ -452,7 +452,7 @@ fn builtin_fallback_curated_tab() -> CuratedTab {
         schema_version: 1,
         id: "featured".to_string(),
         title: "Featured".to_string(),
-        subtitle: "Open-source software tested on Fedora Linux".to_string(),
+        subtitle: "Open-source software for Linux desktops".to_string(),
         icon: Some("boreal-featured-symbolic".to_string()),
         order: 10,
         audience: "all".to_string(),
@@ -466,7 +466,7 @@ fn builtin_fallback_curated_tab() -> CuratedTab {
         }),
         sections: vec![CuratedSection {
             id: "editors-picks".to_string(),
-            title: "Picked for Fedora".to_string(),
+            title: "Picked for You".to_string(),
             subtitle: "Well-maintained desktop applications for daily work".to_string(),
             layout: "grid".to_string(),
             badge: Some("Verified FOSS".to_string()),

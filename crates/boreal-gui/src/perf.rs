@@ -12,7 +12,7 @@ use std::time::Instant;
 #[command(
     name = "boreal-gui",
     version,
-    about = "Boreal — Software Store for Fedora Linux"
+    about = "Boreal — Software Store for Linux"
 )]
 pub struct CliArgs {
     /// Print a single structured JSON startup timing line after Frame-1 paint.

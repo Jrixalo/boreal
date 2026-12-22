@@ -50,6 +50,56 @@ enum ForwardEntry {
     Search(String),
 }
 
+/// Sources shown in the status bar for the current host mode.
+pub(crate) fn sources_status_label(is_fedora_host: bool, has_flatpak: bool) -> &'static str {
+    match (is_fedora_host, has_flatpak) {
+        (true, true) => "DNF5 · Flatpak",
+        (true, false) => "DNF5",
+        (false, true) => "Flatpak",
+        (false, false) => "Sources",
+    }
+}
+
+pub(crate) fn sources_rail_tooltip(is_fedora_host: bool) -> &'static str {
+    if is_fedora_host {
+        "Manage Flatpak remotes and Fedora DNF5 repositories (Ctrl+,)"
+    } else {
+        "Manage Flatpak remotes (Ctrl+,)"
+    }
+}
+
+pub(crate) fn fixit_rail_tooltip(is_fedora_host: bool) -> &'static str {
+    if is_fedora_host {
+        "Open actionable Fedora Fix-It recovery workflows"
+    } else {
+        "Open actionable Fix-It recovery workflows"
+    }
+}
+
+pub(crate) fn search_accessible_label(is_fedora_host: bool) -> &'static str {
+    if is_fedora_host {
+        "Search Fedora apps, Flatpaks, and CLI binaries"
+    } else {
+        "Search apps, Flatpaks, and CLI binaries"
+    }
+}
+
+pub(crate) fn sources_status_tooltip(is_fedora_host: bool) -> &'static str {
+    if is_fedora_host {
+        "Inspect Flatpak Remotes & Fedora Repositories"
+    } else {
+        "Inspect Flatpak Remotes"
+    }
+}
+
+pub(crate) fn sources_status_a11y(is_fedora_host: bool) -> &'static str {
+    if is_fedora_host {
+        "Open Flatpak remotes and Fedora repositories"
+    } else {
+        "Open Flatpak remotes"
+    }
+}
+
 /// Build and wire the main `adw::ApplicationWindow` (ready for immediate Frame-1 presentation).
 pub fn build_main_window(
     app: &adw::Application,
@@ -68,6 +118,7 @@ pub fn build_main_window(
         .build();
     window.add_css_class("jx");
     ctx.set_window(&window);
+    let host_is_fedora = crate::views::fixit::current_fixit_host_mode(ctx).is_fedora_family();
 
     let split_view = adw::NavigationSplitView::builder()
         .min_sidebar_width(228.0)
@@ -222,7 +273,7 @@ pub fn build_main_window(
     let sources_btn = build_rail_tool_button(
         "boreal-repo-symbolic",
         "Software Sources",
-        "Manage Flatpak remotes and Fedora DNF5 repositories (Ctrl+,)",
+        sources_rail_tooltip(host_is_fedora),
     );
     {
         let ctx_src = Rc::clone(ctx);
@@ -240,7 +291,7 @@ pub fn build_main_window(
     let fixit_btn = build_rail_tool_button(
         "boreal-fixit-symbolic",
         "Fix-It Assistant",
-        "Open actionable Fedora Fix-It recovery workflows",
+        fixit_rail_tooltip(host_is_fedora),
     );
     {
         let ctx_f = Rc::clone(ctx);
@@ -312,9 +363,9 @@ pub fn build_main_window(
         .hexpand(true)
         .width_chars(28)
         .build();
-    search_entry.update_property(&[gtk4::accessible::Property::Label(
-        "Search Fedora apps, Flatpaks, and CLI binaries",
-    )]);
+    search_entry.update_property(&[gtk4::accessible::Property::Label(search_accessible_label(
+        host_is_fedora,
+    ))]);
     let search_clamp = adw::Clamp::builder()
         .maximum_size(520)
         .tightening_threshold(320)
@@ -1375,6 +1426,7 @@ fn build_root_nav_page(ctx: &Rc<AppContext>, page: NavPage) -> adw::NavigationPa
 fn build_status_bar_and_drawer(
     ctx: &Rc<AppContext>,
 ) -> (gtk4::Box, gtk4::ToggleButton, gtk4::Box, ActivityUiHandles) {
+    let host_is_fedora = crate::views::fixit::current_fixit_host_mode(ctx).is_fedora_family();
     let container = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .build();
@@ -1507,15 +1559,26 @@ fn build_status_bar_and_drawer(
         .spacing(6)
         .build();
     src_inner.append(&gtk4::Image::from_icon_name("boreal-repo-symbolic"));
-    src_inner.append(&gtk4::Label::new(Some("DNF5 · Flatpak")));
+    let has_flatpak = ctx
+        .host_profile
+        .borrow()
+        .as_ref()
+        .map(|p| p.has_flatpak)
+        .unwrap_or_else(|| {
+            Path::new("/var/lib/flatpak").exists() || Path::new("/usr/bin/flatpak").exists()
+        });
+    src_inner.append(&gtk4::Label::new(Some(sources_status_label(
+        host_is_fedora,
+        has_flatpak,
+    ))));
     let sources_status_btn = gtk4::Button::builder()
         .child(&src_inner)
-        .tooltip_text("Inspect Flatpak Remotes & Fedora Repositories")
+        .tooltip_text(sources_status_tooltip(host_is_fedora))
         .css_classes(["flat", "boreal-status-btn"])
         .build();
-    sources_status_btn.update_property(&[gtk4::accessible::Property::Label(
-        "Open Flatpak remotes and Fedora repositories",
-    )]);
+    sources_status_btn.update_property(&[gtk4::accessible::Property::Label(sources_status_a11y(
+        host_is_fedora,
+    ))]);
     {
         let ctx_sb = Rc::clone(ctx);
         sources_status_btn
@@ -2070,4 +2133,43 @@ fn schedule_smoke_audit_walkthrough(
         }
         glib::ControlFlow::Continue
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_aware_chrome_labels_avoid_fedora_on_non_fedora_hosts() {
+        assert_eq!(sources_status_label(true, true), "DNF5 · Flatpak");
+        assert_eq!(sources_status_label(true, false), "DNF5");
+        assert_eq!(sources_status_label(false, true), "Flatpak");
+        assert_eq!(sources_status_label(false, false), "Sources");
+
+        for label in [
+            sources_rail_tooltip(false),
+            fixit_rail_tooltip(false),
+            search_accessible_label(false),
+            sources_status_tooltip(false),
+            sources_status_a11y(false),
+        ] {
+            assert!(
+                !label.contains("Fedora") && !label.contains("DNF5"),
+                "non-Fedora label should be host-neutral: {label}"
+            );
+        }
+        assert!(fixit_rail_tooltip(true).contains("Fedora"));
+        assert!(search_accessible_label(true).contains("Fedora"));
+    }
+
+    #[test]
+    fn cli_about_is_host_neutral() {
+        use clap::CommandFactory;
+        let about = crate::perf::CliArgs::command()
+            .get_about()
+            .map(|s| s.to_string())
+            .unwrap_or_default();
+        assert!(!about.contains("Fedora"), "about text: {about}");
+        assert!(about.contains("Linux"), "about text: {about}");
+    }
 }
