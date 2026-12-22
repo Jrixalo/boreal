@@ -855,13 +855,16 @@ fn open_tx_dialog_internal(ctx: &Rc<AppContext>, spec: TxPreviewSpec, auto_execu
         .build();
     footer_bar.append(&footer_status);
 
-    let cancel_close_btn = gtk4::Button::builder().label("Close").build();
+    let cancel_close_btn = gtk4::Button::builder()
+        .label("Close")
+        .css_classes(["jx-btn-secondary"])
+        .build();
     let exec_btn = gtk4::Button::builder()
         .label(&spec.primary_button_label)
         .css_classes(if spec.destructive {
-            ["destructive-action", "pill"]
+            ["destructive-action"]
         } else {
-            ["suggested-action", "pill"]
+            ["suggested-action"]
         })
         .build();
     footer_bar.append(&cancel_close_btn);

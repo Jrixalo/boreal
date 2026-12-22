@@ -170,7 +170,7 @@ pub fn jx_empty_state(
             .label(btn_label)
             .halign(gtk4::Align::Center)
             .margin_top(4)
-            .css_classes(["suggested-action", "pill"])
+            .css_classes(["suggested-action"])
             .build();
         btn.connect_clicked(move |_| cb());
         box_.append(&btn);
@@ -235,23 +235,39 @@ pub fn jx_alert(tone: &str, icon_name: &str, title: &str, detail: Option<&str>) 
     row
 }
 
-/// Tabular-numeral JX summary stat tile (`.jx-stat`).
+/// Safely configure `ellipsize` + `max_width_chars` on a `gtk4::Label` without triggering
+/// GTK4's `natural_width < min_width` warning when short strings (e.g. `"fd"`, `"0"`, `"MIT"`)
+/// measure narrower in pixels than the `"…"` ellipsis glyph.
+pub fn apply_safe_ellipsize(lbl: &gtk4::Label, max_chars: i32) {
+    if lbl.text().chars().count() > 5 {
+        lbl.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        lbl.set_max_width_chars(max_chars);
+    } else {
+        lbl.set_ellipsize(gtk4::pango::EllipsizeMode::None);
+        lbl.set_max_width_chars(-1);
+    }
+}
+
+/// Compact tabular-numeral JX summary stat tile (`.jx-stat`) sized to fit 4-across cleanly.
 pub fn jx_stat_card(label: &str, value: &str, note: Option<&str>) -> gtk4::Box {
     let card = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(4)
+        .spacing(2)
         .hexpand(true)
+        .width_request(132)
         .css_classes(["jx-stat"])
         .build();
 
-    card.append(&jx_section_overline(label));
+    let overline = jx_section_overline(label);
+    apply_safe_ellipsize(&overline, 20);
+    card.append(&overline);
 
     let val_lbl = gtk4::Label::builder()
         .label(value)
         .xalign(0.0)
-        .ellipsize(gtk4::pango::EllipsizeMode::End)
         .css_classes(["jx-stat-value"])
         .build();
+    apply_safe_ellipsize(&val_lbl, 14);
     card.append(&val_lbl);
 
     if let Some(n) = note
@@ -260,9 +276,9 @@ pub fn jx_stat_card(label: &str, value: &str, note: Option<&str>) -> gtk4::Box {
         let note_lbl = gtk4::Label::builder()
             .label(n)
             .xalign(0.0)
-            .ellipsize(gtk4::pango::EllipsizeMode::End)
             .css_classes(["caption", "dim-label"])
             .build();
+        apply_safe_ellipsize(&note_lbl, 22);
         card.append(&note_lbl);
     }
 
@@ -274,10 +290,9 @@ pub fn build_pill(text: &str, css_class: &str, accessible_label: Option<&str>) -
     let lbl = gtk4::Label::builder()
         .label(text)
         .valign(gtk4::Align::Center)
-        .ellipsize(gtk4::pango::EllipsizeMode::End)
-        .max_width_chars(28)
         .css_classes(["boreal-pill", css_class])
         .build();
+    apply_safe_ellipsize(&lbl, 28);
     if let Some(a11y) = accessible_label {
         lbl.update_property(&[gtk4::accessible::Property::Label(a11y)]);
     }
@@ -404,7 +419,7 @@ pub fn build_app_icon_tile(
     } else {
         "tile-md"
     };
-    let box_size = pixel_size + 8;
+    let box_size = pixel_size;
     let tile = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .halign(gtk4::Align::Start)
@@ -419,8 +434,8 @@ pub fn build_app_icon_tile(
     let img = gtk4::Image::builder()
         .halign(gtk4::Align::Center)
         .valign(gtk4::Align::Center)
-        .width_request(pixel_size)
-        .height_request(pixel_size)
+        .hexpand(true)
+        .vexpand(true)
         .build();
     tile.append(&img);
 
@@ -476,13 +491,12 @@ pub fn attach_app_context_menu(
         let hdr = gtk4::Label::builder()
             .label(&name_owned)
             .xalign(0.0)
-            .ellipsize(gtk4::pango::EllipsizeMode::End)
-            .max_width_chars(28)
             .margin_start(8)
             .margin_end(8)
             .margin_bottom(4)
             .css_classes(["caption", "dim-label"])
             .build();
+        apply_safe_ellipsize(&hdr, 28);
         menu_box.append(&hdr);
 
         let open_btn = build_context_item("boreal-external-symbolic", "Open Application Details");
@@ -551,7 +565,7 @@ fn build_context_item(icon_name: &str, label: &str) -> gtk4::Button {
         .build()
 }
 
-/// Build a crisp responsive storefront card from a [`HomeCardDto`].
+/// Build a crisp responsive 3-column storefront card from a [`HomeCardDto`].
 pub fn build_home_card(
     ctx: &Rc<AppContext>,
     card: &HomeCardDto,
@@ -559,11 +573,11 @@ pub fn build_home_card(
 ) -> gtk4::Button {
     let root = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(12)
+        .spacing(10)
         .hexpand(true)
         .vexpand(true)
         .css_classes(["boreal-card"])
-        .width_request(240)
+        .width_request(180)
         .build();
 
     let top = gtk4::Box::builder()
@@ -584,7 +598,7 @@ pub fn build_home_card(
 
     let title_col = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(4)
+        .spacing(2)
         .hexpand(true)
         .valign(gtk4::Align::Center)
         .build();
@@ -592,10 +606,9 @@ pub fn build_home_card(
     let title_lbl = gtk4::Label::builder()
         .label(&card.display_name)
         .xalign(0.0)
-        .max_width_chars(24)
-        .ellipsize(gtk4::pango::EllipsizeMode::End)
         .css_classes(["heading"])
         .build();
+    apply_safe_ellipsize(&title_lbl, 16);
     title_col.append(&title_lbl);
 
     let summary_text = if card.summary.trim().is_empty() {
@@ -607,22 +620,20 @@ pub fn build_home_card(
         .label(summary_text)
         .xalign(0.0)
         .lines(2)
-        .max_width_chars(30)
         .wrap(true)
         .wrap_mode(gtk4::pango::WrapMode::WordChar)
-        .ellipsize(gtk4::pango::EllipsizeMode::End)
         .css_classes(["dim-label", "caption"])
         .build();
+    apply_safe_ellipsize(&summary_lbl, 20);
     title_col.append(&summary_lbl);
 
     if ctx.is_power_mode() {
         let id_lbl = gtk4::Label::builder()
             .label(&card.canonical_id)
             .xalign(0.0)
-            .max_width_chars(28)
-            .ellipsize(gtk4::pango::EllipsizeMode::End)
             .css_classes(["dim-label", "caption", "jx-mono"])
             .build();
+        apply_safe_ellipsize(&id_lbl, 15);
         title_col.append(&id_lbl);
     }
 
@@ -631,22 +642,26 @@ pub fn build_home_card(
 
     let pills = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
-        .spacing(8)
+        .spacing(6)
         .build();
 
     let (tier_txt, tier_css, _) = trust_tier_badge(card.trust_tier);
-    let compact_tier = tier_txt.split(" · ").next().unwrap_or(tier_txt);
+    let compact_tier = if card.is_verified {
+        "Verified"
+    } else {
+        tier_txt.split(" · ").next().unwrap_or(tier_txt)
+    };
     let tier_pill = build_pill(compact_tier, tier_css, Some(tier_txt));
     tier_pill.set_tooltip_text(Some(tier_txt));
     pills.append(&tier_pill);
 
-    let (src_txt, src_css) = primary_source_badge(&card.primary_source);
+    let (src_txt, _) = primary_source_badge(&card.primary_source);
     let src_label = if card.source_count > 1 {
         format!("{src_txt} +{}", card.source_count - 1)
     } else {
         src_txt.to_string()
     };
-    pills.append(&build_pill(&src_label, src_css, None));
+    pills.append(&build_pill(&src_label, "pill-muted", None));
 
     if card.installed {
         pills.append(&build_pill("Installed", "pill-safe", Some("Installed")));
@@ -689,7 +704,7 @@ pub fn build_home_card(
     btn
 }
 
-/// Build a search result card from a [`SearchHit`], including matched binary highlight (`bin: rg`).
+/// Build a 3-column search result card from a [`SearchHit`], including matched binary highlight (`bin: rg`).
 pub fn build_search_hit_card(
     ctx: &Rc<AppContext>,
     hit: &SearchHit,
@@ -697,11 +712,11 @@ pub fn build_search_hit_card(
 ) -> gtk4::Button {
     let root = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(12)
+        .spacing(10)
         .hexpand(true)
         .vexpand(true)
         .css_classes(["boreal-card"])
-        .width_request(240)
+        .width_request(180)
         .build();
 
     let top = gtk4::Box::builder()
@@ -716,13 +731,13 @@ pub fn build_search_hit_card(
         hit.canonical_id.clone(),
         None,
         hit.app_kind,
-        40,
+        42,
     );
     top.append(&icon_tile);
 
     let col = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(4)
+        .spacing(2)
         .hexpand(true)
         .valign(gtk4::Align::Center)
         .build();
@@ -730,10 +745,9 @@ pub fn build_search_hit_card(
     let name_lbl = gtk4::Label::builder()
         .label(&hit.display_name)
         .xalign(0.0)
-        .max_width_chars(24)
-        .ellipsize(gtk4::pango::EllipsizeMode::End)
         .css_classes(["heading"])
         .build();
+    apply_safe_ellipsize(&name_lbl, 16);
     col.append(&name_lbl);
 
     let summary_text = if hit.summary.trim().is_empty() {
@@ -745,22 +759,20 @@ pub fn build_search_hit_card(
         .label(summary_text)
         .xalign(0.0)
         .lines(2)
-        .max_width_chars(30)
         .wrap(true)
         .wrap_mode(gtk4::pango::WrapMode::WordChar)
-        .ellipsize(gtk4::pango::EllipsizeMode::End)
         .css_classes(["dim-label", "caption"])
         .build();
+    apply_safe_ellipsize(&sum_lbl, 20);
     col.append(&sum_lbl);
 
     if ctx.is_power_mode() {
         let id_lbl = gtk4::Label::builder()
             .label(&hit.canonical_id)
             .xalign(0.0)
-            .max_width_chars(28)
-            .ellipsize(gtk4::pango::EllipsizeMode::End)
             .css_classes(["caption", "dim-label", "jx-mono"])
             .build();
+        apply_safe_ellipsize(&id_lbl, 15);
         col.append(&id_lbl);
     }
 
@@ -770,7 +782,7 @@ pub fn build_search_hit_card(
     // Compact badge row capped cleanly to prevent horizontal blow-out on narrow widths.
     let pills = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
-        .spacing(8)
+        .spacing(5)
         .build();
 
     let (tier_txt, tier_css, _) = trust_tier_badge(hit.trust_tier);
@@ -780,11 +792,13 @@ pub fn build_search_hit_card(
     pills.append(&tier_pill);
 
     if let Some(ref bin) = hit.matched_binary {
-        pills.append(&build_pill(
+        let bin_pill = build_pill(
             &format!("bin: {bin}"),
             "pill-accent",
             Some(&format!("Binary {bin}")),
-        ));
+        );
+        apply_safe_ellipsize(&bin_pill, 12);
+        pills.append(&bin_pill);
     } else {
         let sources = source_mask_labels(hit.source_mask);
         if let Some(first) = sources.first() {
@@ -793,7 +807,9 @@ pub fn build_search_hit_card(
             } else {
                 (*first).to_string()
             };
-            pills.append(&build_pill(&label, "pill-muted", None));
+            let src_pill = build_pill(&label, "pill-muted", None);
+            apply_safe_ellipsize(&src_pill, 14);
+            pills.append(&src_pill);
         }
     }
 

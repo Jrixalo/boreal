@@ -607,7 +607,7 @@ fn build_dnf_conflict_ui(
     }
     let preview_btn = gtk4::Button::builder()
         .label("Preview Safe Swap")
-        .css_classes(["suggested-action", "pill"])
+        .css_classes(["suggested-action"])
         .build();
     {
         let ctx_c = Rc::clone(ctx);
@@ -810,7 +810,7 @@ fn build_low_disk_space_ui(
         } else {
             "Free Selected Space"
         })
-        .css_classes(["suggested-action", "pill"])
+        .css_classes(["suggested-action"])
         .sensitive(false)
         .build();
 
@@ -1212,7 +1212,7 @@ fn build_untrusted_gpg_ui(
         } else {
             "Approve this verified OpenPGP key and continue the transaction"
         })
-        .css_classes(["suggested-action", "pill"])
+        .css_classes(["suggested-action"])
         .sensitive(!is_preview)
         .build();
     {
@@ -1754,7 +1754,7 @@ fn build_blurry_electron_ui(
 
     let apply_btn = gtk4::Button::builder()
         .label("Apply Wayland Scaling Fix")
-        .css_classes(["suggested-action", "pill"])
+        .css_classes(["suggested-action"])
         .build();
     {
         let ctx_a = Rc::clone(ctx);
@@ -1931,7 +1931,7 @@ fn build_broken_copr_ui(
         } else {
             "Temporarily Disable Repo"
         })
-        .css_classes(["suggested-action", "pill"])
+        .css_classes(["suggested-action"])
         .build();
     {
         let ctx_d = Rc::clone(ctx);

@@ -58,29 +58,23 @@ const INITIAL_HISTORY_CHANGES_CAP: usize = 15;
 pub fn build_cli_dev_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
     let outer = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(16)
-        .margin_top(16)
-        .margin_bottom(24)
-        .margin_start(16)
-        .margin_end(16)
-        .build();
-
-    let hdr_panel = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Vertical)
         .spacing(12)
-        .css_classes(["jx-panel"])
+        .margin_top(14)
+        .margin_bottom(24)
+        .margin_start(20)
+        .margin_end(20)
         .build();
-    hdr_panel.append(&jx_section_overline("DEVELOPER TOOLCHAIN"));
 
     let hdr = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
-        .spacing(12)
+        .spacing(16)
         .build();
     let title_col = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(4)
+        .spacing(2)
         .hexpand(true)
         .build();
+    title_col.append(&jx_section_overline("DEVELOPER TOOLCHAIN"));
     title_col.append(
         &gtk4::Label::builder()
             .label("CLI & Developer Tools")
@@ -93,7 +87,7 @@ pub fn build_cli_dev_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
     title_col.append(
         &gtk4::Label::builder()
             .label(format!(
-                "Search /usr/bin/* binaries & {} curated CLI tools with copyable command examples.",
+                "Search /usr/bin/* binaries and {} curated CLI tools with copyable command examples.",
                 ctx.cli_overlay().len()
             ))
             .xalign(0.0)
@@ -107,12 +101,11 @@ pub fn build_cli_dev_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
     let search = gtk4::SearchEntry::builder()
         .placeholder_text("Search CLI tools or binaries (rg, fd, bat, jq)…")
         .tooltip_text("Filter curated CLI tools and search /usr/bin/* catalog binaries")
-        .width_chars(30)
+        .width_chars(28)
         .valign(gtk4::Align::Center)
         .build();
     hdr.append(&search);
-    hdr_panel.append(&hdr);
-    outer.append(&hdr_panel);
+    outer.append(&hdr);
 
     // Atomic Homebrew / Distrobox Guidance Callout
     let is_atomic = ctx
@@ -305,6 +298,11 @@ fn render_cli_curated_and_catalog(
             None,
         );
         for entry in all_matches.iter().take(visible_count) {
+            let first_bin = entry
+                .binaries
+                .first()
+                .cloned()
+                .unwrap_or_else(|| entry.rpm.clone());
             let bins = if entry.binaries.is_empty() {
                 entry.rpm.clone()
             } else {
@@ -315,7 +313,22 @@ fn render_cli_curated_and_catalog(
                 sub.push_str(&format!(" · brew: {brew}"));
             }
             let row = plain_action_row(&entry.name, Some(&sub));
+            row.set_title_lines(1);
+            row.set_subtitle_lines(1);
             row.set_activatable(true);
+            row.add_prefix(
+                &gtk4::Image::builder()
+                    .icon_name("boreal-terminal-symbolic")
+                    .css_classes(["dim-label"])
+                    .build(),
+            );
+            let bin_pill = build_pill(
+                &first_bin,
+                "pill-muted",
+                Some(&format!("Binary {first_bin}")),
+            );
+            bin_pill.add_css_class("jx-mono");
+            row.add_suffix(&bin_pill);
             if let Some(ref ex) = entry.example {
                 let ex_btn = gtk4::Button::builder()
                     .label("Copy Example")
@@ -331,6 +344,12 @@ fn render_cli_curated_and_catalog(
                 });
                 row.add_suffix(&ex_btn);
             }
+            row.add_suffix(
+                &gtk4::Image::builder()
+                    .icon_name("boreal-chevron-right-symbolic")
+                    .css_classes(["dim-label"])
+                    .build(),
+            );
             let ctx_o = Rc::clone(ctx);
             let cid = format!("cli:{}", entry.rpm);
             row.connect_activated(move |_| open_app_detail(&ctx_o, &cid));
@@ -346,7 +365,7 @@ fn render_cli_curated_and_catalog(
                     format!("Show all ({total_matches} tools)")
                 })
                 .halign(gtk4::Align::Center)
-                .css_classes(["pill"])
+                .css_classes(["jx-btn-secondary"])
                 .build();
             let show_all_t = Rc::clone(show_all);
             let q_t = Rc::clone(current_query);
@@ -441,29 +460,23 @@ struct HistorySnapshot {
 pub fn build_history_recovery_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
     let outer = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(16)
-        .margin_top(16)
-        .margin_bottom(24)
-        .margin_start(16)
-        .margin_end(16)
-        .build();
-
-    let hdr_panel = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Vertical)
         .spacing(12)
-        .css_classes(["jx-panel"])
+        .margin_top(14)
+        .margin_bottom(24)
+        .margin_start(20)
+        .margin_end(20)
         .build();
-    hdr_panel.append(&jx_section_overline("TRANSACTION HISTORY & RECOVERY"));
 
     let hdr = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
-        .spacing(12)
+        .spacing(16)
         .build();
     let title_col = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(4)
+        .spacing(2)
         .hexpand(true)
         .build();
+    title_col.append(&jx_section_overline("TRANSACTION HISTORY & RECOVERY"));
     title_col.append(
         &gtk4::Label::builder()
             .label("History & Recovery Timeline")
@@ -484,15 +497,18 @@ pub fn build_history_recovery_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow
     );
     hdr.append(&title_col);
 
-    let reload_btn = gtk4::Button::builder()
-        .label("Refresh")
+    let reload_content = adw::ButtonContent::builder()
         .icon_name("boreal-sync-symbolic")
+        .label("Refresh")
+        .build();
+    let reload_btn = gtk4::Button::builder()
+        .child(&reload_content)
         .tooltip_text("Reload DNF5 history, transaction journal, and Flatpak auto-masks")
         .valign(gtk4::Align::Center)
+        .css_classes(["jx-btn-secondary"])
         .build();
     hdr.append(&reload_btn);
-    hdr_panel.append(&hdr);
-    outer.append(&hdr_panel);
+    outer.append(&hdr);
 
     let body = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
@@ -1003,19 +1019,12 @@ fn render_history_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: History
 pub fn build_blueprints_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
     let outer = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(16)
-        .margin_top(16)
-        .margin_bottom(24)
-        .margin_start(16)
-        .margin_end(16)
-        .build();
-
-    let hdr_panel = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Vertical)
         .spacing(12)
-        .css_classes(["jx-panel"])
+        .margin_top(14)
+        .margin_bottom(24)
+        .margin_start(20)
+        .margin_end(20)
         .build();
-    hdr_panel.append(&jx_section_overline("DECLARATIVE WORKSTATION BLUEPRINTS"));
 
     let hdr = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
@@ -1023,9 +1032,10 @@ pub fn build_blueprints_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
         .build();
     let title_col = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(4)
+        .spacing(2)
         .hexpand(true)
         .build();
+    title_col.append(&jx_section_overline("DECLARATIVE WORKSTATION BLUEPRINTS"));
     title_col.append(
         &gtk4::Label::builder()
             .label("Workstation Blueprints")
@@ -1037,7 +1047,7 @@ pub fn build_blueprints_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
     );
     title_col.append(
         &gtk4::Label::builder()
-            .label("Deterministic YAML workstation snapshots (serde-saphyr) capturing Flatpak overrides, AppImages, CLI tools, and repos with live drift auditing.")
+            .label("Deterministic YAML workstation snapshots capturing Flatpak overrides, AppImages, CLI tools, and repos with live drift auditing.")
             .xalign(0.0)
             .wrap(true)
             .wrap_mode(gtk4::pango::WrapMode::WordChar)
@@ -1057,12 +1067,12 @@ pub fn build_blueprints_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
     let load_btn = gtk4::Button::builder()
         .label("Load & Audit Drift…")
         .tooltip_text("Open a local .yaml blueprint file and audit live workstation drift")
+        .css_classes(["jx-btn-secondary"])
         .valign(gtk4::Align::Center)
         .build();
     hdr.append(&load_btn);
     hdr.append(&export_btn);
-    hdr_panel.append(&hdr);
-    outer.append(&hdr_panel);
+    outer.append(&hdr);
 
     // Inline async status / spinner bar for off-main-thread blueprint collection
     let status_bar = gtk4::Box::builder()
@@ -2095,7 +2105,7 @@ pub fn open_sideload_inspector(ctx: &Rc<AppContext>, path: PathBuf, kind: Sidelo
     };
     let primary_btn = gtk4::Button::builder()
         .label(primary_label)
-        .css_classes(["suggested-action", "pill"])
+        .css_classes(["suggested-action"])
         .sensitive(false)
         .build();
     footer.append(&close_btn);

@@ -15,8 +15,8 @@ use crate::views::fixit::{
     FixItCallbacks, FixItScenario, open_fixit_dialog, open_fixit_hub_dialog,
 };
 use crate::views::widgets::{
-    build_pill, jx_alert, jx_section_overline, jx_stat_card, plain_action_row, plain_alert_dialog,
-    plain_pref_group, plain_switch_row,
+    apply_safe_ellipsize, build_pill, jx_alert, jx_section_overline, jx_stat_card,
+    plain_action_row, plain_alert_dialog, plain_pref_group, plain_switch_row,
 };
 use boreal_backends::{
     CoexistenceManager, CoexistenceStatus, CrossScopeRuntimeReport, Dnf5Backend, FlatpakBackend,
@@ -63,31 +63,24 @@ struct OrphanRowEntry {
 pub fn build_storage_doctor_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
     let outer = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(16)
-        .margin_top(16)
-        .margin_bottom(24)
-        .margin_start(16)
-        .margin_end(16)
-        .build();
-
-    // Responsive Header (wrapping actions cleanly on narrow viewports)
-    let hdr_panel = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Vertical)
         .spacing(12)
-        .css_classes(["jx-panel"])
+        .margin_top(14)
+        .margin_bottom(24)
+        .margin_start(20)
+        .margin_end(20)
         .build();
 
-    hdr_panel.append(&jx_section_overline("SYSTEM HEALTH & STORAGE"));
-
+    // Unboxed Horizontal Split Header (matching Installed & Updates)
     let hdr_row = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
-        .spacing(12)
+        .spacing(16)
         .build();
     let title_col = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(4)
+        .spacing(2)
         .hexpand(true)
         .build();
+    title_col.append(&jx_section_overline("SYSTEM HEALTH & STORAGE"));
     title_col.append(
         &gtk4::Label::builder()
             .label("Storage, Health & System Doctor")
@@ -99,7 +92,7 @@ pub fn build_storage_doctor_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
     );
     title_col.append(
         &gtk4::Label::builder()
-            .label("Live Fedora diagnostics, orphaned Flatpak data cleaner, runtime deduplication, and reversible desktop handoff.")
+            .label("Live Fedora diagnostics, orphaned Flatpak data cleaner, runtime deduplication, and desktop handoff.")
             .xalign(0.0)
             .wrap(true)
             .wrap_mode(gtk4::pango::WrapMode::WordChar)
@@ -108,70 +101,157 @@ pub fn build_storage_doctor_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
     );
     hdr_row.append(&title_col);
 
-    let actions_flow = gtk4::FlowBox::builder()
-        .selection_mode(gtk4::SelectionMode::None)
-        .homogeneous(false)
-        .row_spacing(8)
-        .column_spacing(8)
-        .max_children_per_line(2)
+    let actions_row = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(8)
         .valign(gtk4::Align::Center)
         .build();
 
-    let fixit_btn = gtk4::Button::builder()
+    let scan_status_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(6)
+        .valign(gtk4::Align::Center)
+        .margin_end(4)
+        .visible(false)
+        .build();
+    let scan_spinner = gtk4::Spinner::builder()
+        .spinning(false)
+        .valign(gtk4::Align::Center)
+        .build();
+    scan_status_box.append(&scan_spinner);
+    scan_status_box.append(
+        &gtk4::Label::builder()
+            .label("Scanning host…")
+            .css_classes(["dim-label", "caption"])
+            .build(),
+    );
+    actions_row.append(&scan_status_box);
+
+    let fixit_content = adw::ButtonContent::builder()
+        .icon_name("boreal-fixit-symbolic")
         .label("Fix-It Assistant")
+        .build();
+    let fixit_btn = gtk4::Button::builder()
+        .child(&fixit_content)
         .tooltip_text("Launch guided Fedora recovery workflows")
         .valign(gtk4::Align::Center)
+        .css_classes(["jx-btn-secondary"])
         .build();
     {
         let ctx_f = Rc::clone(ctx);
         fixit_btn.connect_clicked(move |_| open_fixit_hub_dialog(&ctx_f));
     }
-    actions_flow.insert(&fixit_btn, -1);
+    actions_row.append(&fixit_btn);
 
-    let rescan_btn = gtk4::Button::builder()
-        .label("Re-Scan System")
+    let rescan_content = adw::ButtonContent::builder()
         .icon_name("boreal-sync-symbolic")
+        .label("Rescan")
+        .build();
+    let rescan_btn = gtk4::Button::builder()
+        .child(&rescan_content)
         .tooltip_text("Re-probe host layout, orphaned data, GPG keyrings, and locks")
         .valign(gtk4::Align::Center)
+        .css_classes(["jx-btn-secondary"])
         .build();
-    actions_flow.insert(&rescan_btn, -1);
+    actions_row.append(&rescan_btn);
 
-    hdr_row.append(&actions_flow);
-    hdr_panel.append(&hdr_row);
-    outer.append(&hdr_panel);
+    hdr_row.append(&actions_row);
+    outer.append(&hdr_row);
 
     let body = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(16)
+        .spacing(14)
         .build();
     outer.append(&body);
 
+    let scan_gen: Rc<Cell<u64>> = Rc::new(Cell::new(0));
     let run_scan: Rc<dyn Fn()> = {
         let ctx = Rc::clone(ctx);
         let body = body.clone();
         let rescan_btn = rescan_btn.clone();
+        let scan_status_box = scan_status_box.clone();
+        let scan_spinner = scan_spinner.clone();
+        let scan_gen = Rc::clone(&scan_gen);
 
         Rc::new(move || {
-            while let Some(ch) = body.first_child() {
-                body.remove(&ch);
-            }
-            let sp_box = gtk4::Box::builder()
-                .orientation(gtk4::Orientation::Horizontal)
-                .spacing(12)
-                .halign(gtk4::Align::Center)
-                .margin_top(24)
-                .margin_bottom(24)
-                .build();
-            sp_box.append(&gtk4::Spinner::builder().spinning(true).build());
-            sp_box.append(&gtk4::Label::new(Some(
-                "Probing Fedora host layout, ~/.var/app residuals, GPG keyrings & desktop coexistence…",
-            )));
-            body.append(&sp_box);
+            let my_gen = scan_gen.get().wrapping_add(1);
+            scan_gen.set(my_gen);
+            let full_done = Rc::new(Cell::new(false));
+
+            scan_status_box.set_visible(true);
+            scan_spinner.set_spinning(true);
             rescan_btn.set_sensitive(false);
+
+            let cached_host = ctx.host_profile.borrow().clone();
+            let ctx_fast = Rc::downgrade(&ctx);
+            let body_fast = body.downgrade();
+            let gen_fast = Rc::clone(&scan_gen);
+            let full_flag_fast = Rc::clone(&full_done);
+
+            // Stage A: Fast (< 40 ms) local filesystem & host probe without blocking on slow
+            // `dnf5 needs-restarting` repo/python startup so the full Doctor view renders immediately.
+            ctx.spawn_bg(
+                async move {
+                    let host = match cached_host {
+                        Some(h) => h,
+                        None => match DaemonClient::get_host_profile_if_running().await {
+                            Some(profile) => profile,
+                            None => HostProbe::detect().await,
+                        },
+                    };
+                    tokio::task::spawn_blocking(move || {
+                        let fp = FlatpakBackend::new();
+                        let orphans = fp.scan_orphaned_var_app().unwrap_or_default();
+                        let dup_runtimes = fp.calculate_cross_scope_runtime_cost().unwrap_or(
+                            CrossScopeRuntimeReport {
+                                duplicates: Vec::new(),
+                                total_wasted_bytes: 0,
+                            },
+                        );
+                        let gpg = Dnf5Backend::scan_gpg_keyrings();
+                        let coexistence = CoexistenceManager::new().inspect();
+                        let locks = Dnf5Backend::new().check_locks();
+                        let enabled_copr_repos = Dnf5Backend::scan_repo_files()
+                            .into_iter()
+                            .filter(|r| r.enabled && r.id.to_ascii_lowercase().contains("copr"))
+                            .map(|r| r.id)
+                            .collect();
+                        DoctorSnapshot {
+                            host,
+                            orphans,
+                            dup_runtimes,
+                            gpg,
+                            coexistence,
+                            locks,
+                            needs_restarting: None,
+                            enabled_copr_repos,
+                            low_disk_alerts: Vec::new(),
+                        }
+                    })
+                    .await
+                    .ok()
+                },
+                move |snap_opt| {
+                    if gen_fast.get() != my_gen || full_flag_fast.get() {
+                        return;
+                    }
+                    let (Some(ctx), Some(body), Some(snap)) =
+                        (ctx_fast.upgrade(), body_fast.upgrade(), snap_opt)
+                    else {
+                        return;
+                    };
+                    *ctx.host_profile.borrow_mut() = Some(snap.host.clone());
+                    render_doctor_snapshot(&ctx, &body, snap);
+                },
+            );
 
             let ctx_weak = Rc::downgrade(&ctx);
             let body_weak = body.downgrade();
             let btn_weak = rescan_btn.downgrade();
+            let status_weak = scan_status_box.downgrade();
+            let spin_weak = scan_spinner.downgrade();
+            let gen_done = Rc::clone(&scan_gen);
+            let full_flag_done = Rc::clone(&full_done);
 
             ctx.spawn_bg(
                 async move {
@@ -233,6 +313,16 @@ pub fn build_storage_doctor_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
                     }
                 },
                 move |snap| {
+                    if gen_done.get() != my_gen {
+                        return;
+                    }
+                    full_flag_done.set(true);
+                    if let Some(sp) = spin_weak.upgrade() {
+                        sp.set_spinning(false);
+                    }
+                    if let Some(sb) = status_weak.upgrade() {
+                        sb.set_visible(false);
+                    }
                     if let Some(b) = btn_weak.upgrade() {
                         b.set_sensitive(true);
                     }
@@ -292,26 +382,29 @@ fn build_live_stat_card(
 ) -> (gtk4::Box, gtk4::Label, gtk4::Label) {
     let card = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(4)
+        .spacing(2)
         .hexpand(true)
+        .width_request(132)
         .css_classes(["jx-stat"])
         .build();
-    card.append(&jx_section_overline(label));
+    let overline = jx_section_overline(label);
+    apply_safe_ellipsize(&overline, 20);
+    card.append(&overline);
 
     let val_lbl = gtk4::Label::builder()
         .label(value)
         .xalign(0.0)
-        .ellipsize(gtk4::pango::EllipsizeMode::End)
         .css_classes(["jx-stat-value"])
         .build();
+    apply_safe_ellipsize(&val_lbl, 14);
     card.append(&val_lbl);
 
     let note_lbl = gtk4::Label::builder()
         .label(note)
         .xalign(0.0)
-        .ellipsize(gtk4::pango::EllipsizeMode::End)
         .css_classes(["caption", "dim-label"])
         .build();
+    apply_safe_ellipsize(&note_lbl, 22);
     card.append(&note_lbl);
 
     (card, val_lbl, note_lbl)
@@ -344,8 +437,8 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
         .homogeneous(true)
         .min_children_per_line(2)
         .max_children_per_line(4)
-        .column_spacing(12)
-        .row_spacing(12)
+        .column_spacing(10)
+        .row_spacing(10)
         .build();
 
     let (reclaim_card, reclaim_val_lbl, reclaim_note_lbl) = build_live_stat_card(

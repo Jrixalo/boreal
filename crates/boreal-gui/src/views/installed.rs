@@ -69,22 +69,23 @@ struct InstalledLoadResult {
 pub fn build_installed_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
     let outer = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(16)
-        .margin_top(20)
+        .spacing(12)
+        .margin_top(14)
         .margin_bottom(24)
-        .margin_start(16)
-        .margin_end(16)
+        .margin_start(20)
+        .margin_end(20)
         .build();
 
-    // ==================== Header (Responsive & Wrapping) ====================
+    // ==================== Unboxed Horizontal Split Header ====================
     let header_box = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Vertical)
-        .spacing(12)
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(16)
         .build();
 
     let title_col = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(4)
+        .spacing(2)
+        .hexpand(true)
         .build();
     title_col.append(&jx_section_overline("INSTALLED SOFTWARE"));
     title_col.append(
@@ -98,7 +99,9 @@ pub fn build_installed_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
     );
     title_col.append(
         &gtk4::Label::builder()
-            .label("Unified library across Flatpak, Fedora RPM, Homebrew, AppImages, and CLI tools — click any entry to open its Lifecycle Cockpit.")
+            .label(
+                "Unified library across Flatpak, Fedora RPM, Homebrew, AppImages, and CLI tools.",
+            )
             .xalign(0.0)
             .wrap(true)
             .wrap_mode(gtk4::pango::WrapMode::WordChar)
@@ -107,16 +110,16 @@ pub fn build_installed_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
     );
     header_box.append(&title_col);
 
-    // Search + Refresh toolbar row (scales cleanly down to 360px)
+    // Search + Refresh toolbar aligned cleanly on the right
     let controls_row = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
         .spacing(8)
+        .valign(gtk4::Align::Center)
         .build();
 
     let quick_filter = gtk4::SearchEntry::builder()
-        .placeholder_text("Filter installed apps, IDs, or descriptions…")
-        .width_chars(12)
-        .hexpand(true)
+        .placeholder_text("Filter installed software…")
+        .width_chars(24)
         .valign(gtk4::Align::Center)
         .build();
     quick_filter.update_property(&[gtk4::accessible::Property::Label(
@@ -132,19 +135,20 @@ pub fn build_installed_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
         .child(&refresh_content)
         .tooltip_text("Rescan installed Flatpaks, RPMs, Homebrew tools, and managed AppImages")
         .valign(gtk4::Align::Center)
+        .css_classes(["jx-btn-secondary"])
         .build();
     controls_row.append(&refresh_btn);
     header_box.append(&controls_row);
     outer.append(&header_box);
 
-    // ==================== Responsive JX Stat Strip ====================
+    // ==================== Responsive 4-Across JX Stat Strip ====================
     let stats_flow = gtk4::FlowBox::builder()
         .selection_mode(gtk4::SelectionMode::None)
         .homogeneous(true)
         .min_children_per_line(2)
         .max_children_per_line(4)
-        .column_spacing(12)
-        .row_spacing(12)
+        .column_spacing(10)
+        .row_spacing(10)
         .build();
     outer.append(&stats_flow);
 
@@ -392,8 +396,8 @@ pub fn build_installed_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
                     item.summary.as_str()
                 };
                 let row = plain_action_row(&item.display_name, Some(subtitle));
-                row.set_title_lines(2);
-                row.set_subtitle_lines(2);
+                row.set_title_lines(1);
+                row.set_subtitle_lines(1);
                 row.set_activatable(true);
 
                 let icon_tile = build_app_icon_tile(
@@ -456,7 +460,7 @@ pub fn build_installed_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
                 let more_btn = gtk4::Button::builder()
                     .label(format!("Show more (+{step})"))
                     .valign(gtk4::Align::Center)
-                    .css_classes(["pill"])
+                    .css_classes(["jx-btn-secondary"])
                     .tooltip_text(format!("Load {step} more of {remaining} remaining items"))
                     .build();
 
@@ -957,10 +961,24 @@ fn merge_installed_items(
         }
     }
 
+    let kind_rank = |item: &InstalledItem| -> u8 {
+        if !item.is_cli && item.app_kind == AppKind::Desktop {
+            0
+        } else if !item.is_cli {
+            1
+        } else {
+            2
+        }
+    };
+
     merged.sort_by(|a, b| {
-        a.display_name
-            .to_ascii_lowercase()
-            .cmp(&b.display_name.to_ascii_lowercase())
+        kind_rank(a)
+            .cmp(&kind_rank(b))
+            .then_with(|| {
+                a.display_name
+                    .to_ascii_lowercase()
+                    .cmp(&b.display_name.to_ascii_lowercase())
+            })
             .then_with(|| {
                 a.canonical_id
                     .to_ascii_lowercase()
@@ -1229,5 +1247,33 @@ mod tests {
             InstalledFilter::Updates,
             ""
         ));
+    }
+
+    #[test]
+    fn merge_sorts_desktop_apps_ahead_of_cli_tools() {
+        let cat = vec![
+            InstalledItem {
+                canonical_id: "cli:7zip".to_string(),
+                display_name: "7zip".to_string(),
+                summary: "Archive utility".to_string(),
+                source_label: "Fedora RPM".to_string(),
+                app_kind: AppKind::Console,
+                is_flatpak: false,
+                is_rpm: true,
+                is_homebrew: false,
+                is_appimage: false,
+                is_cli: true,
+                has_update: false,
+                size_bytes: 2_000_000,
+                icon_local_path: None,
+                flatpak_ids: Vec::new(),
+            },
+            sample_catalog_flatpak("org.mozilla.firefox", "Firefox", 250_000_000),
+        ];
+
+        let merged = merge_installed_items(cat, Vec::new(), Vec::new(), Vec::new());
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].display_name, "Firefox");
+        assert_eq!(merged[1].display_name, "7zip");
     }
 }

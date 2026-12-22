@@ -45,15 +45,19 @@ struct ExploreFilterSelection {
 }
 
 impl ExploreFilterSelection {
+    fn active_count(&self) -> usize {
+        usize::from(self.search_filters.verified_only)
+            + usize::from(self.search_filters.strict_sandbox_only)
+            + usize::from(self.search_filters.wayland_only)
+            + usize::from(self.search_filters.foss_only)
+            + usize::from(self.search_filters.zero_anti_features)
+            + usize::from(self.search_filters.cli_only)
+            + usize::from(self.flatpak_only)
+            + usize::from(self.rpm_only)
+    }
+
     fn is_any_active(&self) -> bool {
-        self.search_filters.verified_only
-            || self.search_filters.strict_sandbox_only
-            || self.search_filters.wayland_only
-            || self.search_filters.foss_only
-            || self.search_filters.zero_anti_features
-            || self.search_filters.cli_only
-            || self.flatpak_only
-            || self.rpm_only
+        self.active_count() > 0
     }
 }
 
@@ -103,34 +107,51 @@ pub fn build_explore_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
         .child(&outer)
         .build();
 
-    // 1. Curated Tab Strip (loaded from data/curated.d/*.yaml + ~/.config/boreal/curated.d/).
+    // 1. Unified Storefront Sub-Header: Segmented Category Tabs (left) + Compact Filters Toggle (right)
+    let top_row = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(12)
+        .build();
+
     let tab_scroller = gtk4::ScrolledWindow::builder()
         .hscrollbar_policy(gtk4::PolicyType::Automatic)
         .vscrollbar_policy(gtk4::PolicyType::Never)
+        .hexpand(true)
         .build();
     let tab_bar = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
-        .spacing(8)
+        .spacing(4)
+        .halign(gtk4::Align::Start)
+        .css_classes(["boreal-subbar"])
         .build();
     tab_scroller.set_child(Some(&tab_bar));
-    outer.append(&tab_scroller);
+    top_row.append(&tab_scroller);
 
-    // 2. Multi-Facet Filter Pill Bar
+    let filter_btn_label = gtk4::Label::new(Some("Filters"));
+    let filter_btn_inner = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(6)
+        .build();
+    filter_btn_inner.append(&gtk4::Image::from_icon_name("boreal-filter-symbolic"));
+    filter_btn_inner.append(&filter_btn_label);
+    let filter_drawer_btn = gtk4::ToggleButton::builder()
+        .child(&filter_btn_inner)
+        .valign(gtk4::Align::Center)
+        .tooltip_text("Show or hide catalog facet filters")
+        .css_classes(["boreal-filter-toggle"])
+        .build();
+    filter_drawer_btn.update_property(&[gtk4::accessible::Property::Label(
+        "Toggle catalog facet filters",
+    )]);
+    top_row.append(&filter_drawer_btn);
+    outer.append(&top_row);
+
+    // 2. Collapsible Multi-Facet Filter Bar (slides open smoothly only when toggled)
     let filter_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
-        .spacing(8)
+        .spacing(6)
+        .margin_top(2)
         .build();
-    let filter_icon = gtk4::Image::builder()
-        .icon_name("boreal-filter-symbolic")
-        .css_classes(["dim-label"])
-        .build();
-    filter_box.append(&filter_icon);
-    let filter_label = gtk4::Label::builder()
-        .label("Filter")
-        .css_classes(["dim-label", "caption"])
-        .margin_end(4)
-        .build();
-    filter_box.append(&filter_label);
 
     let f_verified = make_filter_chip("Verified", "Filter verified publishers only");
     let f_sandbox = make_filter_chip("Strict Sandbox", "Filter strict sandbox Flatpaks");
@@ -141,7 +162,7 @@ pub fn build_explore_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
     let f_flatpak = make_filter_chip("Flatpak", "Filter Flatpak applications");
     let f_rpm = make_filter_chip("RPM", "Filter native Fedora RPM packages");
     let clear_filters_btn = gtk4::Button::builder()
-        .label("Reset Filters")
+        .label("Reset")
         .css_classes(["flat", "caption"])
         .visible(false)
         .build();
@@ -168,7 +189,19 @@ pub fn build_explore_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
         .vscrollbar_policy(gtk4::PolicyType::Never)
         .child(&filter_box)
         .build();
-    outer.append(&filter_scroll);
+    let filter_revealer = gtk4::Revealer::builder()
+        .transition_type(gtk4::RevealerTransitionType::SlideDown)
+        .transition_duration(140)
+        .reveal_child(false)
+        .child(&filter_scroll)
+        .build();
+    {
+        let rev = filter_revealer.clone();
+        filter_drawer_btn.connect_toggled(move |btn| {
+            rev.set_reveal_child(btn.is_active());
+        });
+    }
+    outer.append(&filter_revealer);
 
     // 3. Dynamic content container (either Curated Storefront OR Filtered Catalog).
     let content_box = gtk4::Box::builder()
@@ -248,6 +281,7 @@ pub fn build_explore_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
         let ctx_weak = Rc::downgrade(ctx);
         let content_weak = content_box.downgrade();
         let clear_btn_weak = clear_filters_btn.downgrade();
+        let filter_lbl_weak = filter_btn_label.downgrade();
         let active_tab_id = Rc::clone(&active_tab_id);
         let render_epoch = Rc::clone(&render_epoch);
         let filter_gen = Rc::clone(&filter_gen);
@@ -264,9 +298,17 @@ pub fn build_explore_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
             render_epoch.set(epoch);
 
             let selection = read_filters();
-            let any_filter = selection.is_any_active();
+            let active_n = selection.active_count();
+            let any_filter = active_n > 0;
             if let Some(btn) = clear_btn_weak.upgrade() {
                 btn.set_visible(any_filter);
+            }
+            if let Some(lbl) = filter_lbl_weak.upgrade() {
+                if any_filter {
+                    lbl.set_label(&format!("Filters ({active_n})"));
+                } else {
+                    lbl.set_label("Filters");
+                }
             }
 
             if any_filter {
@@ -628,12 +670,39 @@ fn render_curated_tab(
         return;
     };
 
-    // Responsive Editorial Showcase Hero Banner (with Featured App Identity Card)
+    // Compact Horizontal Editorial Showcase Hero (fits Hero + 2 rows of 3-column cards above fold!)
     if let Some(ref hero) = tab.hero {
-        let hero_box = gtk4::Box::builder()
-            .orientation(gtk4::Orientation::Vertical)
-            .spacing(10)
+        let hero_card_meta = ctx
+            .home_cards
+            .borrow()
+            .iter()
+            .find(|c| c.canonical_id == hero.app_id)
+            .cloned();
+
+        let hero_row = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Horizontal)
+            .spacing(16)
             .css_classes(["boreal-hero"])
+            .build();
+
+        if let Some(ref hcard) = hero_card_meta {
+            let icon_tile = build_app_icon_tile(
+                ctx,
+                hcard.icon_local_path.clone(),
+                hcard.canonical_id.clone(),
+                Some(hcard.primary_source.clone()),
+                hcard.app_kind,
+                60,
+            );
+            icon_tile.set_valign(gtk4::Align::Center);
+            hero_row.append(&icon_tile);
+        }
+
+        let text_col = gtk4::Box::builder()
+            .orientation(gtk4::Orientation::Vertical)
+            .spacing(4)
+            .hexpand(true)
+            .valign(gtk4::Align::Center)
             .build();
 
         let eyebrow_txt = if tab.id == "featured" || tab.title.eq_ignore_ascii_case("featured") {
@@ -641,17 +710,16 @@ fn render_curated_tab(
         } else {
             format!("FEATURED · {}", tab.title.to_uppercase())
         };
-        let eyebrow = jx_section_overline(&eyebrow_txt);
-        hero_box.append(&eyebrow);
+        text_col.append(&jx_section_overline(&eyebrow_txt));
 
         let headline = gtk4::Label::builder()
             .label(&hero.headline)
             .xalign(0.0)
             .wrap(true)
             .wrap_mode(gtk4::pango::WrapMode::WordChar)
-            .css_classes(["title-1"])
+            .css_classes(["title-2"])
             .build();
-        hero_box.append(&headline);
+        text_col.append(&headline);
 
         if !hero.tagline.is_empty() {
             let tag = gtk4::Label::builder()
@@ -661,93 +729,39 @@ fn render_curated_tab(
                 .wrap_mode(gtk4::pango::WrapMode::WordChar)
                 .css_classes(["jx-editorial"])
                 .build();
-            hero_box.append(&tag);
+            text_col.append(&tag);
         }
-
-        // Look up cached hero app metadata (zero extra Frame-0 SQLite cost when in home_cards)
-        let hero_card_meta = ctx
-            .home_cards
-            .borrow()
-            .iter()
-            .find(|c| c.canonical_id == hero.app_id)
-            .cloned();
 
         if let Some(ref hcard) = hero_card_meta {
-            let showcase = gtk4::Box::builder()
+            let badges = gtk4::Box::builder()
                 .orientation(gtk4::Orientation::Horizontal)
-                .spacing(12)
-                .css_classes(["boreal-hero-showcase"])
+                .spacing(6)
+                .margin_top(4)
                 .build();
-
-            let icon_tile = build_app_icon_tile(
-                ctx,
-                hcard.icon_local_path.clone(),
-                hcard.canonical_id.clone(),
-                Some(hcard.primary_source.clone()),
-                hcard.app_kind,
-                48,
-            );
-            showcase.append(&icon_tile);
-
-            let meta_col = gtk4::Box::builder()
-                .orientation(gtk4::Orientation::Vertical)
-                .spacing(4)
-                .hexpand(true)
-                .valign(gtk4::Align::Center)
-                .build();
-
-            let title_row = gtk4::Box::builder()
-                .orientation(gtk4::Orientation::Horizontal)
-                .spacing(8)
-                .build();
-            title_row.append(
-                &gtk4::Label::builder()
-                    .label(&hcard.display_name)
-                    .xalign(0.0)
-                    .ellipsize(gtk4::pango::EllipsizeMode::End)
-                    .css_classes(["heading"])
-                    .build(),
-            );
+            badges.append(&build_pill(&hcard.display_name, "pill-accent", None));
             let (tier_txt, tier_css, _) = trust_tier_badge(hcard.trust_tier);
-            title_row.append(&build_pill(tier_txt, tier_css, None));
-            let (src_txt, src_css) = primary_source_badge(&hcard.primary_source);
-            title_row.append(&build_pill(src_txt, src_css, None));
-            meta_col.append(&title_row);
-
-            if !hcard.summary.trim().is_empty() {
-                meta_col.append(
-                    &gtk4::Label::builder()
-                        .label(hcard.summary.trim())
-                        .xalign(0.0)
-                        .ellipsize(gtk4::pango::EllipsizeMode::End)
-                        .css_classes(["caption", "dim-label"])
-                        .build(),
-                );
-            }
-
-            showcase.append(&meta_col);
-            hero_box.append(&showcase);
+            badges.append(&build_pill(tier_txt, tier_css, None));
+            let (src_txt, _) = primary_source_badge(&hcard.primary_source);
+            badges.append(&build_pill(src_txt, "pill-muted", None));
+            text_col.append(&badges);
         }
 
-        let action_row = gtk4::Box::builder()
-            .orientation(gtk4::Orientation::Horizontal)
-            .spacing(12)
-            .halign(gtk4::Align::Start)
-            .build();
+        hero_row.append(&text_col);
 
         let open_btn = gtk4::Button::builder()
+            .valign(gtk4::Align::Center)
             .child(
                 &adw::ButtonContent::builder()
                     .icon_name("boreal-launch-symbolic")
                     .label(
                         hero_card_meta
                             .as_ref()
-                            .map(|c| format!("Explore {}", c.display_name))
-                            .unwrap_or_else(|| "Explore Pick".to_string()),
+                            .map(|c| format!("Open {}", c.display_name))
+                            .unwrap_or_else(|| "Open Pick".to_string()),
                     )
                     .build(),
             )
-            .css_classes(["suggested-action", "pill"])
+            .css_classes(["suggested-action"])
             .build();
         open_btn.update_property(&[gtk4::accessible::Property::Label(&format!(
             "Open featured pick {}",
@@ -758,9 +772,8 @@ fn render_curated_tab(
             let app_id = hero.app_id.clone();
             open_btn.connect_clicked(move |_| open_app_detail(&ctx, &app_id));
         }
-        action_row.append(&open_btn);
-        hero_box.append(&action_row);
-        container.append(&hero_box);
+        hero_row.append(&open_btn);
+        container.append(&hero_row);
     }
 
     // Single unified empty-catalog onboarding state when local catalog DB isn't synced yet.
@@ -1068,8 +1081,8 @@ fn append_cards_section(
 
     let flow = gtk4::FlowBox::builder()
         .selection_mode(gtk4::SelectionMode::None)
-        .column_spacing(12)
-        .row_spacing(12)
+        .column_spacing(10)
+        .row_spacing(10)
         .homogeneous(true)
         .max_children_per_line(3)
         .min_children_per_line(1)
@@ -1207,10 +1220,10 @@ fn render_filtered_results(
                 if !hits.is_empty() {
                     let flow = gtk4::FlowBox::builder()
                         .selection_mode(gtk4::SelectionMode::None)
-                        .column_spacing(12)
-                        .row_spacing(12)
+                        .column_spacing(10)
+                        .row_spacing(10)
                         .homogeneous(true)
-                        .max_children_per_line(4)
+                        .max_children_per_line(3)
                         .min_children_per_line(1)
                         .build();
 
@@ -1339,8 +1352,8 @@ pub fn build_search_results_page(
         Ok(hits) => {
             let flow = gtk4::FlowBox::builder()
                 .selection_mode(gtk4::SelectionMode::None)
-                .column_spacing(12)
-                .row_spacing(12)
+                .column_spacing(10)
+                .row_spacing(10)
                 .homogeneous(true)
                 .max_children_per_line(3)
                 .min_children_per_line(1)
@@ -1358,7 +1371,7 @@ pub fn build_search_results_page(
     }
 
     let clamp = adw::Clamp::builder()
-        .maximum_size(1200)
+        .maximum_size(1280)
         .child(&outer)
         .build();
 

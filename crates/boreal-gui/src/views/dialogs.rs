@@ -30,7 +30,7 @@ pub fn open_preferences_dialog(ctx: &Rc<AppContext>, initial_page: Option<&str>)
     let prefs = adw::PreferencesDialog::builder()
         .title("Preferences & Software Sources")
         .search_enabled(true)
-        .content_width(700)
+        .content_width(740)
         .content_height(520)
         .build();
     prefs.add_css_class("jx");
@@ -213,7 +213,7 @@ pub fn open_preferences_dialog(ctx: &Rc<AppContext>, initial_page: Option<&str>)
     // ==================== Page 2: Software Sources ====================
     let page_sources = adw::PreferencesPage::builder()
         .name("sources")
-        .title("Software Sources")
+        .title("Sources")
         .icon_name("boreal-repo-symbolic")
         .build();
 
@@ -337,7 +337,7 @@ pub fn open_preferences_dialog(ctx: &Rc<AppContext>, initial_page: Option<&str>)
     // ==================== Page 3: System & Updates ====================
     let page_system = adw::PreferencesPage::builder()
         .name("system")
-        .title("System & Updates")
+        .title("Updates")
         .icon_name("boreal-updates-symbolic")
         .build();
 

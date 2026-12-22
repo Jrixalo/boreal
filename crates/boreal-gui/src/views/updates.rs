@@ -104,22 +104,23 @@ struct UpdatesSnapshot {
 pub fn build_updates_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
     let outer = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(16)
-        .margin_top(20)
+        .spacing(12)
+        .margin_top(14)
         .margin_bottom(24)
-        .margin_start(16)
-        .margin_end(16)
+        .margin_start(20)
+        .margin_end(20)
         .build();
 
-    // ==================== Header (Responsive & Wrapping) ====================
+    // ==================== Unboxed Horizontal Split Header ====================
     let header_box = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Vertical)
-        .spacing(12)
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(16)
         .build();
 
     let title_col = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(4)
+        .spacing(2)
+        .hexpand(true)
         .build();
     title_col.append(&jx_section_overline("SYSTEM & APP UPDATES"));
     title_col.append(
@@ -133,7 +134,7 @@ pub fn build_updates_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
     );
     title_col.append(
         &gtk4::Label::builder()
-            .label("Two-Lane Update Engine — instant user-space updates separated cleanly from atomic offline OS, driver, and firmware updates.")
+            .label("Instant user-space updates separated cleanly from atomic offline OS, driver, and firmware updates.")
             .xalign(0.0)
             .wrap(true)
             .wrap_mode(gtk4::pango::WrapMode::WordChar)
@@ -145,8 +146,28 @@ pub fn build_updates_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
     let actions_row = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
         .spacing(8)
-        .halign(gtk4::Align::Start)
+        .valign(gtk4::Align::Center)
         .build();
+
+    let live_probe_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(6)
+        .valign(gtk4::Align::Center)
+        .margin_end(4)
+        .visible(false)
+        .build();
+    let live_probe_spinner = gtk4::Spinner::builder()
+        .spinning(false)
+        .valign(gtk4::Align::Center)
+        .build();
+    live_probe_box.append(&live_probe_spinner);
+    live_probe_box.append(
+        &gtk4::Label::builder()
+            .label("Checking live repos…")
+            .css_classes(["dim-label", "caption"])
+            .build(),
+    );
+    actions_row.append(&live_probe_box);
 
     let refresh_content = adw::ButtonContent::builder()
         .icon_name("boreal-sync-symbolic")
@@ -156,6 +177,7 @@ pub fn build_updates_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
         .child(&refresh_content)
         .tooltip_text("Probe Flatpak, DNF5, fwupd, and Atomic OS backends for live updates")
         .valign(gtk4::Align::Center)
+        .css_classes(["jx-btn-secondary"])
         .build();
     actions_row.append(&refresh_btn);
 
@@ -167,6 +189,7 @@ pub fn build_updates_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
         .child(&fixit_content)
         .tooltip_text("Open Fix-It Recovery Assistant for update conflicts, disk space, GPG keys, or broken COPR repos")
         .valign(gtk4::Align::Center)
+        .css_classes(["jx-btn-secondary"])
         .build();
     {
         let ctx_f = Rc::clone(ctx);
@@ -177,24 +200,25 @@ pub fn build_updates_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
     header_box.append(&actions_row);
     outer.append(&header_box);
 
-    // ==================== Responsive JX Stat Strip ====================
+    // ==================== Responsive 4-Across JX Stat Strip ====================
     let stats_flow = gtk4::FlowBox::builder()
         .selection_mode(gtk4::SelectionMode::None)
         .homogeneous(true)
         .min_children_per_line(2)
         .max_children_per_line(4)
-        .column_spacing(12)
-        .row_spacing(12)
+        .column_spacing(10)
+        .row_spacing(10)
         .build();
     outer.append(&stats_flow);
 
     let body = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(16)
+        .spacing(14)
         .build();
     outer.append(&body);
 
     let generation: Rc<Cell<u64>> = Rc::new(Cell::new(0));
+    let has_rendered_once: Rc<Cell<bool>> = Rc::new(Cell::new(false));
     type LoadSlot = Rc<RefCell<Option<Rc<dyn Fn(bool)>>>>;
     let load_slot: LoadSlot = Rc::new(RefCell::new(None));
 
@@ -203,6 +227,8 @@ pub fn build_updates_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
     let stats_weak = stats_flow.downgrade();
     let body_weak = body.downgrade();
     let btn_weak = refresh_btn.downgrade();
+    let probe_box_weak = live_probe_box.downgrade();
+    let probe_spin_weak = live_probe_spinner.downgrade();
 
     let load_updates: Rc<dyn Fn(bool)> = {
         let ctx_weak = ctx_weak.clone();
@@ -210,7 +236,10 @@ pub fn build_updates_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
         let stats_weak = stats_weak.clone();
         let body_weak = body_weak.clone();
         let btn_weak = btn_weak.clone();
+        let probe_box_weak = probe_box_weak.clone();
+        let probe_spin_weak = probe_spin_weak.clone();
         let generation = Rc::clone(&generation);
+        let has_rendered_once = Rc::clone(&has_rendered_once);
         let load_slot_weak = Rc::downgrade(&load_slot);
 
         Rc::new(move |force: bool| {
@@ -225,32 +254,97 @@ pub fn build_updates_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
 
             let req_gen = generation.get().wrapping_add(1);
             generation.set(req_gen);
+            let live_done_for_gen = Rc::new(Cell::new(false));
 
-            while let Some(ch) = body.first_child() {
-                body.remove(&ch);
+            if let Some(pb) = probe_box_weak.upgrade() {
+                pb.set_visible(true);
             }
-            render_updates_stats_loading(&stats_flow);
-
-            let spinner_row = gtk4::Box::builder()
-                .orientation(gtk4::Orientation::Horizontal)
-                .spacing(12)
-                .halign(gtk4::Align::Center)
-                .margin_top(24)
-                .margin_bottom(24)
-                .build();
-            spinner_row.append(&gtk4::Spinner::builder().spinning(true).build());
-            spinner_row.append(
-                &gtk4::Label::builder()
-                    .label("Checking Flatpak, DNF5, fwupd & Atomic OS deployments…")
-                    .wrap(true)
-                    .wrap_mode(gtk4::pango::WrapMode::WordChar)
-                    .css_classes(["dim-label"])
-                    .build(),
-            );
-            body.append(&spinner_row);
-
+            if let Some(ps) = probe_spin_weak.upgrade() {
+                ps.set_spinning(true);
+            }
             if let Some(b) = btn_weak.upgrade() {
                 b.set_sensitive(false);
+            }
+
+            // Stage A: Instant (< 2ms) local SQLite catalog seed render so the screen never stalls
+            // on blank "—" skeleton placeholders while live DNF5/fwupd daemons are queried.
+            if !has_rendered_once.get() {
+                render_updates_stats_loading(&stats_flow);
+                let paths_fast = ctx.paths.clone();
+                let host_mode_fast = ctx
+                    .host_profile
+                    .borrow()
+                    .as_ref()
+                    .map(|h| h.mode)
+                    .unwrap_or(HostMode::MutableFedora);
+                let ctx_fast = ctx_weak.clone();
+                let stats_fast = stats_weak.clone();
+                let body_fast = body_weak.clone();
+                let gen_fast = Rc::clone(&generation);
+                let live_flag_fast = Rc::clone(&live_done_for_gen);
+                let rendered_fast = Rc::clone(&has_rendered_once);
+                let slot_fast = load_slot_weak.clone();
+
+                ctx.spawn_bg(
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            let seed = read_catalog_seed(&paths_fast);
+                            let pins = load_pin_state_from_db(&paths_fast).unwrap_or_default();
+                            let plan = TwoLaneClassifier::new().classify_with_firmware(
+                                &seed.updates,
+                                &[],
+                                false,
+                                false,
+                            );
+                            UpdatesSnapshot {
+                                plan,
+                                advisories: seed.advisories,
+                                fw_updates: Vec::new(),
+                                battery_gate: None,
+                                offline_status: None,
+                                atomic_status: None,
+                                host_mode: host_mode_fast,
+                                pins,
+                                display_names: seed.display_names,
+                                known_canonical_ids: seed.known_canonical_ids,
+                                pkg_to_canonical: seed.pkg_to_canonical,
+                                probe_warnings: Vec::new(),
+                            }
+                        })
+                        .await
+                        .ok()
+                    },
+                    move |snap_opt| {
+                        if gen_fast.get() != req_gen || live_flag_fast.get() {
+                            return;
+                        }
+                        let (Some(ctx), Some(stats_flow), Some(body), Some(snap)) = (
+                            ctx_fast.upgrade(),
+                            stats_fast.upgrade(),
+                            body_fast.upgrade(),
+                            snap_opt,
+                        ) else {
+                            return;
+                        };
+                        rendered_fast.set(true);
+                        let on_recheck: Rc<dyn Fn()> = Rc::new(move || {
+                            if let Some(slot) = slot_fast.upgrade()
+                                && let Some(cb) = slot.borrow().clone()
+                            {
+                                cb(true);
+                            }
+                        });
+                        render_updates_snapshot(
+                            &ctx,
+                            &stats_flow,
+                            &body,
+                            Rc::new(snap),
+                            on_recheck,
+                        );
+                    },
+                );
+            } else {
+                let _ = &body;
             }
 
             let paths = ctx.paths.clone();
@@ -259,7 +353,11 @@ pub fn build_updates_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
             let stats_done = stats_weak.clone();
             let body_done = body_weak.clone();
             let btn_done = btn_weak.clone();
+            let probe_box_done = probe_box_weak.clone();
+            let probe_spin_done = probe_spin_weak.clone();
             let gen_done = Rc::clone(&generation);
+            let rendered_done = Rc::clone(&has_rendered_once);
+            let live_flag_done = Rc::clone(&live_done_for_gen);
             let slot_done = load_slot_weak.clone();
 
             ctx.spawn_bg(
@@ -445,6 +543,14 @@ pub fn build_updates_page(ctx: &Rc<AppContext>) -> gtk4::ScrolledWindow {
                 move |snap| {
                     if gen_done.get() != req_gen {
                         return;
+                    }
+                    live_flag_done.set(true);
+                    rendered_done.set(true);
+                    if let Some(ps) = probe_spin_done.upgrade() {
+                        ps.set_spinning(false);
+                    }
+                    if let Some(pb) = probe_box_done.upgrade() {
+                        pb.set_visible(false);
                     }
                     if let Some(b) = btn_done.upgrade() {
                         b.set_sensitive(true);
@@ -975,7 +1081,7 @@ fn render_updates_snapshot(
         .label("Update All Instant")
         .halign(gtk4::Align::Start)
         .valign(gtk4::Align::Center)
-        .css_classes(["suggested-action", "pill"])
+        .css_classes(["suggested-action"])
         .build();
     let l1_held_lbl = gtk4::Label::builder()
         .xalign(0.0)
@@ -1129,6 +1235,7 @@ fn render_updates_snapshot(
         .halign(gtk4::Align::Start)
         .valign(gtk4::Align::Center)
         .sensitive(has_lane2_items)
+        .css_classes(["jx-btn-secondary"])
         .tooltip_text(if has_lane2_items {
             "Review whole-batch offline transaction diff and stage upgrade for next restart"
         } else {
@@ -1358,7 +1465,7 @@ fn populate_expandable_lane_list(
         let expand_btn = gtk4::Button::builder()
             .label(format!("+{remaining} more"))
             .halign(gtk4::Align::Start)
-            .css_classes(["pill"])
+            .css_classes(["jx-btn-secondary"])
             .tooltip_text(format!(
                 "Show all {} updates in this lane ({remaining} currently hidden)",
                 items.len()

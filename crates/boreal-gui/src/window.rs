@@ -109,16 +109,10 @@ pub fn build_main_window(
             .build(),
     );
     let brand_mode_pill = gtk4::Label::builder()
-        .label(if initial_power { "DEV" } else { "STD" })
+        .label("DEV")
+        .visible(initial_power)
         .valign(gtk4::Align::Center)
-        .css_classes([
-            "boreal-pill",
-            if initial_power {
-                "pill-accent"
-            } else {
-                "pill-muted"
-            },
-        ])
+        .css_classes(["boreal-pill", "pill-accent"])
         .build();
     brand_box.append(&brand_mode_pill);
     sidebar_hdr.set_title_widget(Some(&brand_box));
@@ -308,24 +302,22 @@ pub fn build_main_window(
         .label("")
         .visible(false)
         .valign(gtk4::Align::Center)
-        .ellipsize(gtk4::pango::EllipsizeMode::End)
-        .max_width_chars(18)
         .css_classes(["jx-breadcrumb"])
         .build();
     header_bar.pack_start(&breadcrumb_lbl);
 
     // Clamped Live SearchEntry (Ctrl+K, 16 ms debounce + generation-guarded background search)
     let search_entry = gtk4::SearchEntry::builder()
-        .placeholder_text("Search apps, CLI binaries (rg, ffmpeg), or cve:… (Ctrl+K)")
+        .placeholder_text("Search apps, packages, binaries…")
         .hexpand(true)
-        .width_chars(18)
+        .width_chars(28)
         .build();
     search_entry.update_property(&[gtk4::accessible::Property::Label(
         "Search Fedora apps, Flatpaks, and CLI binaries",
     )]);
     let search_clamp = adw::Clamp::builder()
-        .maximum_size(460)
-        .tightening_threshold(300)
+        .maximum_size(520)
+        .tightening_threshold(320)
         .child(&search_entry)
         .build();
     header_bar.set_title_widget(Some(&search_clamp));
@@ -439,15 +431,19 @@ pub fn build_main_window(
         let fwd_stack = Rc::clone(&forward_stack);
         let crumb = breadcrumb_lbl.clone();
         let narrow = Rc::clone(&narrow_mode);
+        let win_w = window.downgrade();
 
         Rc::new(move || {
             let depth = nav.navigation_stack().n_items();
             back_c.set_sensitive(depth > 1);
             fwd_c.set_sensitive(!fwd_stack.borrow().is_empty());
 
-            if depth > 1 && !narrow.get() {
+            let wide_enough_for_crumb =
+                !narrow.get() && win_w.upgrade().is_some_and(|w| w.width() >= 1280);
+            if depth > 1 && wide_enough_for_crumb {
                 if let Some(vis) = nav.visible_page() {
                     crumb.set_label(&vis.title());
+                    crate::views::widgets::apply_safe_ellipsize(&crumb, 18);
                     crumb.set_visible(true);
                 }
             } else {
@@ -471,6 +467,28 @@ pub fn build_main_window(
                 fwd_s.borrow_mut().clear();
             }
             sync_h();
+        });
+    }
+
+    // Keep HeaderBar breadcrumb synchronized when async loaders update the visible page's title.
+    {
+        type TitleSignalWatch =
+            Rc<RefCell<Option<(glib::WeakRef<adw::NavigationPage>, glib::SignalHandlerId)>>>;
+        let title_watch: TitleSignalWatch = Rc::new(RefCell::new(None));
+        let sync_vis = Rc::clone(&sync_history_buttons);
+        ctx.nav_view.connect_visible_page_notify(move |nav| {
+            if let Some((old_weak, old_id)) = title_watch.borrow_mut().take()
+                && let Some(old_page) = old_weak.upgrade()
+            {
+                old_page.disconnect(old_id);
+            }
+            if let Some(vis) = nav.visible_page() {
+                let sync_t = Rc::clone(&sync_vis);
+                let sig_id = vis.connect_title_notify(move |_| sync_t());
+                let weak = vis.downgrade();
+                *title_watch.borrow_mut() = Some((weak, sig_id));
+            }
+            sync_vis();
         });
     }
 
@@ -575,9 +593,7 @@ pub fn build_main_window(
             }
             ctx_ep.view_mode.set(ViewMode::Power);
             mode_content_ep.set_label(ViewMode::Power.label());
-            brand_pill_ep.set_label("DEV");
-            brand_pill_ep.remove_css_class("pill-muted");
-            brand_pill_ep.add_css_class("pill-accent");
+            brand_pill_ep.set_visible(true);
             for (&page, row) in nav_rows_ep.iter() {
                 if page.is_power_only() {
                     row.set_visible(true);
@@ -740,15 +756,7 @@ pub fn build_main_window(
             ctx_m.view_mode.set(next_mode);
             mode_content_m.set_label(next_mode.label());
 
-            if next_mode.is_power() {
-                brand_pill_m.set_label("DEV");
-                brand_pill_m.remove_css_class("pill-muted");
-                brand_pill_m.add_css_class("pill-accent");
-            } else {
-                brand_pill_m.set_label("STD");
-                brand_pill_m.remove_css_class("pill-accent");
-                brand_pill_m.add_css_class("pill-muted");
-            }
+            brand_pill_m.set_visible(next_mode.is_power());
 
             if let Some(win) = win_weak_m.upgrade()
                 && let Some(act) = win.lookup_action("power-mode")
@@ -1804,7 +1812,13 @@ fn schedule_smoke_audit_walkthrough(
     let search_a = search_entry.clone();
     let step = Rc::new(Cell::new(0u32));
 
-    glib::timeout_add_local(Duration::from_millis(160), move || {
+    let interval_ms = if std::env::var_os("BOREAL_AUDIT_SCREENSHOT_DIR").is_some() {
+        950
+    } else {
+        140
+    };
+
+    glib::timeout_add_local(Duration::from_millis(interval_ms), move || {
         let Some(win) = win_weak.upgrade() else {
             return glib::ControlFlow::Break;
         };
@@ -1812,12 +1826,19 @@ fn schedule_smoke_audit_walkthrough(
         step.set(s + 1);
         match s {
             0 => {
-                adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
+                maybe_capture_window_snapshot(&win, "00-default-launch.png");
+                if let Some(scroll) = ctx_a
+                    .nav_view
+                    .visible_page()
+                    .and_then(|p| p.child())
+                    .and_then(|c| c.downcast::<gtk4::ScrolledWindow>().ok())
+                {
+                    scroll.vadjustment().set_value(420.0);
+                }
             }
             1 => {
-                maybe_capture_window_snapshot(&win, "01-explore-dark.png");
+                maybe_capture_window_snapshot(&win, "01-explore-scrolled.png");
                 adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceLight);
-                ctx_a.toast("Audit: Light & <Special> Theme");
             }
             2 => {
                 maybe_capture_window_snapshot(&win, "02-explore-light.png");
@@ -1825,15 +1846,15 @@ fn schedule_smoke_audit_walkthrough(
                 nav_a(NavPage::Installed);
             }
             3 => {
-                maybe_capture_window_snapshot(&win, "03-installed-dark.png");
+                maybe_capture_window_snapshot(&win, "03-installed-loaded.png");
                 nav_a(NavPage::Updates);
             }
             4 => {
-                maybe_capture_window_snapshot(&win, "04-updates-dark.png");
+                maybe_capture_window_snapshot(&win, "04-updates-loaded.png");
                 nav_a(NavPage::StorageHealth);
             }
             5 => {
-                maybe_capture_window_snapshot(&win, "05-doctor-dark.png");
+                maybe_capture_window_snapshot(&win, "05-doctor-loaded.png");
                 mode_a.set_active(true);
                 nav_a(NavPage::CliDev);
             }

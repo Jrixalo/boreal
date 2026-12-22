@@ -18,9 +18,9 @@ use crate::views::tx_dialog::{
     TxActionKind, TxDiffItem, TxDiffSection, TxPreviewSpec, open_tx_dialog,
 };
 use crate::views::widgets::{
-    build_app_icon_tile, build_pill, jx_alert, jx_empty_state, jx_section_overline, jx_stat_card,
-    plain_action_row, plain_alert_dialog, plain_expander_row, plain_pref_group, plain_switch_row,
-    plain_toast, present_jx_dialog,
+    apply_safe_ellipsize, build_app_icon_tile, build_pill, jx_alert, jx_empty_state,
+    jx_section_overline, jx_stat_card, plain_action_row, plain_alert_dialog, plain_expander_row,
+    plain_pref_group, plain_switch_row, plain_toast, present_jx_dialog,
 };
 use boreal_backends::{
     EffectivePermissions, FlatpakBackend, InstalledFlatpakRef, PermissionOverrideDiff,
@@ -51,6 +51,11 @@ const MAX_DIR_SCAN_DEPTH: usize = 16;
 /// Maximum filesystem entries scanned so massive data trees never stall background workers.
 const MAX_DIR_SCAN_ENTRIES: usize = 8_000;
 
+/// Strip leading redundant `"0:"` RPM epoch from user-facing version strings.
+fn clean_display_version(ver: &str) -> &str {
+    ver.strip_prefix("0:").unwrap_or(ver)
+}
+
 /// Push or focus a Unified App Detail + 5-Tab Lifecycle Cockpit page on `ctx.nav_view`.
 ///
 /// Deduplicates by `detail:<canonical_id>` tag (never triggers `Duplicate page tag` criticals)
@@ -61,15 +66,15 @@ pub fn open_app_detail(ctx: &Rc<AppContext>, canonical_id: &str) {
 
     let page_root = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(16)
-        .margin_top(20)
+        .spacing(12)
+        .margin_top(14)
         .margin_bottom(24)
         .margin_start(20)
         .margin_end(20)
         .build();
 
     let clamp = adw::Clamp::builder()
-        .maximum_size(1100)
+        .maximum_size(1240)
         .child(&page_root)
         .build();
 
@@ -599,17 +604,12 @@ fn populate_detail_content(
 
 fn build_hero_header(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::Box {
     let hero = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Vertical)
-        .spacing(16)
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(18)
         .css_classes(["jx-panel"])
         .build();
 
-    // Top identity row: Icon + Title / Badges / Summary
-    let identity_row = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Horizontal)
-        .spacing(16)
-        .build();
-
+    // Left Zone: 64x64 frameless raster icon (or soft tinted fallback avatar)
     let icon_tile = build_app_icon_tile(
         ctx,
         bundle.app.icon_local_path.clone(),
@@ -618,13 +618,15 @@ fn build_hero_header(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::B
         bundle.app.app_kind,
         64,
     );
-    icon_tile.set_valign(gtk4::Align::Start);
-    identity_row.append(&icon_tile);
+    icon_tile.set_valign(gtk4::Align::Center);
+    hero.append(&icon_tile);
 
+    // Center Zone: Eyebrow + Name + Summary + Clean Borderless Metadata Pills
     let meta_col = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(4)
         .hexpand(true)
+        .valign(gtk4::Align::Center)
         .build();
 
     let kind_overline = match bundle.app.app_kind {
@@ -634,8 +636,29 @@ fn build_hero_header(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::B
         AppKind::Runtime | AppKind::Library => "RUNTIME",
         _ => "APPLICATION",
     };
-    meta_col.append(&jx_section_overline(kind_overline));
 
+    let eyebrow_row = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(8)
+        .build();
+    eyebrow_row.append(&jx_section_overline(kind_overline));
+    if let Some(ref dev) = bundle.app.developer_name
+        && !dev.trim().is_empty()
+    {
+        let dev_lbl = gtk4::Label::builder()
+            .label(format!("· {}", dev.trim()))
+            .xalign(0.0)
+            .css_classes(["dim-label", "caption"])
+            .build();
+        apply_safe_ellipsize(&dev_lbl, 36);
+        eyebrow_row.append(&dev_lbl);
+    }
+    meta_col.append(&eyebrow_row);
+
+    let title_row = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(8)
+        .build();
     let title_lbl = gtk4::Label::builder()
         .label(&bundle.app.display_name)
         .xalign(0.0)
@@ -643,19 +666,62 @@ fn build_hero_header(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::B
         .wrap_mode(gtk4::pango::WrapMode::WordChar)
         .css_classes(["title-1"])
         .build();
-    meta_col.append(&title_lbl);
+    title_row.append(&title_lbl);
+    if bundle.app.is_verified {
+        title_row.append(
+            &gtk4::Image::builder()
+                .icon_name("boreal-verified-symbolic")
+                .pixel_size(18)
+                .valign(gtk4::Align::Center)
+                .tooltip_text("Verified publisher / official package")
+                .css_classes(["jx-accent-fg"])
+                .build(),
+        );
+    }
+    meta_col.append(&title_row);
 
-    // Wrapping badges strip (version, installed/update status)
-    let badges_flow = make_wrapping_flow(8, 8);
-    if let Some(ver) = bundle
+    if !bundle.app.summary.trim().is_empty() {
+        meta_col.append(
+            &gtk4::Label::builder()
+                .label(&bundle.app.summary)
+                .xalign(0.0)
+                .wrap(true)
+                .wrap_mode(gtk4::pango::WrapMode::WordChar)
+                .lines(2)
+                .ellipsize(gtk4::pango::EllipsizeMode::End)
+                .css_classes(["jx-editorial"])
+                .build(),
+        );
+    }
+
+    let badges_flow = make_wrapping_flow(6, 6);
+    badges_flow.set_margin_top(4);
+
+    let origin_name = bundle
+        .primary_pkg
+        .as_ref()
+        .map(|p| format!("{} ({})", p.origin, p.source_kind.as_str()))
+        .unwrap_or_else(|| "Flathub".to_string());
+    let (src_lbl, src_css) = primary_source_badge(&origin_name);
+    let src_pill = build_pill(
+        src_lbl,
+        src_css,
+        Some(&format!("Active source {origin_name}")),
+    );
+    src_pill.set_tooltip_text(Some(&format!("Active source: {origin_name}")));
+    append_flow_item(&badges_flow, &src_pill);
+
+    if let Some(raw_ver) = bundle
         .primary_pkg
         .as_ref()
         .and_then(|p| p.installed_evr.as_deref().or(p.available_evr.as_deref()))
     {
+        let ver = clean_display_version(raw_ver);
         let pill = build_pill(ver, "pill-muted", Some(&format!("Version {ver}")));
         pill.add_css_class("jx-mono");
         append_flow_item(&badges_flow, &pill);
     }
+
     if bundle.is_installed {
         append_flow_item(
             &badges_flow,
@@ -677,103 +743,49 @@ fn build_hero_header(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::B
             &build_pill("Update Available", "pill-warn", Some("Update available")),
         );
     }
-    if badges_flow.first_child().is_some() {
-        badges_flow.set_margin_top(4);
-        meta_col.append(&badges_flow);
-    }
 
-    if !bundle.app.summary.trim().is_empty() {
-        meta_col.append(
-            &gtk4::Label::builder()
-                .label(&bundle.app.summary)
-                .xalign(0.0)
-                .wrap(true)
-                .wrap_mode(gtk4::pango::WrapMode::WordChar)
-                .margin_top(4)
-                .css_classes(["jx-editorial"])
-                .build(),
-        );
-    }
-
-    if let Some(ref dev) = bundle.app.developer_name
-        && !dev.trim().is_empty()
+    if let Some(ref lic) = bundle.app.license_spdx
+        && !lic.trim().is_empty()
     {
-        meta_col.append(
-            &gtk4::Label::builder()
-                .label(format!("By {dev}"))
-                .xalign(0.0)
-                .wrap(true)
-                .css_classes(["dim-label", "caption"])
-                .build(),
-        );
+        let lic_pill = build_pill(lic.trim(), "pill-muted", Some(&format!("License {lic}")));
+        apply_safe_ellipsize(&lic_pill, 18);
+        append_flow_item(&badges_flow, &lic_pill);
     }
 
     if ctx.is_power_mode() {
-        let tech = format!(
-            "ID: {} · Kind: {} · License: {}",
-            bundle.app.canonical_id,
-            bundle.app.app_kind.as_str(),
-            bundle.app.license_spdx.as_deref().unwrap_or("unspecified")
+        let id_pill = build_pill(
+            &bundle.app.canonical_id,
+            "pill-muted",
+            Some(&format!("Canonical ID {}", bundle.app.canonical_id)),
         );
-        meta_col.append(
-            &gtk4::Label::builder()
-                .label(&tech)
-                .xalign(0.0)
-                .wrap(true)
-                .wrap_mode(gtk4::pango::WrapMode::WordChar)
-                .selectable(true)
-                .margin_top(4)
-                .css_classes(["boreal-code", "jx-mono", "caption"])
-                .build(),
-        );
+        id_pill.add_css_class("jx-mono");
+        apply_safe_ellipsize(&id_pill, 28);
+        append_flow_item(&badges_flow, &id_pill);
     }
 
-    identity_row.append(&meta_col);
-    hero.append(&identity_row);
+    meta_col.append(&badges_flow);
+    hero.append(&meta_col);
 
-    hero.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
-
-    // Bottom responsive footer: wrapping Source strip + wrapping Action buttons (never clips on 360px!)
-    let controls_flow = make_wrapping_flow(12, 8);
-
-    let origin_name = bundle
-        .primary_pkg
-        .as_ref()
-        .map(|p| format!("{} ({})", p.origin, p.source_kind.as_str()))
-        .unwrap_or_else(|| "Flathub".to_string());
-    let (src_lbl, src_css) = primary_source_badge(&origin_name);
-    let src_pill = build_pill(
-        &format!("Source: {src_lbl}"),
-        src_css,
-        Some(&format!("Active source {origin_name}")),
-    );
-    src_pill.set_tooltip_text(Some(&format!("Active source: {origin_name}")));
-    append_flow_item(&controls_flow, &src_pill);
-
-    let source_count = bundle.packages.len().max(1);
-    let compare_btn = gtk4::Button::builder()
-        .label(format!("Compare {source_count} Sources ⇄"))
-        .tooltip_text("Compare available sources, trust tiers, and migration options")
-        .css_classes(["flat", "caption"])
+    // Right Zone: Compact Action Cluster (Primary Launch / Install + Remove + Source Switcher)
+    let action_col = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(8)
+        .halign(gtk4::Align::End)
+        .valign(gtk4::Align::Center)
         .build();
-    compare_btn.update_property(&[gtk4::accessible::Property::Label(&format!(
-        "Compare {source_count} available sources for {}",
-        bundle.app.display_name
-    ))]);
-    {
-        let ctx = Rc::clone(ctx);
-        let bundle = Rc::clone(bundle);
-        compare_btn.connect_clicked(move |_| open_source_comparison_dialog(&ctx, &bundle));
-    }
-    append_flow_item(&controls_flow, &compare_btn);
+
+    let primary_btns = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(8)
+        .halign(gtk4::Align::End)
+        .build();
 
     if bundle.is_installed {
-        // Hide Launch button for pure CLI tools (`CliCurated`, `CliTool`, `Console`)
         if !is_cli_only(bundle.app.app_kind) {
             let launch_btn = gtk4::Button::builder()
                 .label("Launch")
                 .tooltip_text(format!("Launch {}", bundle.app.display_name))
-                .css_classes(["suggested-action", "pill"])
+                .css_classes(["suggested-action"])
                 .build();
             launch_btn.update_property(&[gtk4::accessible::Property::Label(&format!(
                 "Launch {}",
@@ -784,16 +796,16 @@ fn build_hero_header(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::B
                 let bundle = Rc::clone(bundle);
                 launch_btn.connect_clicked(move |_| launch_app(&ctx, &bundle, false));
             }
-            append_flow_item(&controls_flow, &launch_btn);
+            primary_btns.append(&launch_btn);
 
             if bundle.has_hybrid_dgpu {
                 let dgpu_btn = gtk4::Button::builder()
-                    .label("Launch on dGPU")
+                    .label("dGPU")
                     .tooltip_text(format!(
                         "Launch {} on discrete GPU via switcherooctl",
                         bundle.app.display_name
                     ))
-                    .css_classes(["pill"])
+                    .css_classes(["jx-btn-secondary"])
                     .build();
                 dgpu_btn.update_property(&[gtk4::accessible::Property::Label(&format!(
                     "Launch {} on discrete GPU",
@@ -804,7 +816,7 @@ fn build_hero_header(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::B
                     let bundle = Rc::clone(bundle);
                     dgpu_btn.connect_clicked(move |_| launch_app(&ctx, &bundle, true));
                 }
-                append_flow_item(&controls_flow, &dgpu_btn);
+                primary_btns.append(&dgpu_btn);
             }
         }
 
@@ -814,7 +826,7 @@ fn build_hero_header(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::B
                 "Uninstall or clean residual data for {}",
                 bundle.app.display_name
             ))
-            .css_classes(["destructive-action", "pill"])
+            .css_classes(["destructive-action"])
             .build();
         remove_btn.update_property(&[gtk4::accessible::Property::Label(&format!(
             "Remove {}",
@@ -825,7 +837,7 @@ fn build_hero_header(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::B
             let bundle = Rc::clone(bundle);
             remove_btn.connect_clicked(move |_| open_zap_uninstall_dialog(&ctx, &bundle));
         }
-        append_flow_item(&controls_flow, &remove_btn);
+        primary_btns.append(&remove_btn);
     } else {
         let install_btn = gtk4::Button::builder()
             .label("Install")
@@ -833,7 +845,7 @@ fn build_hero_header(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::B
                 "Preview transaction and install {}",
                 bundle.app.display_name
             ))
-            .css_classes(["suggested-action", "pill"])
+            .css_classes(["suggested-action"])
             .build();
         install_btn.update_property(&[gtk4::accessible::Property::Label(&format!(
             "Install {}",
@@ -844,31 +856,55 @@ fn build_hero_header(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::B
             let bundle = Rc::clone(bundle);
             install_btn.connect_clicked(move |_| trigger_install_app(&ctx, &bundle));
         }
-        append_flow_item(&controls_flow, &install_btn);
+        primary_btns.append(&install_btn);
+    }
+    action_col.append(&primary_btns);
 
-        if let Some(ref pkg) = bundle.primary_pkg
-            && pkg.download_bytes > 0
-        {
-            let dl_lbl = gtk4::Label::builder()
-                .label(format!(
-                    "{} download",
-                    format_bytes(pkg.download_bytes as u64)
-                ))
+    let secondary_row = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(8)
+        .halign(gtk4::Align::End)
+        .build();
+
+    if !bundle.is_installed
+        && let Some(ref pkg) = bundle.primary_pkg
+        && pkg.download_bytes > 0
+    {
+        secondary_row.append(
+            &gtk4::Label::builder()
+                .label(format!("{} dl", format_bytes(pkg.download_bytes as u64)))
                 .valign(gtk4::Align::Center)
                 .css_classes(["dim-label", "caption", "jx-mono"])
-                .build();
-            append_flow_item(&controls_flow, &dl_lbl);
-        }
+                .build(),
+        );
     }
 
-    hero.append(&controls_flow);
+    let source_count = bundle.packages.len().max(1);
+    let compare_btn = gtk4::Button::builder()
+        .label(format!("Compare {source_count} Sources"))
+        .tooltip_text("Compare available sources, trust tiers, and migration options")
+        .css_classes(["jx-btn-secondary", "caption"])
+        .build();
+    compare_btn.update_property(&[gtk4::accessible::Property::Label(&format!(
+        "Compare {source_count} available sources for {}",
+        bundle.app.display_name
+    ))]);
+    {
+        let ctx = Rc::clone(ctx);
+        let bundle = Rc::clone(bundle);
+        compare_btn.connect_clicked(move |_| open_source_comparison_dialog(&ctx, &bundle));
+    }
+    secondary_row.append(&compare_btn);
+    action_col.append(&secondary_row);
+
+    hero.append(&action_col);
     hero
 }
 
 fn build_four_pillar_strip(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::Box {
     let section = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(8)
+        .spacing(6)
         .build();
 
     section.append(&jx_section_overline("TRUST & HARDWARE FIT"));
@@ -876,7 +912,7 @@ fn build_four_pillar_strip(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> g
     let strip = gtk4::FlowBox::builder()
         .selection_mode(gtk4::SelectionMode::None)
         .homogeneous(true)
-        .min_children_per_line(1)
+        .min_children_per_line(2)
         .max_children_per_line(4)
         .column_spacing(8)
         .row_spacing(8)
@@ -915,28 +951,28 @@ fn build_four_pillar_strip(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> g
 
     let pillars = [
         (
-            "Provenance Shield",
+            "Provenance",
             "boreal-verified-symbolic",
             prov_lbl.to_string(),
             prov_css,
             0u8,
         ),
         (
-            "Capability Nutrition",
+            "Confinement",
             "boreal-sandbox-symbolic",
             format!("{conf_lbl} ({})", a.confinement_holes.len()),
             conf_css,
             1u8,
         ),
         (
-            "Health & Anti-Features",
+            "Maintenance",
             "boreal-doctor-symbolic",
             health_lbl,
             health_css,
             2u8,
         ),
         (
-            "Desktop & Hardware Fit",
+            "Desktop Fit",
             "boreal-wayland-symbolic",
             wl_lbl.to_string(),
             wl_css,
@@ -960,22 +996,23 @@ fn build_four_pillar_strip(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> g
                 .css_classes(["dim-label"])
                 .build(),
         );
-        heading_row.append(
-            &gtk4::Label::builder()
-                .label(heading)
-                .xalign(0.0)
-                .ellipsize(gtk4::pango::EllipsizeMode::End)
-                .css_classes(["caption", "dim-label"])
-                .build(),
-        );
+        let h_lbl = gtk4::Label::builder()
+            .label(heading)
+            .xalign(0.0)
+            .css_classes(["caption", "dim-label"])
+            .build();
+        apply_safe_ellipsize(&h_lbl, 14);
+        heading_row.append(&h_lbl);
         inner.append(&heading_row);
         let pill = build_pill(&value, css, None);
         pill.set_halign(gtk4::Align::Start);
+        apply_safe_ellipsize(&pill, 16);
         inner.append(&pill);
 
         let btn = gtk4::Button::builder()
             .child(&inner)
             .hexpand(true)
+            .width_request(116)
             .tooltip_text(format!("{heading}: {value} — click for full breakdown"))
             .css_classes(["boreal-trust-pill", "flat"])
             .build();
@@ -1262,11 +1299,12 @@ fn open_source_comparison_dialog(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>
 
         let conf_label =
             honest_source_confinement_label(pkg, bundle.primary_pkg.as_ref(), &bundle.static_perms);
-        let ver = pkg
-            .installed_evr
-            .as_deref()
-            .or(pkg.available_evr.as_deref())
-            .unwrap_or("latest");
+        let ver = clean_display_version(
+            pkg.installed_evr
+                .as_deref()
+                .or(pkg.available_evr.as_deref())
+                .unwrap_or("latest"),
+        );
         let size_txt = if pkg.install_bytes > 0 {
             format_bytes(pkg.install_bytes as u64)
         } else if pkg.download_bytes > 0 {
@@ -1479,11 +1517,12 @@ fn build_lifecycle_cockpit(
     let switcher = adw::ViewSwitcher::builder()
         .stack(&stack)
         .policy(adw::ViewSwitcherPolicy::Wide)
-        .halign(gtk4::Align::Center)
+        .halign(gtk4::Align::Fill)
+        .hexpand(true)
         .build();
 
-    // Horizontal ScrolledWindow guarantees the 5 tabs fit cleanly on wide layouts and scroll
-    // smoothly on 360px-600px widths without nested AdwBreakpointBin height warnings at any scale.
+    // Horizontal ScrolledWindow with natural child width guarantees the 5 tabs never ellipsize
+    // on desktop widths and scroll smoothly on 360px-560px narrow layouts.
     let switcher_scroller = gtk4::ScrolledWindow::builder()
         .hscrollbar_policy(gtk4::PolicyType::Automatic)
         .vscrollbar_policy(gtk4::PolicyType::Never)
@@ -1503,21 +1542,21 @@ fn build_lifecycle_cockpit(
         "boreal-doc-symbolic",
     );
 
-    // Tab 2: Permissions (Flatseal Parity)
+    // Tab 2: Sandbox & Permissions (Flatseal Parity)
     let permissions = build_tab_permissions(ctx, bundle);
     stack.add_titled_with_icon(
         &permissions,
         Some("permissions"),
-        "Permissions",
+        "Sandbox",
         "boreal-sandbox-symbolic",
     );
 
-    // Tab 3: Storage & Data (Warehouse Parity)
+    // Tab 3: Storage (Warehouse Parity)
     let storage = build_tab_storage(ctx, bundle);
     stack.add_titled_with_icon(
         &storage,
         Some("storage"),
-        "Storage & Data",
+        "Storage",
         "boreal-storage-symbolic",
     );
 
@@ -1526,18 +1565,13 @@ fn build_lifecycle_cockpit(
     stack.add_titled_with_icon(
         &versions,
         Some("versions"),
-        "Versions & Rollback",
+        "Versions",
         "boreal-history-symbolic",
     );
 
     // Tab 5: Add-ons & Plugins
     let addons = build_tab_addons(ctx, bundle);
-    stack.add_titled_with_icon(
-        &addons,
-        Some("addons"),
-        "Add-ons & Plugins",
-        "boreal-addon-symbolic",
-    );
+    stack.add_titled_with_icon(&addons, Some("addons"), "Add-ons", "boreal-addon-symbolic");
 
     // Restore previously active sub-tab on post-transaction refreshes, and track future changes.
     let desired_tab = active_tab.borrow().clone();
@@ -3187,11 +3221,13 @@ fn build_tab_versions(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::
 
     let group = plain_pref_group("Installed Version, Channel & Pinning", None);
 
-    let evr = bundle
-        .primary_pkg
-        .as_ref()
-        .and_then(|p| p.installed_evr.as_deref().or(p.available_evr.as_deref()))
-        .unwrap_or("Not installed");
+    let evr = clean_display_version(
+        bundle
+            .primary_pkg
+            .as_ref()
+            .and_then(|p| p.installed_evr.as_deref().or(p.available_evr.as_deref()))
+            .unwrap_or("Not installed"),
+    );
     let branch = bundle
         .primary_pkg
         .as_ref()
@@ -4516,5 +4552,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
         assert_eq!(bytes, 384);
         assert!(!trunc);
+    }
+
+    #[test]
+    fn clean_display_version_strips_zero_rpm_epoch() {
+        assert_eq!(clean_display_version("0:162.0-1.fc45"), "162.0-1.fc45");
+        assert_eq!(clean_display_version("2:1.24.0-3.fc45"), "2:1.24.0-3.fc45");
+        assert_eq!(clean_display_version("162.0"), "162.0");
     }
 }
