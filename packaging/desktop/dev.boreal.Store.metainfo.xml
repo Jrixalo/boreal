@@ -79,6 +79,11 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.3.3" date="2026-12-23">
+      <description>
+        <p>Reliability patch: non-Fedora hosts now report an explicit unsupported mode, dnf5 operations explain when the RPM backend is unavailable, search source filters work on browse queries and accept SOURCES labels (3p-rpm, fedora-rpm, brew, rpm), curated CLI overlay entries no longer claim false Fedora provenance, installed counts agree across status/search/GUI, and user installs correctly locate boreal-sync.</p>
+      </description>
+    </release>
     <release version="0.3.2" date="2026-12-22">
       <description>
         <p>Icon polish patch: added custom full-color flat icons for ChatGPT and Google Antigravity across the AI Tools cards, search results, and vendor dialogs, with refreshed AI screenshots.</p>

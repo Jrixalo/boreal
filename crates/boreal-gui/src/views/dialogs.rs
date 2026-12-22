@@ -1260,11 +1260,14 @@ pub fn open_about_dialog(ctx: &Rc<AppContext>) {
         .debug_info(&debug_info)
         .debug_info_filename("boreal-diagnostics.txt")
         .release_notes(
-            "<p>Boreal 0.3.2:</p>\
+            "<p>Boreal 0.3.3:</p>\
              <ul>\
-               <li>Custom full-color flat icon for ChatGPT across AI Tools cards, search, and vendor dialog</li>\
-               <li>Custom full-color flat icon for Google Antigravity across AI Tools cards, search, and vendor dialog</li>\
-               <li>Refreshed AI Tools hub and vendor dialog screenshots and updated docs</li>\
+               <li>Non-Fedora hosts report an explicit Unsupported mode instead of MutableFedora</li>\
+               <li>Clear RPM backend unavailable errors when dnf5daemon or dnf5 is missing</li>\
+               <li>Search --source works on browse queries and accepts SOURCES labels like 3p-rpm and fedora-rpm</li>\
+               <li>Curated CLI overlay entries no longer claim false Fedora verification</li>\
+               <li>Installed counts agree across status, search --installed, and the Installed view</li>\
+               <li>User installs correctly locate boreal-sync for catalog sync</li>\
              </ul>",
         )
         .build();

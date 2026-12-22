@@ -724,6 +724,11 @@ fn read_catalog_installed(paths: &BorealPaths) -> Vec<InstalledItem> {
 
     let mut out = Vec::with_capacity(apps.len());
     for a in apps {
+        // Match `boreal status` / `boreal search --installed`: runtimes and libraries
+        // are support rows, not installed apps.
+        if matches!(a.app_kind, AppKind::Runtime | AppKind::Library) {
+            continue;
+        }
         let is_fp = (a.installed_mask
             & (source_bits::FLATPAK_FLATHUB
                 | source_bits::FLATPAK_FEDORA_OCI
@@ -1281,5 +1286,112 @@ mod tests {
         assert_eq!(merged.len(), 2);
         assert_eq!(merged[0].display_name, "Firefox");
         assert_eq!(merged[1].display_name, "7zip");
+    }
+
+    #[test]
+    fn catalog_installed_excludes_runtime_and_library_rows() {
+        use boreal_core::{AppRecord, CatalogBuilder, TrustTier};
+
+        let root = std::env::temp_dir().join(format!(
+            "boreal-gui-installed-runtime-filter-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let paths = BorealPaths::from_root(&root);
+
+        let make = |id: &str, name: &str, kind: AppKind, installed: bool| AppRecord {
+            app_id: 0,
+            canonical_id: id.to_string(),
+            app_kind: kind,
+            display_name: name.to_string(),
+            name_norm: name.to_ascii_lowercase(),
+            name_en: name.to_string(),
+            summary: format!("{name} summary"),
+            summary_en: format!("{name} summary"),
+            description_md: None,
+            developer_name: None,
+            homepage_url: None,
+            vcs_url: None,
+            bugtracker_url: None,
+            license_spdx: None,
+            is_foss: true,
+            trust_tier: TrustTier::Tier1OfficialOrVerifiedFoss,
+            is_verified: true,
+            verify_method: None,
+            verify_detail: None,
+            source_mask: source_bits::FLATPAK_FLATHUB,
+            installed_mask: if installed {
+                source_bits::FLATPAK_FLATHUB
+            } else {
+                0
+            },
+            has_update: false,
+            has_security_update: false,
+            icon_local_path: None,
+            icon_remote_url: None,
+            accent_color_hex: None,
+            screenshots: Vec::new(),
+            categories: Vec::new(),
+            keywords: Vec::new(),
+            oars_rating_json: None,
+            popularity_score: 50.0,
+            desktop_id: None,
+            aliases: Vec::new(),
+            updated_at: 1000,
+        };
+
+        let mut builder = CatalogBuilder::begin(&paths).expect("begin catalog");
+        builder
+            .insert_app(&make(
+                "org.example.Desktop",
+                "Desktop App",
+                AppKind::Desktop,
+                true,
+            ))
+            .expect("insert desktop");
+        builder
+            .insert_app(&make("org.example.Addon", "Addon", AppKind::Addon, true))
+            .expect("insert addon");
+        builder
+            .insert_app(&make(
+                "org.freedesktop.Platform",
+                "Runtime",
+                AppKind::Runtime,
+                true,
+            ))
+            .expect("insert runtime");
+        builder
+            .insert_app(&make(
+                "org.example.Library",
+                "Library",
+                AppKind::Library,
+                true,
+            ))
+            .expect("insert library");
+        builder
+            .insert_app(&make(
+                "org.example.Uninstalled",
+                "Uninstalled",
+                AppKind::Desktop,
+                false,
+            ))
+            .expect("insert uninstalled");
+        builder.finish().expect("finish catalog");
+
+        let items = read_catalog_installed(&paths);
+        let _ = std::fs::remove_dir_all(&root);
+
+        assert_eq!(items.len(), 2);
+        assert!(
+            items
+                .iter()
+                .any(|i| i.canonical_id == "org.example.Desktop")
+        );
+        assert!(items.iter().any(|i| i.canonical_id == "org.example.Addon"));
+        assert!(
+            !items
+                .iter()
+                .any(|i| matches!(i.app_kind, AppKind::Runtime | AppKind::Library))
+        );
     }
 }

@@ -19,7 +19,7 @@ boreal sync
 boreal-gui
 ```
 
-This downloads the latest prebuilt release bundle, verifies its SHA-256 checksum, and installs Boreal into `~/.local`. It can also install a specific version (`--version v0.3.2`), a custom prefix (`--prefix DIR`), or a manually downloaded tarball (`--bundle PATH`). Remove it cleanly with:
+This downloads the latest prebuilt release bundle, verifies its SHA-256 checksum, and installs Boreal into `~/.local`. It can also install a specific version (`--version v0.3.3`), a custom prefix (`--prefix DIR`), or a manually downloaded tarball (`--bundle PATH`). Remove it cleanly with:
 
 ```bash
 curl -fsSL https://github.com/Jrixalo/boreal/releases/latest/download/install.sh | bash -s -- --uninstall
@@ -89,6 +89,8 @@ Type operators directly in `Ctrl+K` or `boreal search`:
 * `verified:obs` — Restrict to verified publishers / official Fedora builds
 * `cat:Development` — Filter by AppStream category
 * `cve:CVE-2026-...` — Match security advisories
+
+`boreal search --source <value>` accepts either raw package origins (e.g. `flathub`, `fedora`, `extra`, `cli-overlay`) or the labels shown in the `SOURCES` column (`flathub`, `fedora-oci`, `flatpak`, `fedora-rpm`, `3p-rpm`, `brew`, `distrobox`, `appimage`), plus `rpm` for all RPM-backed apps. Matching is case-insensitive and treats spaces and underscores as hyphens, so `3P-RPM` and `Fedora RPM` work too.
 
 Boreal also integrates with desktop launchers:
 

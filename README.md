@@ -8,13 +8,13 @@
 
 Browse Flatpaks, native Fedora apps, fonts, add-ons, and terminal tools in one calm interface — with instant search, built-in sandbox permissions, safe updates, and zero background bloat when closed.
 
-[![Release](https://img.shields.io/badge/release-v0.3.2-FF7055?style=flat-square)](https://github.com/Jrixalo/boreal/releases/tag/v0.3.2)
+[![Release](https://img.shields.io/badge/release-v0.3.3-FF7055?style=flat-square)](https://github.com/Jrixalo/boreal/releases/tag/v0.3.3)
 [![Fedora 45+](https://img.shields.io/badge/Fedora-45%2B-51A2DA?style=flat-square&logo=fedora&logoColor=white)](https://fedoraproject.org/)
 [![GTK4 & Libadwaita](https://img.shields.io/badge/UI-GTK4%20%C2%B7%20Libadwaita-4A86CF?style=flat-square)](https://gtk.org/)
 [![Built in Rust](https://img.shields.io/badge/Rust-2024%20Edition-B7410E?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-3FB950?style=flat-square)](LICENSE)
 
-[Why Boreal](#-why-boreal) · [Screenshots](#-screenshots) · [Features](#-everything-in-one-place) · [Quick Install](#-install-on-fedora) · [What's New](#-whats-new-in-v032) · [Documentation](#-documentation)
+[Why Boreal](#-why-boreal) · [Screenshots](#-screenshots) · [Features](#-everything-in-one-place) · [Quick Install](#-install-on-fedora) · [What's New](#-whats-new-in-v033) · [Documentation](#-documentation)
 
 <br />
 
@@ -143,8 +143,8 @@ Non-interactive options are also supported:
 
 ```bash
 ./install.sh --prefix /custom/prefix
-./install.sh --version v0.3.2
-./install.sh --bundle ./boreal-0.3.2-linux-x86_64.tar.gz
+./install.sh --version v0.3.3
+./install.sh --bundle ./boreal-0.3.3-linux-x86_64.tar.gz
 ```
 
 To keep your catalog refreshed automatically in the background (lightweight and battery-aware):
@@ -193,14 +193,17 @@ boreal tui                       # Full interactive terminal storefront
 
 ---
 
-## 🎉 What's New in v0.3.2
+## 🎉 What's New in v0.3.3
 
-See the full release notes in [CHANGELOG.md](CHANGELOG.md). Highlights of **v0.3.2**:
+See the full release notes in [CHANGELOG.md](CHANGELOG.md). Highlights of **v0.3.3**:
 
-- **Custom ChatGPT Icon:** Green flat squircle with a crisp white knot mark, shown on AI Tools cards, search results, and the ChatGPT vendor dialog.
-- **Custom Google Antigravity Icon:** Blue flat squircle with a white A and yellow accent dot, shown on AI Tools cards, search results, and the Google Antigravity vendor dialog.
-- **Fresh AI Screenshots:** Updated the AI Tools hub and vendor dialog screenshots.
-- **Includes v0.3.1 Polish:** Flat Jrixalo Design System JX styling, aligned header/sidebar chrome, and all glow/shine/shadow effects removed.
+- **Honest Non-Fedora Host Detection:** `boreal doctor` reports `Unsupported (non-Fedora host)` instead of claiming `MutableFedora`; CLI, TUI, GUI, blueprints, and daemon paths no longer route non-Fedora systems into RPM or Atomic workflows.
+- **Clear RPM Backend Errors:** dnf5 operations and `sudo dnf5` fallbacks explain when dnf5daemon or dnf5 is missing instead of surfacing raw D-Bus or spawn errors.
+- **Smarter Search Filters:** `--source` now works on browse queries and accepts the SOURCES labels (`flathub`, `fedora-oci`, `flatpak`, `fedora-rpm`, `3p-rpm`, `brew`, `distrobox`, `appimage`) plus `rpm`; anti-feature, sandbox, and Wayland browse filters now fill full result pages.
+- **Honest Curated CLI Provenance:** overlay-only CLI entries use the `cli-overlay` origin with unverified curated metadata instead of claiming Fedora Koji/GPG verification.
+- **Consistent Installed Counts:** `status`, `search --installed`, and the GUI Installed view now agree by excluding runtimes and libraries from the default installed count (`--include-libraries` expands it).
+- **User-Install Sync Fix:** user installs correctly locate `boreal-sync` in `$PREFIX/libexec/boreal/` and include a `$PREFIX/bin/boreal-sync` symlink.
+- **Includes v0.3.2:** custom ChatGPT and Google Antigravity icons, flat JX styling polish, and refreshed documentation.
 
 ---
 

@@ -12,7 +12,7 @@
 use crate::db::{CatalogDb, DbError, decode_pipe_list};
 use crate::model::{
     AppKind, ConfinementTier, PermissionEntry, SearchFilters, SearchHit, SourceKind, TrustTier,
-    WaylandFit, normalize_search_key,
+    WaylandFit, normalize_search_key, source_bits,
 };
 use crate::trust::{WaylandFitInput, classify_confinement, classify_wayland_fit};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
@@ -468,14 +468,11 @@ impl SearchEngine {
                 params_vec.push(Value::Text(format!("%|{}|%", cat.to_ascii_lowercase())));
             }
         }
-        if let Some(ref origin) = filters.source_origin {
-            // Apply the origin filter before LIMIT so a browse query does not truncate
-            // to popular apps from other origins and lose its whole page in Stage 4.
-            sql.push_str(
-                " AND EXISTS (SELECT 1 FROM packages p \
-                 WHERE p.app_id = apps.app_id AND LOWER(p.origin) = ?)",
-            );
-            params_vec.push(Value::Text(origin.to_ascii_lowercase()));
+        if let Some(raw_source) = filters.source_origin.as_deref() {
+            // Apply the source filter before LIMIT so a browse query does not truncate
+            // to popular apps from other sources and lose its whole page in Stage 4.
+            let source_filter = parse_source_filter(raw_source);
+            append_source_filter_sql(&mut sql, &mut params_vec, &source_filter);
         }
         if filters.zero_anti_features {
             // Exclude anti-featured apps before LIMIT; Stage 4 still re-checks.
@@ -784,10 +781,17 @@ impl SearchEngine {
         let needle_u32 = Utf32Str::new(q, &mut needle_buf);
         let mut hay_buf = Vec::new();
 
+        let source_filter = filters.source_origin.as_deref().map(parse_source_filter);
         let mut hits = Vec::with_capacity(candidates.len());
 
         for c in candidates {
-            if !passes_filters(&c, parsed, filters, query_mentions_lib) {
+            if !passes_filters(
+                &c,
+                parsed,
+                filters,
+                query_mentions_lib,
+                source_filter.as_ref(),
+            ) {
                 continue;
             }
 
@@ -1046,11 +1050,141 @@ struct HydratedCandidate {
     anti_feature_count: i64,
 }
 
+/// Resolved `--source` filter.
+///
+/// Accepts both the SOURCES column display labels (backed by `apps.source_mask`)
+/// and raw package origins, keeping the two vocabularies in sync.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SourceFilter {
+    /// Exact SOURCES tag backed by a `source_mask` bit. Labels that are also raw
+    /// origins (`flathub`, `brew`/`homebrew`) additionally match those origins.
+    Mask {
+        mask: i64,
+        origin_aliases: &'static [&'static str],
+    },
+    /// Generic RPM-backed apps across RPM, rpm-ostree, and bootc sources.
+    KindRpm,
+    /// Raw package origin name, matched case-insensitively.
+    Origin(String),
+}
+
+fn normalize_source_key(raw: &str) -> String {
+    raw.trim()
+        .to_ascii_lowercase()
+        .split(|c: char| c.is_whitespace() || c == '_')
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
+fn parse_source_filter(raw: &str) -> SourceFilter {
+    let key = normalize_source_key(raw);
+    match key.as_str() {
+        "flathub" => SourceFilter::Mask {
+            mask: source_bits::FLATPAK_FLATHUB,
+            origin_aliases: &["flathub"],
+        },
+        "fedora-oci" | "fedora-flatpak" => SourceFilter::Mask {
+            mask: source_bits::FLATPAK_FEDORA_OCI,
+            origin_aliases: &[],
+        },
+        // `flatpak` is the FLATPAK_OTHER display tag, not "any Flatpak": Flathub
+        // and Fedora OCI have their own `flathub` and `fedora-oci` tags.
+        "flatpak" | "flatpak-other" => SourceFilter::Mask {
+            mask: source_bits::FLATPAK_OTHER,
+            origin_aliases: &[],
+        },
+        "fedora-rpm" => SourceFilter::Mask {
+            mask: source_bits::RPM_FEDORA,
+            origin_aliases: &[],
+        },
+        "3p-rpm" | "third-party-rpm" => SourceFilter::Mask {
+            mask: source_bits::RPM_THIRDPARTY,
+            origin_aliases: &[],
+        },
+        "brew" | "homebrew" => SourceFilter::Mask {
+            mask: source_bits::HOMEBREW,
+            origin_aliases: &["homebrew", "brew"],
+        },
+        "distrobox" => SourceFilter::Mask {
+            mask: source_bits::DISTROBOX,
+            origin_aliases: &[],
+        },
+        "appimage" => SourceFilter::Mask {
+            mask: source_bits::APPIMAGE,
+            origin_aliases: &[],
+        },
+        "rpm" => SourceFilter::KindRpm,
+        _ => SourceFilter::Origin(raw.trim().to_ascii_lowercase()),
+    }
+}
+
+fn append_source_filter_sql(sql: &mut String, params: &mut Vec<Value>, filter: &SourceFilter) {
+    match filter {
+        SourceFilter::Mask {
+            mask,
+            origin_aliases,
+        } => {
+            sql.push_str(" AND ((apps.source_mask & ?) != 0");
+            params.push(Value::Integer(*mask));
+            for alias in *origin_aliases {
+                sql.push_str(
+                    " OR EXISTS (SELECT 1 FROM packages p \
+                     WHERE p.app_id = apps.app_id AND LOWER(p.origin) = ?)",
+                );
+                params.push(Value::Text((*alias).to_string()));
+            }
+            sql.push(')');
+        }
+        SourceFilter::KindRpm => {
+            sql.push_str(
+                " AND ((apps.source_mask & ?) != 0 OR EXISTS (SELECT 1 FROM packages p \
+                 WHERE p.app_id = apps.app_id AND p.source_kind IN ('rpm','rpm_ostree','bootc')))",
+            );
+            params.push(Value::Integer(
+                source_bits::RPM_FEDORA | source_bits::RPM_THIRDPARTY,
+            ));
+        }
+        SourceFilter::Origin(origin) => {
+            sql.push_str(
+                " AND EXISTS (SELECT 1 FROM packages p \
+                 WHERE p.app_id = apps.app_id AND LOWER(p.origin) = ?)",
+            );
+            params.push(Value::Text(origin.clone()));
+        }
+    }
+}
+
+fn source_filter_matches(c: &HydratedCandidate, filter: &SourceFilter) -> bool {
+    match filter {
+        SourceFilter::Mask {
+            mask,
+            origin_aliases,
+        } => {
+            (c.source_mask & *mask) != 0
+                || origin_aliases
+                    .iter()
+                    .any(|origin| c.origins.contains(*origin))
+        }
+        SourceFilter::KindRpm => {
+            (c.source_mask & (source_bits::RPM_FEDORA | source_bits::RPM_THIRDPARTY)) != 0
+                || c.source_kinds.iter().any(|kind| {
+                    matches!(
+                        kind,
+                        SourceKind::Rpm | SourceKind::RpmOstree | SourceKind::Bootc
+                    )
+                })
+        }
+        SourceFilter::Origin(origin) => c.origins.contains(origin),
+    }
+}
+
 fn passes_filters(
     c: &HydratedCandidate,
     parsed: &ParsedQuery,
     filters: &SearchFilters,
     query_mentions_lib: bool,
+    source_filter: Option<&SourceFilter>,
 ) -> bool {
     if (filters.verified_only || parsed.verified == Some(true)) && !c.is_verified {
         return false;
@@ -1084,11 +1218,10 @@ fn passes_filters(
     if filters.zero_anti_features && c.anti_feature_count > 0 {
         return false;
     }
-    if let Some(ref origin) = filters.source_origin {
-        let origin_lc = origin.to_ascii_lowercase();
-        if !c.origins.contains(&origin_lc) {
-            return false;
-        }
+    if let Some(source_filter) = source_filter
+        && !source_filter_matches(c, source_filter)
+    {
+        return false;
     }
     if let Some(cat) = parsed.category.as_deref().or(filters.category.as_deref()) {
         let cat_lc = cat.to_ascii_lowercase();
@@ -1520,7 +1653,7 @@ mod tests {
     use crate::db::CatalogBuilder;
     use crate::model::{
         AdvisoryPackage, AdvisoryRecord, AntiFeature, AppRecord, BinaryRecord, InstallScope,
-        PackageRecord, source_bits,
+        PackageRecord,
     };
     use crate::paths::BorealPaths;
     use std::time::Instant;
@@ -1603,6 +1736,30 @@ mod tests {
         }
     }
 
+    fn insert_sourced_app(
+        b: &mut CatalogBuilder,
+        canonical_id: &str,
+        display_name: &str,
+        pop: f64,
+        source_kind: SourceKind,
+        origin: &str,
+        pkg_name: &str,
+    ) -> (i64, i64) {
+        let mut app = make_test_app(
+            canonical_id,
+            display_name,
+            AppKind::Desktop,
+            "Browse regression test app",
+            pop,
+        );
+        app.source_mask = crate::identity::source_bit_for(source_kind, origin);
+        let app_id = b.insert_app(&app).unwrap();
+        let pkg_id = b
+            .insert_package(&make_pkg(app_id, source_kind, origin, pkg_name))
+            .unwrap();
+        (app_id, pkg_id)
+    }
+
     fn insert_browse_app(
         b: &mut CatalogBuilder,
         canonical_id: &str,
@@ -1610,18 +1767,15 @@ mod tests {
         source_kind: SourceKind,
         origin: &str,
     ) -> (i64, i64) {
-        let app = make_test_app(
+        insert_sourced_app(
+            b,
             canonical_id,
             canonical_id,
-            AppKind::Desktop,
-            "Browse regression test app",
             pop,
-        );
-        let app_id = b.insert_app(&app).unwrap();
-        let pkg_id = b
-            .insert_package(&make_pkg(app_id, source_kind, origin, canonical_id))
-            .unwrap();
-        (app_id, pkg_id)
+            source_kind,
+            origin,
+            canonical_id,
+        )
     }
 
     #[test]
@@ -2047,30 +2201,24 @@ mod tests {
         // Most popular apps belong to other origins and would fill a LIMIT-5 window.
         for i in 0..10 {
             let cid = format!("org.example.rpm.{i}");
-            let app = make_test_app(
+            insert_browse_app(
+                &mut b,
                 &cid,
-                &format!("Rpm App {i}"),
-                AppKind::Desktop,
-                "Popular app from fedora",
                 100.0 - f64::from(i),
+                SourceKind::Rpm,
+                "fedora",
             );
-            let id = b.insert_app(&app).unwrap();
-            b.insert_package(&make_pkg(id, SourceKind::Rpm, "fedora", &cid))
-                .unwrap();
         }
         // Less popular Flathub apps must still fill the requested page of 5.
         for i in 0..7 {
             let cid = format!("org.example.flathub.{i}");
-            let app = make_test_app(
+            insert_browse_app(
+                &mut b,
                 &cid,
-                &format!("Flathub App {i}"),
-                AppKind::Desktop,
-                "Less popular app from flathub",
                 10.0 - f64::from(i),
+                SourceKind::Flatpak,
+                "flathub",
             );
-            let id = b.insert_app(&app).unwrap();
-            b.insert_package(&make_pkg(id, SourceKind::Flatpak, "flathub", &cid))
-                .unwrap();
         }
         b.finish().unwrap();
 
@@ -2267,5 +2415,346 @@ mod tests {
             );
             assert_eq!(hits[0].canonical_id, "org.example.wayland.0");
         }
+    }
+
+    #[test]
+    fn parse_source_filter_maps_display_labels_aliases_and_origins() {
+        fn mask(mask: i64, origin_aliases: &'static [&'static str]) -> SourceFilter {
+            SourceFilter::Mask {
+                mask,
+                origin_aliases,
+            }
+        }
+        assert_eq!(
+            parse_source_filter("flathub"),
+            mask(source_bits::FLATPAK_FLATHUB, &["flathub"])
+        );
+        assert_eq!(
+            parse_source_filter("Fedora-OCI"),
+            mask(source_bits::FLATPAK_FEDORA_OCI, &[])
+        );
+        assert_eq!(
+            parse_source_filter("fedora_flatpak"),
+            mask(source_bits::FLATPAK_FEDORA_OCI, &[])
+        );
+        assert_eq!(
+            parse_source_filter("flatpak"),
+            mask(source_bits::FLATPAK_OTHER, &[])
+        );
+        assert_eq!(
+            parse_source_filter("flatpak-other"),
+            mask(source_bits::FLATPAK_OTHER, &[])
+        );
+        assert_eq!(
+            parse_source_filter("Fedora RPM"),
+            mask(source_bits::RPM_FEDORA, &[])
+        );
+        assert_eq!(
+            parse_source_filter("3P-RPM"),
+            mask(source_bits::RPM_THIRDPARTY, &[])
+        );
+        assert_eq!(
+            parse_source_filter("third_party_rpm"),
+            mask(source_bits::RPM_THIRDPARTY, &[])
+        );
+        assert_eq!(
+            parse_source_filter("brew"),
+            mask(source_bits::HOMEBREW, &["homebrew", "brew"])
+        );
+        assert_eq!(
+            parse_source_filter("Homebrew"),
+            mask(source_bits::HOMEBREW, &["homebrew", "brew"])
+        );
+        assert_eq!(
+            parse_source_filter("distrobox"),
+            mask(source_bits::DISTROBOX, &[])
+        );
+        assert_eq!(
+            parse_source_filter("AppImage"),
+            mask(source_bits::APPIMAGE, &[])
+        );
+        assert_eq!(parse_source_filter("rpm"), SourceFilter::KindRpm);
+        assert_eq!(
+            parse_source_filter("  CLI-Overlay "),
+            SourceFilter::Origin("cli-overlay".to_string())
+        );
+        assert_eq!(
+            parse_source_filter("com.openai.chatgpt"),
+            SourceFilter::Origin("com.openai.chatgpt".to_string())
+        );
+    }
+
+    #[test]
+    fn browse_source_3p_rpm_label_filters_before_limit() {
+        let tmp = TempDir::new().unwrap();
+        let paths = BorealPaths::from_root(tmp.path());
+        let mut b = CatalogBuilder::begin(&paths).unwrap();
+
+        // Higher-popularity Fedora RPM and Flathub apps must not crowd the page.
+        for i in 0..10 {
+            let cid = format!("org.example.fedora.{i}");
+            insert_browse_app(
+                &mut b,
+                &cid,
+                100.0 - f64::from(i),
+                SourceKind::Rpm,
+                "fedora",
+            );
+        }
+        for i in 0..10 {
+            let cid = format!("org.example.flathub.{i}");
+            insert_browse_app(
+                &mut b,
+                &cid,
+                90.0 - f64::from(i),
+                SourceKind::Flatpak,
+                "flathub",
+            );
+        }
+        // Less popular third-party RPM apps must fill the requested page of 5.
+        for i in 0..7 {
+            let cid = format!("org.example.thirdparty.{i}");
+            insert_browse_app(
+                &mut b,
+                &cid,
+                10.0 - f64::from(i),
+                SourceKind::Rpm,
+                "rpmfusion",
+            );
+        }
+        b.finish().unwrap();
+
+        let db = CatalogDb::open_current(&paths).unwrap();
+        let engine = SearchEngine::new();
+        let filters = SearchFilters {
+            source_origin: Some("3p-rpm".to_string()),
+            limit: 5,
+            ..Default::default()
+        };
+        let hits = engine.search(&db, "", &filters).unwrap();
+        assert_eq!(
+            hits.len(),
+            5,
+            "expected full page of 3p-rpm results, got {:?}",
+            hits.iter().map(|h| &h.canonical_id).collect::<Vec<_>>()
+        );
+        assert!(
+            hits.iter()
+                .all(|h| h.canonical_id.starts_with("org.example.thirdparty.")),
+            "non-3p-rpm app leaked into page: {:?}",
+            hits.iter().map(|h| &h.canonical_id).collect::<Vec<_>>()
+        );
+        assert_eq!(hits[0].canonical_id, "org.example.thirdparty.0");
+    }
+
+    #[test]
+    fn browse_source_fedora_rpm_label_filters_rows() {
+        let tmp = TempDir::new().unwrap();
+        let paths = BorealPaths::from_root(tmp.path());
+        let mut b = CatalogBuilder::begin(&paths).unwrap();
+
+        for i in 0..10 {
+            let cid = format!("org.example.thirdparty.{i}");
+            insert_browse_app(
+                &mut b,
+                &cid,
+                100.0 - f64::from(i),
+                SourceKind::Rpm,
+                "rpmfusion",
+            );
+        }
+        for i in 0..7 {
+            let cid = format!("org.example.fedora.{i}");
+            insert_browse_app(&mut b, &cid, 10.0 - f64::from(i), SourceKind::Rpm, "fedora");
+        }
+        b.finish().unwrap();
+
+        let db = CatalogDb::open_current(&paths).unwrap();
+        let engine = SearchEngine::new();
+        let filters = SearchFilters {
+            source_origin: Some("fedora-rpm".to_string()),
+            limit: 5,
+            ..Default::default()
+        };
+        let hits = engine.search(&db, "", &filters).unwrap();
+        assert_eq!(
+            hits.len(),
+            5,
+            "expected full page of fedora-rpm results, got {:?}",
+            hits.iter().map(|h| &h.canonical_id).collect::<Vec<_>>()
+        );
+        assert!(
+            hits.iter()
+                .all(|h| h.canonical_id.starts_with("org.example.fedora.")),
+            "non-fedora-rpm app leaked into page: {:?}",
+            hits.iter().map(|h| &h.canonical_id).collect::<Vec<_>>()
+        );
+        assert_eq!(hits[0].canonical_id, "org.example.fedora.0");
+    }
+
+    #[test]
+    fn browse_source_raw_origins_and_rpm_kind_filter() {
+        let tmp = TempDir::new().unwrap();
+        let paths = BorealPaths::from_root(tmp.path());
+        let mut b = CatalogBuilder::begin(&paths).unwrap();
+
+        insert_browse_app(
+            &mut b,
+            "org.example.flathub",
+            100.0,
+            SourceKind::Flatpak,
+            "flathub",
+        );
+        insert_browse_app(
+            &mut b,
+            "org.example.fedora-rpm",
+            90.0,
+            SourceKind::Rpm,
+            "fedora",
+        );
+        insert_browse_app(
+            &mut b,
+            "org.example.cli-overlay",
+            80.0,
+            SourceKind::Rpm,
+            "cli-overlay",
+        );
+        insert_browse_app(
+            &mut b,
+            "org.example.custom-remote",
+            70.0,
+            SourceKind::Flatpak,
+            "custom-remote",
+        );
+        insert_browse_app(
+            &mut b,
+            "org.example.fedora-oci",
+            60.0,
+            SourceKind::Flatpak,
+            "fedora",
+        );
+        insert_browse_app(
+            &mut b,
+            "org.example.homebrew",
+            50.0,
+            SourceKind::Homebrew,
+            "homebrew",
+        );
+        b.finish().unwrap();
+
+        let db = CatalogDb::open_current(&paths).unwrap();
+        let engine = SearchEngine::new();
+        let search = |source: &str| -> Vec<String> {
+            let filters = SearchFilters {
+                source_origin: Some(source.to_string()),
+                limit: 50,
+                ..Default::default()
+            };
+            let mut ids: Vec<String> = engine
+                .search(&db, "", &filters)
+                .unwrap()
+                .into_iter()
+                .map(|h| h.canonical_id)
+                .collect();
+            ids.sort();
+            ids
+        };
+
+        assert_eq!(search("flathub"), vec!["org.example.flathub"]);
+        assert_eq!(search("FlatHub"), vec!["org.example.flathub"]);
+        assert_eq!(
+            search("fedora"),
+            vec!["org.example.fedora-oci", "org.example.fedora-rpm"]
+        );
+        assert_eq!(search("cli-overlay"), vec!["org.example.cli-overlay"]);
+        assert_eq!(search("custom-remote"), vec!["org.example.custom-remote"]);
+        assert_eq!(search("homebrew"), vec!["org.example.homebrew"]);
+        assert_eq!(search("brew"), vec!["org.example.homebrew"]);
+        assert_eq!(
+            search("rpm"),
+            vec!["org.example.cli-overlay", "org.example.fedora-rpm"]
+        );
+        assert_eq!(search("3p-rpm"), vec!["org.example.cli-overlay"]);
+        assert_eq!(search("3P-RPM"), vec!["org.example.cli-overlay"]);
+        assert_eq!(search("fedora-rpm"), vec!["org.example.fedora-rpm"]);
+        assert_eq!(search("Fedora RPM"), vec!["org.example.fedora-rpm"]);
+        assert_eq!(search("fedora_rpm"), vec!["org.example.fedora-rpm"]);
+        assert_eq!(search("flatpak"), vec!["org.example.custom-remote"]);
+        assert_eq!(search("fedora-oci"), vec!["org.example.fedora-oci"]);
+    }
+
+    #[test]
+    fn free_text_source_label_filter_matches_labels_and_raw_origins() {
+        let tmp = TempDir::new().unwrap();
+        let paths = BorealPaths::from_root(tmp.path());
+        let mut b = CatalogBuilder::begin(&paths).unwrap();
+
+        insert_sourced_app(
+            &mut b,
+            "org.mozilla.firefox",
+            "Firefox",
+            100.0,
+            SourceKind::Flatpak,
+            "flathub",
+            "org.mozilla.firefox",
+        );
+        insert_sourced_app(
+            &mut b,
+            "rpm:firefox-fedora",
+            "Firefox Fedora RPM",
+            80.0,
+            SourceKind::Rpm,
+            "fedora",
+            "firefox",
+        );
+        insert_sourced_app(
+            &mut b,
+            "rpm:firefox-third-party",
+            "Firefox Third Party RPM",
+            60.0,
+            SourceKind::Rpm,
+            "cli-overlay",
+            "firefox",
+        );
+        b.finish().unwrap();
+
+        let db = CatalogDb::open_current(&paths).unwrap();
+        let engine = SearchEngine::new();
+        let search = |source: &str| -> Vec<String> {
+            let filters = SearchFilters {
+                source_origin: Some(source.to_string()),
+                limit: 50,
+                ..Default::default()
+            };
+            let mut ids: Vec<String> = engine
+                .search(&db, "firefox", &filters)
+                .unwrap()
+                .into_iter()
+                .map(|h| h.canonical_id)
+                .collect();
+            ids.sort();
+            ids
+        };
+
+        let all = engine
+            .search(&db, "firefox", &SearchFilters::default())
+            .unwrap();
+        assert_eq!(
+            all.len(),
+            3,
+            "expected all three Firefox fixtures, got {:?}",
+            all.iter().map(|h| &h.canonical_id).collect::<Vec<_>>()
+        );
+        assert_eq!(search("3p-rpm"), vec!["rpm:firefox-third-party"]);
+        assert_eq!(search("3P-RPM"), vec!["rpm:firefox-third-party"]);
+        assert_eq!(search("fedora-rpm"), vec!["rpm:firefox-fedora"]);
+        assert_eq!(search("Fedora RPM"), vec!["rpm:firefox-fedora"]);
+        assert_eq!(search("flathub"), vec!["org.mozilla.firefox"]);
+        assert_eq!(search("fedora"), vec!["rpm:firefox-fedora"]);
+        assert_eq!(search("cli-overlay"), vec!["rpm:firefox-third-party"]);
+        assert_eq!(
+            search("rpm"),
+            vec!["rpm:firefox-fedora", "rpm:firefox-third-party"]
+        );
     }
 }

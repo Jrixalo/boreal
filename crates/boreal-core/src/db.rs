@@ -50,6 +50,9 @@ pub struct CatalogStats {
     pub apps_count: u64,
     pub packages_count: u64,
     pub binaries_count: u64,
+    /// Number of installed apps and addons (`installed_mask != 0`), excluding
+    /// `runtime` and `library` catalog rows. Matches the default
+    /// `boreal search --installed` and GUI Installed view totals.
     pub installed_apps_count: u64,
     pub updatable_apps_count: u64,
     pub security_updates_count: u64,
@@ -1097,7 +1100,8 @@ impl CatalogDb {
             self.conn
                 .query_row("SELECT COUNT(*) FROM binaries", [], |r| r.get(0))?;
         let installed_apps_count: u64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM apps WHERE installed_mask != 0",
+            "SELECT COUNT(*) FROM apps WHERE installed_mask != 0
+             AND app_kind NOT IN ('runtime','library')",
             [],
             |r| r.get(0),
         )?;
@@ -3426,5 +3430,42 @@ mod tests {
         assert_eq!(showcases[1].id, "development");
         assert_eq!(showcases[1].count, 2);
         assert_eq!(showcases[1].previews[0].canonical_id, "org.dev.One");
+    }
+
+    #[test]
+    fn catalog_stats_installed_count_excludes_runtimes_and_libraries() {
+        let dir = TempDir::new().unwrap();
+        let paths = BorealPaths::from_root(dir.path());
+        let mut builder = CatalogBuilder::begin(&paths).unwrap();
+
+        let mut desktop = sample_app("org.example.Desktop", "Desktop App", true);
+        desktop.app_kind = AppKind::Desktop;
+        builder.insert_app(&desktop).unwrap();
+
+        let mut addon = sample_app("org.example.Addon", "Addon", true);
+        addon.app_kind = AppKind::Addon;
+        builder.insert_app(&addon).unwrap();
+
+        let mut runtime = sample_app("org.freedesktop.Platform", "Runtime", true);
+        runtime.app_kind = AppKind::Runtime;
+        builder.insert_app(&runtime).unwrap();
+
+        let mut library = sample_app("org.example.Library", "Library", true);
+        library.app_kind = AppKind::Library;
+        builder.insert_app(&library).unwrap();
+
+        let mut uninstalled = sample_app("org.example.Uninstalled", "Uninstalled", false);
+        uninstalled.app_kind = AppKind::Desktop;
+        builder.insert_app(&uninstalled).unwrap();
+
+        builder.finish().unwrap();
+
+        let db = CatalogDb::open_current(&paths).unwrap();
+        let stats = db.catalog_stats().unwrap();
+        assert_eq!(stats.apps_count, 5);
+        // Desktop + addon only; installed runtime and library rows are excluded.
+        assert_eq!(stats.installed_apps_count, 2);
+        // list_installed_apps still returns every installed row for other consumers.
+        assert_eq!(db.list_installed_apps().unwrap().len(), 4);
     }
 }

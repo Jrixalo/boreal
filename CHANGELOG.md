@@ -2,9 +2,9 @@
 
 All notable user-facing changes to **Boreal** are documented in this file.
 
-## [Unreleased] — planned patch 0.3.3
+## [0.3.3] — Unreleased
 
-Fixes queued for the next patch release; version bumps and release assets are published once the remaining planned issues are done.
+Planned 0.3.3 patch release (versioned in the workspace and packaging metadata; tagged release assets will be published once the remaining planned issues are done).
 
 ### Fixed
 - **User-install Sync Lookup:** `boreal-gui` now locates `boreal-sync` in the `$PREFIX/libexec/boreal/` layout, and the user installers add/remove a `$PREFIX/bin/boreal-sync` symlink (#1).
@@ -12,6 +12,8 @@ Fixes queued for the next patch release; version bumps and release assets are pu
 - **Actionable RPM Backend Errors:** dnf5 operations and `sudo dnf5` fallbacks now fail with a clear `RPM backend unavailable` message when dnf5daemon/dnf5 is missing instead of raw D-Bus or spawn errors (#3).
 - **Browse Filters:** `search --source` and anti-feature browse filters now apply before SQL `LIMIT`, and strict-sandbox/Wayland browse scans the full matching set so result pages are no longer nearly empty (#5).
 - **Curated CLI Overlay Provenance:** Overlay-only CLI entries now use the distinct `cli-overlay` origin with unverified curated provenance instead of claiming Fedora Koji/GPG verification; only genuine official Fedora RPMs keep Fedora verification (#11).
+- **Source Label Filters:** `search --source` now accepts the labels shown in the SOURCES column (`flathub`, `fedora-oci`, `flatpak`, `fedora-rpm`, `3p-rpm`, `brew`, `distrobox`, `appimage`) plus `rpm`, with case/space/underscore normalization, while keeping raw package origins (`fedora`, `updates`, `extra`, `cli-overlay`, etc.) (#6).
+- **Consistent Installed Counts:** `CatalogStats.installed_apps_count` now counts installed apps and addons while excluding `runtime` and `library` rows, matching `boreal search --installed` and the GUI Installed view; `--include-libraries` remains the explicit expansion (#9).
 
 ---
 

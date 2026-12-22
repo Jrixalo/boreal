@@ -180,7 +180,9 @@ pub struct SearchArgs {
     #[arg(long)]
     pub include_libraries: bool,
 
-    /// Filter by source origin (e.g. flathub, fedora, updates, homebrew).
+    /// Filter by source: raw package origins (e.g. fedora, updates, extra,
+    /// cli-overlay, flathub) or SOURCES labels (flathub, fedora-oci, flatpak,
+    /// fedora-rpm, 3p-rpm, brew, distrobox, appimage), or `rpm` for all RPM-backed apps.
     #[arg(long)]
     pub source: Option<String>,
 
