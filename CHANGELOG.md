@@ -16,6 +16,7 @@ All notable user-facing changes to **Boreal** are documented in this file.
 - Added shared `data/vendor-apps.json` manifest installed by RPM, user install, and `bootc` container images.
 - Added `vendor_apps` support to the curated storefront YAML schema and custom sparkles icon for the AI tab.
 - Added `scripts/build-release-assets.sh` and updated README/User Guide install instructions for release bundles and RPMs.
+- Added an optional `--with crates_io` RPM spec mode for convenience release builds while keeping the default Fedora unvendored system-crate build path.
 
 ### Fixed
 - Desktop **Updates** and **Installed** launcher actions now route correctly through `boreal://updates` and `boreal://installed`.

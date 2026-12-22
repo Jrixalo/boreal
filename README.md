@@ -228,7 +228,7 @@ See the full release notes in [CHANGELOG.md](CHANGELOG.md). Highlights of **v0.3
   ```bash
   ./scripts/build-release-assets.sh
   ```
-- **RPM build:** Build Fedora 45 RPMs from a tagged release with `rpmbuild -ba packaging/boreal.spec` (or `--with qt` for the optional KDE/Qt subpackage).
+- **RPM build:** Build Fedora 45 release RPMs from a tagged source tarball with `rpmbuild -ba --with crates_io packaging/boreal.spec` (or add `--with qt` for the optional KDE/Qt subpackage). Default unvendored Fedora/Koji builds use the system Rust crate packages once those versions land in Fedora.
 
 </details>
 

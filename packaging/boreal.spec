@@ -4,6 +4,10 @@
 
 %bcond_without check
 %bcond qt 0
+# Convenience release-build fallback: fetch Rust crates from crates.io instead of
+# requiring every crate to exist in the Fedora repositories yet. Default remains
+# unvendored Fedora system-crate packaging for Fedora/Koji builds.
+%bcond_with crates_io
 
 %global app_id dev.boreal.Store
 %global qt_app_id dev.boreal.StoreQt
@@ -23,6 +27,12 @@ ExclusiveArch:  %{rust_arches}
 
 # Unvendored Fedora 45 Rust toolchain & macros
 BuildRequires:  cargo-rpm-macros >= 28
+%if %{with crates_io}
+BuildRequires:  cargo
+BuildRequires:  rust
+BuildRequires:  clang
+BuildRequires:  mold
+%endif
 
 # Verified Fedora 45 system C libraries (zero bundled SQLite / WebP / Flatpak / GTK)
 BuildRequires:  pkgconfig(glycin-gtk4-2) >= 2.0
@@ -148,15 +158,27 @@ integration while sharing the identical boreald Session D-Bus daemon
 
 %prep
 %autosetup -n %{name}-%{version} -p1
+%if %{without crates_io}
 %cargo_prep
+%endif
 
 %generate_buildrequires
+%if %{without crates_io}
 %cargo_generate_buildrequires -n -f system-sqlite
+%else
+:
+%endif
 
 %build
+# Fedora release build linking system sqlite3 and GTK/Libadwaita; uses crates.io only
+# when built with --with crates_io for convenience binary releases.
+%if %{with crates_io}
+cargo build --release --workspace --no-default-features --features system-sqlite
+%else
 # Unvendored Fedora release build linking system sqlite3, flatpak, libwebp, gtk4, libadwaita, glycin-gtk4-2.
 # Uses --no-default-features --features system-sqlite to disable rusqlite's bundled SQLite.
 %cargo_build -- --workspace --no-default-features --features system-sqlite
+%endif
 
 # Compile targeted SELinux policy module
 pushd packaging/selinux
@@ -277,7 +299,11 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/%{qt_app_id}.desktop
 %endif
 appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/%{app_id}.metainfo.xml
 %if %{with check}
+%if %{with crates_io}
+cargo test --workspace --no-default-features --features system-sqlite
+%else
 %cargo_test -- --workspace --no-default-features --features system-sqlite
+%endif
 %endif
 
 %post daemon
