@@ -1383,7 +1383,7 @@ fn build_media_codecs_ui(
             btn.set_sensitive(false);
             tp_btn_c.set_sensitive(false);
             buf.set_text(
-                "Enabling fedora-cisco-openh264 via PolicyKit (pkexec dnf5 config-manager setopt)…\n",
+                "Enabling fedora-cisco-openh264 via sudo dnf5 config-manager setopt…\n",
             );
             let buf_weak = buf.downgrade();
             let btn_weak = btn.downgrade();
@@ -1391,30 +1391,25 @@ fn build_media_codecs_ui(
             let pill_weak = pill.downgrade();
             let to_weak = to_c.downgrade();
             let busy_done = Rc::clone(&busy);
+            let sudo = ctx_c.sudo();
 
             ctx_c.spawn_bg(
                 async move {
-                    let out = tokio::process::Command::new("pkexec")
-                        .args([
+                    let result = match sudo
+                        .run_capture(
                             "dnf5",
-                            "config-manager",
-                            "setopt",
-                            "fedora-cisco-openh264.enabled=1",
-                        ])
-                        .output()
-                        .await;
-                    let result = match out {
-                        Ok(o) if o.status.success() => Ok(format!(
-                            "Enabled fedora-cisco-openh264 successfully.\n{}",
-                            String::from_utf8_lossy(&o.stdout)
+                            &[
+                                "config-manager",
+                                "setopt",
+                                "fedora-cisco-openh264.enabled=1",
+                            ],
+                        )
+                        .await
+                    {
+                        Ok(stdout) => Ok(format!(
+                            "Enabled fedora-cisco-openh264 successfully.\n{stdout}"
                         )),
-                        Ok(o) => Err(format!(
-                            "Exit {:?}: {}{}",
-                            o.status.code(),
-                            String::from_utf8_lossy(&o.stdout),
-                            String::from_utf8_lossy(&o.stderr)
-                        )),
-                        Err(e) => Err(format!("Could not launch pkexec: {e}")),
+                        Err(e) => Err(e.to_string()),
                     };
                     let now_enabled = Dnf5Backend::scan_repo_files()
                         .into_iter()
@@ -1954,7 +1949,7 @@ fn build_broken_copr_ui(
                 return;
             }
             btn.set_sensitive(false);
-            status_d.set_label(&format!("Disabling {repo_id} via PolicyKit…"));
+            status_d.set_label(&format!("Disabling {repo_id} via sudo…"));
 
             let ctx_weak = Rc::downgrade(&ctx_d);
             let dlg_weak = dlg_d.downgrade();
@@ -1963,23 +1958,15 @@ fn build_broken_copr_ui(
             let status_weak = status_d.downgrade();
             let retry_cb = on_retry.clone();
             let repo_bg = repo_id.clone();
+            let sudo = ctx_d.sudo();
 
             ctx_d.spawn_bg(
                 async move {
                     let arg = format!("{repo_bg}.enabled=0");
-                    let out = tokio::process::Command::new("pkexec")
-                        .args(["dnf5", "config-manager", "setopt", &arg])
-                        .output()
-                        .await;
-                    match out {
-                        Ok(o) if o.status.success() => Ok(format!("Disabled repo {repo_bg}")),
-                        Ok(o) => Err(format!(
-                            "Failed ({:?}): {}",
-                            o.status.code(),
-                            String::from_utf8_lossy(&o.stderr).trim()
-                        )),
-                        Err(e) => Err(format!("Could not invoke pkexec: {e}")),
-                    }
+                    sudo.run_capture("dnf5", &["config-manager", "setopt", &arg])
+                        .await
+                        .map(|_| format!("Disabled repo {repo_bg}"))
+                        .map_err(|e| e.to_string())
                 },
                 move |res| {
                     if let Some(b) = btn_weak.upgrade() {

@@ -351,7 +351,7 @@ fn render_cli_curated_and_catalog(
                     .build(),
             );
             let ctx_o = Rc::clone(ctx);
-            let cid = format!("cli:{}", entry.rpm);
+            let cid = entry.rpm.clone();
             row.connect_activated(move |_| open_app_detail(&ctx_o, &cid));
             g.add(&row);
         }
@@ -674,6 +674,7 @@ fn render_history_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: History
                 let app_bg = app_id.clone();
                 let ctx_weak = Rc::downgrade(&ctx_u);
                 let btn_weak = btn.downgrade();
+                let sudo_u = ctx_u.sudo();
 
                 ctx_u.spawn_bg(
                     async move {
@@ -697,7 +698,27 @@ fn render_history_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: History
                         for scope in scopes {
                             match fp.set_mask(scope, &app_bg, false).await {
                                 Ok(()) => unmasked_any = true,
-                                Err(e) => last_err = Some(format!("{}: {e}", scope.as_str())),
+                                Err(e) => {
+                                    let err_str = e.to_string();
+                                    if scope == InstallScope::System
+                                        && crate::sudo_askpass::is_polkit_auth_error(&err_str)
+                                    {
+                                        match sudo_u
+                                            .run_capture(
+                                                "flatpak",
+                                                &["mask", "--system", "--remove", &app_bg],
+                                            )
+                                            .await
+                                        {
+                                            Ok(_) => unmasked_any = true,
+                                            Err(se) => {
+                                                last_err = Some(format!("system: {se}"));
+                                            }
+                                        }
+                                    } else {
+                                        last_err = Some(format!("{}: {err_str}", scope.as_str()));
+                                    }
+                                }
                             }
                         }
                         if !unmasked_any && let Some(err) = last_err {

@@ -4,6 +4,7 @@
 
 use crate::daemon_client::DaemonClient;
 use crate::perf::LaunchTarget;
+use crate::sudo_askpass::{SudoPromptHandle, attach_ui_prompt_loop};
 use crate::views::widgets::{plain_action_row, plain_toast};
 use boreal_backends::{CoexistenceBackupEntry, CoexistenceBackupStore};
 use boreal_core::{
@@ -897,6 +898,7 @@ pub struct AppContext {
     pub updates_badge: RefCell<Option<gtk4::Label>>,
     on_catalog_reloaded: RefCell<HashMap<String, Rc<dyn Fn()>>>,
     on_tx_finished: RefCell<HashMap<String, Rc<dyn Fn()>>>,
+    sudo_handle: SudoPromptHandle,
     tokio_rt: RefCell<Option<BackgroundRuntime>>,
 }
 
@@ -922,7 +924,8 @@ impl AppContext {
         } else {
             ViewMode::Standard
         };
-        Rc::new(Self {
+        let (sudo_handle, sudo_ui_rx) = SudoPromptHandle::new_channel();
+        let ctx = Rc::new(Self {
             paths,
             gpu_decision,
             ui_settings: RefCell::new(ui_settings),
@@ -959,8 +962,17 @@ impl AppContext {
             updates_badge: RefCell::new(None),
             on_catalog_reloaded: RefCell::new(HashMap::new()),
             on_tx_finished: RefCell::new(HashMap::new()),
+            sudo_handle,
             tokio_rt: RefCell::new(None),
-        })
+        });
+        attach_ui_prompt_loop(Rc::downgrade(&ctx), sudo_ui_rx);
+        ctx
+    }
+
+    /// Return a thread-safe `SudoPromptHandle` for executing privileged `sudo -A` actions from
+    /// background Tokio tasks with native in-window Libadwaita password prompts.
+    pub fn sudo(&self) -> SudoPromptHandle {
+        self.sudo_handle.clone()
     }
 
     /// Store a weak reference to the main window (avoids an `Rc` -> `ApplicationWindow` -> `Rc` leak).

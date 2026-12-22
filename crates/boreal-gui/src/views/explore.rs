@@ -987,10 +987,10 @@ fn render_yaml_sections(
                         continue;
                     }
                     let app_opt = db
-                        .get_app_by_canonical_id(&cli_canonical)
+                        .get_app_by_canonical_id(rpm_name)
                         .ok()
                         .flatten()
-                        .or_else(|| db.get_app_by_canonical_id(rpm_name).ok().flatten());
+                        .or_else(|| db.get_app_by_canonical_id(&cli_canonical).ok().flatten());
                     if let Some(app) = app_opt
                         && rendered_ids.insert(app.canonical_id.clone())
                     {

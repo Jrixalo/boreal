@@ -23,8 +23,8 @@ use crate::views::widgets::{
     plain_pref_group, plain_switch_row, plain_toast, present_jx_dialog,
 };
 use boreal_backends::{
-    EffectivePermissions, FlatpakBackend, InstalledFlatpakRef, PermissionOverrideDiff,
-    SnapshotStorageMode,
+    AppImageBackend, DevToolsBackend, EffectivePermissions, FlatpakBackend, InstalledFlatpakRef,
+    LocalAppImageBackend, PermissionOverrideDiff, SnapshotStorageMode,
 };
 use boreal_core::{
     AntiFeatureInput, AppKind, AppRecord, AutoMaskRecord, BinaryRecord, BorealPaths, CatalogDb,
@@ -271,6 +271,64 @@ struct DetailBundle {
     config_dir: PathBuf,
 }
 
+fn resolve_catalog_app(db: &CatalogDb, raw_id: &str) -> Option<AppRecord> {
+    if let Ok(Some(app)) = db.get_app_by_canonical_id(raw_id) {
+        return Some(app);
+    }
+    let stripped = raw_id
+        .strip_prefix("cli:")
+        .or_else(|| raw_id.strip_prefix("rpm:"))
+        .unwrap_or(raw_id);
+    if stripped != raw_id
+        && let Ok(Some(app)) = db.get_app_by_canonical_id(stripped)
+    {
+        return Some(app);
+    }
+    for candidate in [format!("cli:{stripped}"), format!("rpm:{stripped}")] {
+        if candidate != raw_id
+            && let Ok(Some(app)) = db.get_app_by_canonical_id(&candidate)
+        {
+            return Some(app);
+        }
+    }
+    None
+}
+
+/// Query live `rpm -q` for one package name on the local system (runs in ~3-5 ms off-thread),
+/// returning `(evr, arch, install_bytes)` when installed.
+fn probe_live_installed_rpm(pkg_name: &str) -> Option<(String, String, i64)> {
+    let trimmed = pkg_name.trim();
+    if trimmed.is_empty() || trimmed.contains('/') || trimmed.contains(':') {
+        return None;
+    }
+    let out = std::process::Command::new("rpm")
+        .args(["-q", "--qf", "%{EVR}\t%{ARCH}\t%{SIZE}\n", "--", trimmed])
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let first_line = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .next()?
+        .trim()
+        .to_string();
+    let mut cols = first_line.split('\t');
+    let evr = cols.next()?.trim().to_string();
+    let arch = cols
+        .next()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(std::env::consts::ARCH)
+        .to_string();
+    let size = cols
+        .next()
+        .and_then(|s| s.trim().parse::<i64>().ok())
+        .unwrap_or(0);
+    Some((evr, arch, size))
+}
+
 fn load_detail_bundle_bg(
     paths: &BorealPaths,
     gpu_decision: &GpuRenderDecision,
@@ -283,7 +341,7 @@ fn load_detail_bundle_bg(
     let mut anti_features = Vec::new();
 
     if let Ok(db) = CatalogDb::open_current(paths)
-        && let Ok(Some(app)) = db.get_app_by_canonical_id(canonical_id)
+        && let Some(app) = resolve_catalog_app(&db, canonical_id)
     {
         packages = db.get_packages_for_app(app.app_id).unwrap_or_default();
         binaries = db.get_binaries_for_app(app.app_id).unwrap_or_default();
@@ -402,13 +460,165 @@ fn load_detail_bundle_bg(
         permissions = eff.entries.clone();
     }
 
+    // Reconcile RPM `is_installed` state against live `rpm -q` so installs & removals reflect
+    // immediately before `boreal-sync` rebuilds `catalog.current`.
+    for pkg in &mut packages {
+        if pkg.source_kind == SourceKind::Rpm {
+            match probe_live_installed_rpm(&pkg.pkg_name) {
+                Some((evr, arch, size)) => {
+                    pkg.is_installed = true;
+                    pkg.installed_evr = Some(evr);
+                    if pkg.arch.is_empty() {
+                        pkg.arch = arch;
+                    }
+                    if size > 0 {
+                        pkg.install_bytes = size;
+                    }
+                }
+                None => {
+                    pkg.is_installed = false;
+                }
+            }
+        }
+    }
+
     let cli_overlay = load_cli_overlay();
-    let app = app_opt
+    let mut app = app_opt
         .unwrap_or_else(|| build_fallback_app(&cli_overlay, canonical_id, live_fp.is_some()));
 
+    let stripped_id = canonical_id
+        .strip_prefix("cli:")
+        .or_else(|| canonical_id.strip_prefix("rpm:"))
+        .unwrap_or(canonical_id);
     let cli_overlay_match = cli_overlay.into_iter().find(|c| {
-        format!("cli:{}", c.rpm) == app.canonical_id || packages.iter().any(|p| p.pkg_name == c.rpm)
+        c.rpm == app.canonical_id
+            || format!("cli:{}", c.rpm) == app.canonical_id
+            || c.rpm == stripped_id
+            || packages.iter().any(|p| p.pkg_name == c.rpm)
     });
+
+    // Populate synthetic live package record for managed AppImages, Homebrew/mise tools, or
+    // unsynced RPM/CLI packages so Detail never falls back to a bogus Flathub install.
+    if packages.is_empty() {
+        if let Some(ai_id) = canonical_id.strip_prefix("appimage:") {
+            let managed_path = paths.appimages_dir().join(format!("{ai_id}.json"));
+            let bin_guess = paths.appimages_dir().join(format!("{ai_id}.AppImage"));
+            let exists = managed_path.is_file() || bin_guess.is_file();
+            app.display_name = ai_id.to_string();
+            app.summary = "Managed local AppImage package".to_string();
+            packages.push(PackageRecord {
+                package_id: 0,
+                app_id: app.app_id,
+                source_kind: SourceKind::AppImage,
+                origin: "local".to_string(),
+                pkg_name: ai_id.to_string(),
+                pkg_name_norm: ai_id.to_ascii_lowercase(),
+                arch: std::env::consts::ARCH.to_string(),
+                scope: InstallScope::User,
+                branch: String::new(),
+                ref_string: bin_guess.display().to_string(),
+                is_installed: exists,
+                installed_evr: Some("local".to_string()),
+                available_evr: None,
+                has_update: false,
+                install_reason: "user".to_string(),
+                download_bytes: 0,
+                install_bytes: std::fs::metadata(&bin_guess)
+                    .map(|m| m.len() as i64)
+                    .unwrap_or(0),
+                license_spdx: None,
+                summary: app.summary.clone(),
+                homepage_url: None,
+                source_rpm: None,
+                comps_group: None,
+                flatpak_runtime: None,
+                flatpak_eol: None,
+                build_time: 0,
+                install_time: 0,
+                provenance_json: None,
+            });
+        } else if let Some(formula) = canonical_id
+            .strip_prefix("homebrew:")
+            .or_else(|| canonical_id.strip_prefix("brew:"))
+        {
+            app.app_kind = AppKind::CliTool;
+            app.display_name = formula.to_string();
+            packages.push(PackageRecord {
+                package_id: 0,
+                app_id: app.app_id,
+                source_kind: SourceKind::Homebrew,
+                origin: "homebrew".to_string(),
+                pkg_name: formula.to_string(),
+                pkg_name_norm: formula.to_ascii_lowercase(),
+                arch: std::env::consts::ARCH.to_string(),
+                scope: InstallScope::User,
+                branch: String::new(),
+                ref_string: formula.to_string(),
+                is_installed: true,
+                installed_evr: None,
+                available_evr: None,
+                has_update: false,
+                install_reason: "user".to_string(),
+                download_bytes: 0,
+                install_bytes: 0,
+                license_spdx: None,
+                summary: app.summary.clone(),
+                homepage_url: None,
+                source_rpm: None,
+                comps_group: None,
+                flatpak_runtime: None,
+                flatpak_eol: None,
+                build_time: 0,
+                install_time: 0,
+                provenance_json: None,
+            });
+        } else if canonical_id.starts_with("cli:")
+            || canonical_id.starts_with("rpm:")
+            || cli_overlay_match.is_some()
+            || is_cli_only(app.app_kind)
+            || !looks_like_flatpak_app_id(stripped_id)
+        {
+            let rpm_name = cli_overlay_match
+                .as_ref()
+                .map(|c| c.rpm.clone())
+                .unwrap_or_else(|| stripped_id.to_string());
+            let live_rpm = probe_live_installed_rpm(&rpm_name);
+            let rpm_installed = live_rpm.is_some();
+            let (inst_evr, arch, size) = match live_rpm {
+                Some((evr, a, sz)) => (Some(evr), a, sz),
+                None => (None, std::env::consts::ARCH.to_string(), 0),
+            };
+            packages.push(PackageRecord {
+                package_id: 0,
+                app_id: app.app_id,
+                source_kind: SourceKind::Rpm,
+                origin: "fedora".to_string(),
+                pkg_name: rpm_name.clone(),
+                pkg_name_norm: rpm_name.to_ascii_lowercase(),
+                arch,
+                scope: InstallScope::System,
+                branch: String::new(),
+                ref_string: rpm_name,
+                is_installed: rpm_installed,
+                installed_evr: inst_evr,
+                available_evr: None,
+                has_update: false,
+                install_reason: "user".to_string(),
+                download_bytes: 0,
+                install_bytes: size,
+                license_spdx: app.license_spdx.clone(),
+                summary: app.summary.clone(),
+                homepage_url: app.homepage_url.clone(),
+                source_rpm: None,
+                comps_group: None,
+                flatpak_runtime: None,
+                flatpak_eol: None,
+                build_time: 0,
+                install_time: 0,
+                provenance_json: None,
+            });
+        }
+    }
 
     let is_installed = live_fp.is_some()
         || packages.iter().any(|p| p.is_installed)
@@ -497,12 +707,14 @@ fn build_fallback_app(
     canonical_id: &str,
     installed: bool,
 ) -> AppRecord {
-    if let Some(rpm_name) = canonical_id.strip_prefix("cli:")
-        && let Some(cli) = cli_overlay.iter().find(|e| e.rpm == rpm_name)
-    {
+    let candidate_rpm = canonical_id
+        .strip_prefix("cli:")
+        .or_else(|| canonical_id.strip_prefix("rpm:"))
+        .unwrap_or(canonical_id);
+    if let Some(cli) = cli_overlay.iter().find(|e| e.rpm == candidate_rpm) {
         return AppRecord {
             app_id: 0,
-            canonical_id: canonical_id.to_string(),
+            canonical_id: cli.rpm.clone(),
             app_kind: AppKind::CliCurated,
             display_name: cli.name.clone(),
             name_norm: cli.name.to_ascii_lowercase(),
@@ -2991,8 +3203,11 @@ fn open_zap_uninstall_dialog(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) {
                     let ctx_weak = Rc::downgrade(&ctx_c);
                     ctx_c.spawn_bg(
                         async move {
-                            let out = tokio::process::Command::new("brew")
-                                .args(["uninstall", &formula])
+                            let brew_bin = DevToolsBackend::brew_path()
+                                .map(|p| p.to_string_lossy().to_string())
+                                .unwrap_or_else(|| "brew".to_string());
+                            let out = tokio::process::Command::new(&brew_bin)
+                                .args(["uninstall", "--", &formula])
                                 .output()
                                 .await
                                 .map_err(|e| format!("Unable to run brew uninstall: {e}"))?;
@@ -3021,11 +3236,40 @@ fn open_zap_uninstall_dialog(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) {
                         },
                     );
                 }
-                SourceKind::AppImage | SourceKind::Distrobox => {
+                SourceKind::AppImage => {
+                    let ai_id = pkg.pkg_name.clone();
+                    let job =
+                        ctx_c.start_activity(format!("Remove AppImage {app_name}"), "appimage");
+                    let ctx_weak = Rc::downgrade(&ctx_c);
+                    ctx_c.spawn_bg(
+                        async move {
+                            LocalAppImageBackend::new()
+                                .uninstall(&ai_id, true)
+                                .await
+                                .map(|_| format!("Removed managed AppImage {ai_id}"))
+                                .map_err(|e| format!("AppImage removal failed: {e}"))
+                        },
+                        move |res| {
+                            if let Some(ctx) = ctx_weak.upgrade() {
+                                match res {
+                                    Ok(msg) => {
+                                        ctx.finish_activity(job, true, &msg);
+                                        ctx.toast(&msg);
+                                        ctx.notify_tx_finished();
+                                    }
+                                    Err(err) => {
+                                        ctx.finish_activity(job, false, &err);
+                                        ctx.toast(&err);
+                                    }
+                                }
+                            }
+                        },
+                    );
+                }
+                SourceKind::Distrobox => {
                     ctx_c.toast(&format!(
-                        "Remove {} via the Installed or CLI & Dev view ({}).",
-                        app_name,
-                        pkg.source_kind.as_str()
+                        "Remove {} inside Distrobox via CLI & Dev Tools.",
+                        app_name
                     ));
                 }
                 SourceKind::Flatpak => unreachable!(),
@@ -3349,14 +3593,30 @@ fn build_tab_versions(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::
             let val_bg = pinned_val.clone();
             let fp_bg = fp_info.clone();
             let has_fp = fp_info.is_some();
+            let sudo_bg = ctx_p.sudo();
 
             ctx_p.spawn_bg(
                 async move {
                     if let Some((scope, ref fp_id)) = fp_bg {
                         let fp = FlatpakBackend::new();
-                        fp.set_mask(scope, fp_id, want_pinned)
-                            .await
-                            .map_err(|e| format!("Flatpak mask update failed: {e}"))?;
+                        if let Err(e) = fp.set_mask(scope, fp_id, want_pinned).await {
+                            let err_str = e.to_string();
+                            if scope == InstallScope::System
+                                && crate::sudo_askpass::is_polkit_auth_error(&err_str)
+                            {
+                                let mut args = vec!["mask", "--system"];
+                                if !want_pinned {
+                                    args.push("--remove");
+                                }
+                                args.push(fp_id.as_str());
+                                sudo_bg
+                                    .run_capture("flatpak", &args)
+                                    .await
+                                    .map_err(|se| format!("Flatpak mask update failed: {se}"))?;
+                            } else {
+                                return Err(format!("Flatpak mask update failed: {err_str}"));
+                            }
+                        }
                     }
                     let fp_id_db = fp_bg.map(|(_, id)| id);
                     tokio::task::spawn_blocking(move || {
@@ -3551,20 +3811,68 @@ fn build_tab_versions(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) -> gtk4::
                                     let paths_bg = ctx_rb.paths.clone();
                                     let cid_bg = cid_rb.clone();
                                     let blocked_bg = blocked_v.clone();
+                                    let sudo_rb = ctx_rb.sudo();
 
                                     ctx_rb.spawn_bg(
                                         async move {
                                             let fp = FlatpakBackend::new();
-                                            fp.rollback_commit(scope, &orig_bg, &ref_bg, &ch_bg)
+                                            if let Err(e) = fp
+                                                .rollback_commit(scope, &orig_bg, &ref_bg, &ch_bg)
                                                 .await
-                                                .map_err(|e| format!("Rollback failed: {e}"))?;
-                                            fp.set_mask(scope, &id_bg, true).await.map_err(
-                                                |e| {
-                                                    format!(
-                                                        "Rolled back, but Flatpak mask failed: {e}"
+                                            {
+                                                let err_str = e.to_string();
+                                                if scope == InstallScope::System
+                                                    && crate::sudo_askpass::is_polkit_auth_error(
+                                                        &err_str,
                                                     )
-                                                },
-                                            )?;
+                                                {
+                                                    let commit_arg = format!("--commit={ch_bg}");
+                                                    sudo_rb
+                                                        .run_capture(
+                                                            "flatpak",
+                                                            &[
+                                                                "update",
+                                                                "--system",
+                                                                "-y",
+                                                                "--noninteractive",
+                                                                &commit_arg,
+                                                                &ref_bg,
+                                                            ],
+                                                        )
+                                                        .await
+                                                        .map_err(|se| {
+                                                            format!("Rollback failed: {se}")
+                                                        })?;
+                                                } else {
+                                                    return Err(format!(
+                                                        "Rollback failed: {err_str}"
+                                                    ));
+                                                }
+                                            }
+                                            if let Err(e) = fp.set_mask(scope, &id_bg, true).await {
+                                                let err_str = e.to_string();
+                                                if scope == InstallScope::System
+                                                    && crate::sudo_askpass::is_polkit_auth_error(
+                                                        &err_str,
+                                                    )
+                                                {
+                                                    sudo_rb
+                                                        .run_capture(
+                                                            "flatpak",
+                                                            &["mask", "--system", &id_bg],
+                                                        )
+                                                        .await
+                                                        .map_err(|se| {
+                                                            format!(
+                                                                "Rolled back, but Flatpak mask failed: {se}"
+                                                            )
+                                                        })?;
+                                                } else {
+                                                    return Err(format!(
+                                                        "Rolled back, but Flatpak mask failed: {err_str}"
+                                                    ));
+                                                }
+                                            }
                                             let id_db = id_bg.clone();
                                             let ch_db = ch_bg.clone();
                                             tokio::task::spawn_blocking(move || {
@@ -3818,8 +4126,22 @@ fn launch_app(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>, on_dgpu: bool) {
         .primary_pkg
         .as_ref()
         .is_some_and(|p| p.source_kind == SourceKind::Flatpak);
+    let appimage_bin = bundle
+        .primary_pkg
+        .as_ref()
+        .filter(|p| p.source_kind == SourceKind::AppImage && Path::new(&p.ref_string).is_file())
+        .map(|p| p.ref_string.clone());
 
-    let (program, args): (String, Vec<String>) = if is_flatpak {
+    let (program, args): (String, Vec<String>) = if let Some(ai_bin) = appimage_bin {
+        if on_dgpu {
+            (
+                "switcherooctl".to_string(),
+                vec!["launch".to_string(), ai_bin],
+            )
+        } else {
+            (ai_bin, Vec::new())
+        }
+    } else if is_flatpak {
         let fp_args = if let Some(ref pkg) = bundle.primary_pkg {
             flatpak_launch_args(pkg)
         } else {
@@ -3973,21 +4295,31 @@ fn launch_safe_url(ctx: &Rc<AppContext>, url: &str) {
     );
 }
 
-fn trigger_install_app(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) {
-    if let Some(ref pkg) = bundle.primary_pkg {
-        install_single_package(ctx, &bundle.app.display_name, pkg);
-    } else {
-        let pkg = PackageRecord {
+fn looks_like_flatpak_app_id(id: &str) -> bool {
+    let trimmed = id.trim();
+    !trimmed.is_empty()
+        && !trimmed.contains(':')
+        && !trimmed.contains('/')
+        && trimmed.split('.').count() >= 3
+}
+
+fn build_fallback_install_package(bundle: &DetailBundle) -> PackageRecord {
+    let raw_id = bundle.app.canonical_id.trim();
+    if let Some(formula) = raw_id
+        .strip_prefix("homebrew:")
+        .or_else(|| raw_id.strip_prefix("brew:"))
+    {
+        return PackageRecord {
             package_id: 0,
-            app_id: 0,
-            source_kind: SourceKind::Flatpak,
-            origin: "flathub".to_string(),
-            pkg_name: bundle.app.canonical_id.clone(),
-            pkg_name_norm: bundle.app.canonical_id.to_ascii_lowercase(),
+            app_id: bundle.app.app_id,
+            source_kind: SourceKind::Homebrew,
+            origin: "homebrew".to_string(),
+            pkg_name: formula.to_string(),
+            pkg_name_norm: formula.to_ascii_lowercase(),
             arch: std::env::consts::ARCH.to_string(),
-            scope: InstallScope::System,
-            branch: "stable".to_string(),
-            ref_string: bundle.app.canonical_id.clone(),
+            scope: InstallScope::User,
+            branch: String::new(),
+            ref_string: formula.to_string(),
             is_installed: false,
             installed_evr: None,
             available_evr: None,
@@ -4006,6 +4338,90 @@ fn trigger_install_app(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) {
             install_time: 0,
             provenance_json: None,
         };
+    }
+
+    let is_fp = !is_cli_only(bundle.app.app_kind)
+        && bundle.cli_overlay_match.is_none()
+        && looks_like_flatpak_app_id(raw_id);
+    if is_fp {
+        PackageRecord {
+            package_id: 0,
+            app_id: bundle.app.app_id,
+            source_kind: SourceKind::Flatpak,
+            origin: "flathub".to_string(),
+            pkg_name: raw_id.to_string(),
+            pkg_name_norm: raw_id.to_ascii_lowercase(),
+            arch: std::env::consts::ARCH.to_string(),
+            scope: InstallScope::System,
+            branch: "stable".to_string(),
+            ref_string: raw_id.to_string(),
+            is_installed: false,
+            installed_evr: None,
+            available_evr: None,
+            has_update: false,
+            install_reason: "user".to_string(),
+            download_bytes: 0,
+            install_bytes: 0,
+            license_spdx: None,
+            summary: String::new(),
+            homepage_url: None,
+            source_rpm: None,
+            comps_group: None,
+            flatpak_runtime: None,
+            flatpak_eol: None,
+            build_time: 0,
+            install_time: 0,
+            provenance_json: None,
+        }
+    } else {
+        let rpm_name = bundle
+            .cli_overlay_match
+            .as_ref()
+            .map(|c| c.rpm.clone())
+            .unwrap_or_else(|| {
+                raw_id
+                    .strip_prefix("cli:")
+                    .or_else(|| raw_id.strip_prefix("rpm:"))
+                    .unwrap_or(raw_id)
+                    .to_string()
+            });
+        PackageRecord {
+            package_id: 0,
+            app_id: bundle.app.app_id,
+            source_kind: SourceKind::Rpm,
+            origin: "fedora".to_string(),
+            pkg_name: rpm_name.clone(),
+            pkg_name_norm: rpm_name.to_ascii_lowercase(),
+            arch: std::env::consts::ARCH.to_string(),
+            scope: InstallScope::System,
+            branch: String::new(),
+            ref_string: rpm_name,
+            is_installed: false,
+            installed_evr: None,
+            available_evr: None,
+            has_update: false,
+            install_reason: "user".to_string(),
+            download_bytes: 0,
+            install_bytes: 0,
+            license_spdx: None,
+            summary: String::new(),
+            homepage_url: None,
+            source_rpm: None,
+            comps_group: None,
+            flatpak_runtime: None,
+            flatpak_eol: None,
+            build_time: 0,
+            install_time: 0,
+            provenance_json: None,
+        }
+    }
+}
+
+fn trigger_install_app(ctx: &Rc<AppContext>, bundle: &Rc<DetailBundle>) {
+    if let Some(ref pkg) = bundle.primary_pkg {
+        install_single_package(ctx, &bundle.app.display_name, pkg);
+    } else {
+        let pkg = build_fallback_install_package(bundle);
         install_single_package(ctx, &bundle.app.display_name, &pkg);
     }
 }
@@ -4559,5 +4975,14 @@ mod tests {
         assert_eq!(clean_display_version("0:162.0-1.fc45"), "162.0-1.fc45");
         assert_eq!(clean_display_version("2:1.24.0-3.fc45"), "2:1.24.0-3.fc45");
         assert_eq!(clean_display_version("162.0"), "162.0");
+    }
+
+    #[test]
+    fn looks_like_flatpak_app_id_rejects_cli_and_rpm_prefixes() {
+        assert!(looks_like_flatpak_app_id("org.mozilla.firefox"));
+        assert!(!looks_like_flatpak_app_id("cli:gh"));
+        assert!(!looks_like_flatpak_app_id("rpm:htop"));
+        assert!(!looks_like_flatpak_app_id("gh"));
+        assert!(!looks_like_flatpak_app_id("appimage:obsidian"));
     }
 }

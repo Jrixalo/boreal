@@ -10,6 +10,7 @@
 use crate::cli::BorealExitCode;
 use crate::commands::{
     collect_live_blueprint_and_state, execute_dnf5_transaction, resolve_app_bundle,
+    run_sudo_dnf5_cli,
 };
 use crate::format::{Palette, emit_if_structured, render_table};
 use anyhow::{Context, Result, anyhow, bail};
@@ -1270,10 +1271,26 @@ async fn execute_convergence_plan(
                 ));
             }
         } else {
-            deferred.push(format!(
-                "Run as administrator to toggle RPM repo '{}': `{}`",
-                repo.repo_id, repo.command_preview
-            ));
+            let setopt_arg = format!(
+                "{}.enabled={}",
+                repo.repo_id,
+                if repo.desired_enabled { 1 } else { 0 }
+            );
+            let args = vec![
+                "config-manager".to_string(),
+                "setopt".to_string(),
+                setopt_arg,
+            ];
+            match run_sudo_dnf5_cli(&args).await {
+                Ok(()) => applied.push(format!(
+                    "Set RPM repository '{}' enabled={}",
+                    repo.repo_id, repo.desired_enabled
+                )),
+                Err(err) => deferred.push(format!(
+                    "Failed to toggle RPM repo '{}': {err}",
+                    repo.repo_id
+                )),
+            }
         }
     }
 

@@ -18,6 +18,7 @@ use crate::views::widgets::{
 use boreal_backends::{Dnf5Backend, FlatpakBackend, HostProbe, RepoDescriptor};
 use boreal_core::InstallScope;
 use boreal_media::GpuRenderDecision;
+use gtk4::glib;
 use gtk4::prelude::*;
 use libadwaita as adw;
 use libadwaita::prelude::*;
@@ -304,6 +305,8 @@ pub fn open_preferences_dialog(ctx: &Rc<AppContext>, initial_page: Option<&str>)
         let fp_load_w = fp_loading_row.downgrade();
         let grp_rpm_w = grp_rpm.downgrade();
         let rpm_load_w = rpm_loading_row.downgrade();
+        let ctx_w = Rc::downgrade(ctx);
+        let prefs_w = prefs.downgrade();
 
         ctx.spawn_bg(
             async move {
@@ -318,17 +321,21 @@ pub fn open_preferences_dialog(ctx: &Rc<AppContext>, initial_page: Option<&str>)
                 .unwrap_or_default()
             },
             move |(fp_remotes, rpm_repos)| {
+                let Some(ctx) = ctx_w.upgrade() else {
+                    return;
+                };
+                let prefs_opt = prefs_w.upgrade();
                 if let Some(grp) = grp_fp_w.upgrade() {
                     if let Some(lrow) = fp_load_w.upgrade() {
                         grp.remove(&lrow);
                     }
-                    populate_flatpak_remotes_group(&grp, &fp_remotes);
+                    populate_flatpak_remotes_group(&ctx, prefs_opt.as_ref(), &grp, &fp_remotes);
                 }
                 if let Some(grp) = grp_rpm_w.upgrade() {
                     if let Some(lrow) = rpm_load_w.upgrade() {
                         grp.remove(&lrow);
                     }
-                    populate_rpm_repos_group(&grp, &rpm_repos);
+                    populate_rpm_repos_group(&ctx, prefs_opt.as_ref(), &grp, &rpm_repos);
                 }
             },
         );
@@ -443,7 +450,12 @@ pub fn open_preferences_dialog(ctx: &Rc<AppContext>, initial_page: Option<&str>)
     prefs.present(parent.as_ref());
 }
 
-fn populate_flatpak_remotes_group(grp: &adw::PreferencesGroup, remotes: &[RepoDescriptor]) {
+fn populate_flatpak_remotes_group(
+    ctx: &Rc<AppContext>,
+    _prefs_dlg: Option<&adw::PreferencesDialog>,
+    grp: &adw::PreferencesGroup,
+    remotes: &[RepoDescriptor],
+) {
     if remotes.is_empty() {
         let empty = plain_action_row(
             "No Flatpak remotes configured",
@@ -479,12 +491,107 @@ fn populate_flatpak_remotes_group(grp: &adw::PreferencesGroup, remotes: &[RepoDe
         } else {
             ("Disabled", "pill-warn")
         };
-        row.add_suffix(&build_pill(st_txt, st_css, None));
+        let st_pill = build_pill(st_txt, st_css, None);
+        row.add_suffix(&st_pill);
+
+        let sw = gtk4::Switch::builder()
+            .active(remote.enabled)
+            .valign(gtk4::Align::Center)
+            .tooltip_text(format!("Enable or disable Flatpak remote '{}'", remote.id))
+            .build();
+        sw.update_property(&[gtk4::accessible::Property::Label(&format!(
+            "Toggle Flatpak remote {}",
+            remote.id
+        ))]);
+
+        let guard = Rc::new(Cell::new(false));
+        let guard_c = Rc::clone(&guard);
+        let ctx_c = Rc::clone(ctx);
+        let pill_w = st_pill.downgrade();
+        let remote_id = remote.id.clone();
+        let scope = remote.scope;
+
+        sw.connect_state_set(move |switch, want_enabled| {
+            if guard_c.get() {
+                return glib::Propagation::Proceed;
+            }
+            switch.set_sensitive(false);
+            let sudo = ctx_c.sudo();
+            let sw_w = switch.downgrade();
+            let pill_done = pill_w.clone();
+            let ctx_w = Rc::downgrade(&ctx_c);
+            let guard_done = Rc::clone(&guard_c);
+            let rid = remote_id.clone();
+            let rid_ui = remote_id.clone();
+
+            ctx_c.spawn_bg(
+                async move {
+                    let scope_flag = match scope {
+                        InstallScope::User => "--user",
+                        InstallScope::System => "--system",
+                    };
+                    let state_flag = if want_enabled {
+                        "--enable"
+                    } else {
+                        "--disable"
+                    };
+                    sudo.run_flatpak_capture(
+                        scope,
+                        &["remote-modify", scope_flag, state_flag, &rid],
+                    )
+                    .await
+                },
+                move |res| {
+                    let Some(sw_live) = sw_w.upgrade() else {
+                        return;
+                    };
+                    sw_live.set_sensitive(true);
+                    match res {
+                        Ok(_) => {
+                            sw_live.set_state(want_enabled);
+                            if let Some(p) = pill_done.upgrade() {
+                                p.set_label(if want_enabled { "Enabled" } else { "Disabled" });
+                                p.remove_css_class("pill-safe");
+                                p.remove_css_class("pill-warn");
+                                p.add_css_class(if want_enabled {
+                                    "pill-safe"
+                                } else {
+                                    "pill-warn"
+                                });
+                            }
+                            if let Some(ctx) = ctx_w.upgrade() {
+                                ctx.toast(&format!(
+                                    "{} Flatpak remote '{rid_ui}'",
+                                    if want_enabled { "Enabled" } else { "Disabled" }
+                                ));
+                            }
+                        }
+                        Err(err) => {
+                            guard_done.set(true);
+                            sw_live.set_active(!want_enabled);
+                            sw_live.set_state(!want_enabled);
+                            guard_done.set(false);
+                            if let Some(ctx) = ctx_w.upgrade() {
+                                ctx.toast(&format!("Could not toggle '{rid_ui}': {err}"));
+                            }
+                        }
+                    }
+                },
+            );
+            glib::Propagation::Stop
+        });
+
+        row.add_suffix(&sw);
         grp.add(&row);
     }
 }
 
-fn populate_rpm_repos_group(grp: &adw::PreferencesGroup, repos: &[RepoDescriptor]) {
+fn populate_rpm_repos_group(
+    ctx: &Rc<AppContext>,
+    _prefs_dlg: Option<&adw::PreferencesDialog>,
+    grp: &adw::PreferencesGroup,
+    repos: &[RepoDescriptor],
+) {
     if repos.is_empty() {
         let empty = plain_action_row(
             "No DNF5 repository files found",
@@ -499,7 +606,7 @@ fn populate_rpm_repos_group(grp: &adw::PreferencesGroup, repos: &[RepoDescriptor
         repos.iter().partition(|r| r.enabled);
 
     for repo in &enabled {
-        grp.add(&build_rpm_repo_row(repo));
+        grp.add(&build_rpm_repo_row(ctx, repo));
     }
 
     if !disabled.is_empty() {
@@ -509,13 +616,13 @@ fn populate_rpm_repos_group(grp: &adw::PreferencesGroup, repos: &[RepoDescriptor
         );
         exp.add_prefix(&gtk4::Image::from_icon_name("boreal-repo-symbolic"));
         for repo in disabled.into_iter().take(40) {
-            exp.add_row(&build_rpm_repo_row(repo));
+            exp.add_row(&build_rpm_repo_row(ctx, repo));
         }
         grp.add(&exp);
     }
 }
 
-fn build_rpm_repo_row(repo: &RepoDescriptor) -> adw::ActionRow {
+fn build_rpm_repo_row(ctx: &Rc<AppContext>, repo: &RepoDescriptor) -> adw::ActionRow {
     let title = if repo.name.trim().is_empty() {
         &repo.id
     } else {
@@ -549,7 +656,88 @@ fn build_rpm_repo_row(repo: &RepoDescriptor) -> adw::ActionRow {
     } else {
         ("Disabled", "pill-muted")
     };
-    row.add_suffix(&build_pill(st_txt, st_css, None));
+    let st_pill = build_pill(st_txt, st_css, None);
+    row.add_suffix(&st_pill);
+
+    let sw = gtk4::Switch::builder()
+        .active(repo.enabled)
+        .valign(gtk4::Align::Center)
+        .tooltip_text(format!(
+            "Enable or disable DNF5 repository '{}' via sudo",
+            repo.id
+        ))
+        .build();
+    sw.update_property(&[gtk4::accessible::Property::Label(&format!(
+        "Toggle DNF5 repository {}",
+        repo.id
+    ))]);
+
+    let guard = Rc::new(Cell::new(false));
+    let guard_c = Rc::clone(&guard);
+    let ctx_c = Rc::clone(ctx);
+    let pill_w = st_pill.downgrade();
+    let repo_id = repo.id.clone();
+
+    sw.connect_state_set(move |switch, want_enabled| {
+        if guard_c.get() {
+            return glib::Propagation::Proceed;
+        }
+        switch.set_sensitive(false);
+        let sudo = ctx_c.sudo();
+        let sw_w = switch.downgrade();
+        let pill_done = pill_w.clone();
+        let ctx_w = Rc::downgrade(&ctx_c);
+        let guard_done = Rc::clone(&guard_c);
+        let rid = repo_id.clone();
+        let rid_ui = repo_id.clone();
+
+        ctx_c.spawn_bg(
+            async move {
+                let opt = format!("{rid}.enabled={}", if want_enabled { 1 } else { 0 });
+                sudo.run_capture("dnf5", &["config-manager", "setopt", &opt])
+                    .await
+            },
+            move |res| {
+                let Some(sw_live) = sw_w.upgrade() else {
+                    return;
+                };
+                sw_live.set_sensitive(true);
+                match res {
+                    Ok(_) => {
+                        sw_live.set_state(want_enabled);
+                        if let Some(p) = pill_done.upgrade() {
+                            p.set_label(if want_enabled { "Enabled" } else { "Disabled" });
+                            p.remove_css_class("pill-safe");
+                            p.remove_css_class("pill-muted");
+                            p.add_css_class(if want_enabled {
+                                "pill-safe"
+                            } else {
+                                "pill-muted"
+                            });
+                        }
+                        if let Some(ctx) = ctx_w.upgrade() {
+                            ctx.toast(&format!(
+                                "{} RPM repository '{rid_ui}'",
+                                if want_enabled { "Enabled" } else { "Disabled" }
+                            ));
+                        }
+                    }
+                    Err(err) => {
+                        guard_done.set(true);
+                        sw_live.set_active(!want_enabled);
+                        sw_live.set_state(!want_enabled);
+                        guard_done.set(false);
+                        if let Some(ctx) = ctx_w.upgrade() {
+                            ctx.toast(&format!("Could not toggle '{rid_ui}': {err}"));
+                        }
+                    }
+                }
+            },
+        );
+        glib::Propagation::Stop
+    });
+
+    row.add_suffix(&sw);
     row
 }
 

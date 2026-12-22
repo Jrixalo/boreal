@@ -1230,12 +1230,26 @@ fn render_updates_snapshot(
     lane2_card.append(&l2_title_col);
 
     let has_lane2_items = !snap.plan.lane2_offline_reboot.is_empty();
+    let has_lane2_rpms = snap.plan.lane2_offline_reboot.iter().any(|i| {
+        i.source_kind == SourceKind::Rpm
+            && !i.origin.eq_ignore_ascii_case("fwupd")
+            && !i.canonical_id.starts_with("fwupd:")
+    });
+    let l2_actions = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(8)
+        .build();
+
     let diff_btn = gtk4::Button::builder()
-        .label("Review Transaction Diff")
+        .label("Review & Stage Offline")
         .halign(gtk4::Align::Start)
         .valign(gtk4::Align::Center)
         .sensitive(has_lane2_items)
-        .css_classes(["jx-btn-secondary"])
+        .css_classes(if has_lane2_items {
+            vec!["suggested-action"]
+        } else {
+            vec!["jx-btn-secondary"]
+        })
         .tooltip_text(if has_lane2_items {
             "Review whole-batch offline transaction diff and stage upgrade for next restart"
         } else {
@@ -1253,7 +1267,79 @@ fn render_updates_snapshot(
             open_transaction_diff_dialog(&ctx_d, &plan_c, &advs_c);
         });
     }
-    lane2_card.append(&diff_btn);
+    l2_actions.append(&diff_btn);
+
+    if has_lane2_rpms {
+        let live_rpm_btn = gtk4::Button::builder()
+            .label("Apply Live Now…")
+            .halign(gtk4::Align::Start)
+            .valign(gtk4::Align::Center)
+            .css_classes(["jx-btn-secondary"])
+            .tooltip_text("Run sudo dnf5 upgrade -y immediately without staging an offline reboot")
+            .build();
+        let ctx_l = Rc::clone(ctx);
+        let rpm_items: Vec<UpdateItem> = snap
+            .plan
+            .lane2_offline_reboot
+            .iter()
+            .filter(|i| {
+                i.source_kind == SourceKind::Rpm
+                    && !i.origin.eq_ignore_ascii_case("fwupd")
+                    && !i.canonical_id.starts_with("fwupd:")
+            })
+            .cloned()
+            .collect();
+        let advs_l = snap.advisories.clone();
+        live_rpm_btn.connect_clicked(move |_| {
+            open_live_rpm_upgrade_dialog(&ctx_l, &rpm_items, &advs_l);
+        });
+        l2_actions.append(&live_rpm_btn);
+    }
+
+    if snap.offline_status.as_ref().is_some_and(|s| s.pending) {
+        let cancel_offline_btn = gtk4::Button::builder()
+            .label("Cancel Staged Update")
+            .halign(gtk4::Align::Start)
+            .valign(gtk4::Align::Center)
+            .css_classes(["jx-btn-secondary"])
+            .tooltip_text("Clear staged offline dnf5 upgrade via sudo dnf5 offline-upgrade clean")
+            .build();
+        let ctx_co = Rc::clone(ctx);
+        let recheck_co = Rc::clone(&on_recheck);
+        cancel_offline_btn.connect_clicked(move |btn| {
+            btn.set_sensitive(false);
+            let sudo = ctx_co.sudo();
+            let cw = Rc::downgrade(&ctx_co);
+            let bw = btn.downgrade();
+            let rc = Rc::clone(&recheck_co);
+            ctx_co.spawn_bg(
+                async move {
+                    sudo.run_capture("dnf5", &["offline-upgrade", "clean"])
+                        .await
+                },
+                move |res| {
+                    if let Some(b) = bw.upgrade() {
+                        b.set_sensitive(true);
+                    }
+                    if let Some(ctx) = cw.upgrade() {
+                        match res {
+                            Ok(_) => {
+                                ctx.toast("Cleared staged offline update");
+                                rc();
+                            }
+                            Err(crate::sudo_askpass::SudoCaptureError::Canceled) => {
+                                ctx.toast("Canceled authentication");
+                            }
+                            Err(err) => ctx.toast(&format!("Could not clean staged update: {err}")),
+                        }
+                    }
+                },
+            );
+        });
+        l2_actions.append(&cancel_offline_btn);
+    }
+
+    lane2_card.append(&l2_actions);
 
     // Offline dnf5 staging status pill (compact, Start-aligned so it never stretches full width)
     if let Some(ref st) = snap.offline_status {
@@ -1983,6 +2069,58 @@ fn open_transaction_diff_dialog(
         supports_recommends_toggle: true,
         initial_include_recommends: true,
         primary_button_label: "Stage Offline Update".to_string(),
+        destructive: false,
+    };
+    open_tx_dialog(ctx, spec);
+}
+
+fn open_live_rpm_upgrade_dialog(
+    ctx: &Rc<AppContext>,
+    rpm_items: &[UpdateItem],
+    advisories: &[AdvisoryRecord],
+) {
+    if rpm_items.is_empty() {
+        return;
+    }
+    let total_dl: u64 = rpm_items.iter().map(|i| i.download_bytes).sum();
+    let total_inst: i64 = rpm_items.iter().map(|i| i.install_bytes as i64).sum();
+    let diff_items: Vec<TxDiffItem> = rpm_items
+        .iter()
+        .map(|item| {
+            let adv_note = advisories
+                .iter()
+                .find(|a| item.advisory_ids.contains(&a.advisory_id))
+                .map(|a| format!(" · {}", a.advisory_id))
+                .unwrap_or_default();
+            TxDiffItem {
+                section: TxDiffSection::Replacing,
+                name: format!("{} ({})", item.pkg_name, item.arch),
+                detail: format!(
+                    "{} → {} · {}{adv_note}",
+                    item.installed_evr.as_deref().unwrap_or("installed"),
+                    item.available_evr,
+                    item.origin
+                ),
+                download_bytes: item.download_bytes,
+                disk_delta_bytes: item.install_bytes as i64,
+            }
+        })
+        .collect();
+
+    let spec = TxPreviewSpec {
+        title: format!("Live RPM System Upgrade ({} Package(s))", rpm_items.len()),
+        subtitle:
+            "Apply Fedora RPM updates online immediately via sudo dnf5 upgrade (reboot afterward if kernel/systemd/drivers changed)."
+                .to_string(),
+        action: TxActionKind::RpmUpgradeLive {
+            items: rpm_items.to_vec(),
+        },
+        items: diff_items,
+        total_download_bytes: total_dl,
+        net_disk_delta_bytes: total_inst,
+        supports_recommends_toggle: true,
+        initial_include_recommends: true,
+        primary_button_label: "Apply Live Upgrade".to_string(),
         destructive: false,
     };
     open_tx_dialog(ctx, spec);

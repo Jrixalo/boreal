@@ -499,9 +499,8 @@ impl FlatpakBackend {
             // For Fedora OCI deployments, `active/deploy` stores the remote OCI digest in `alt-id`
             // while `commit` is the locally imported OSTree commit. Skip if `alt-id` already matches.
             let deploy_path = r.metadata_path.with_file_name("deploy");
-            if let Some(deploy) = parse_deploy_gvariant(&deploy_path)
-                && deploy.alt_id.as_deref() == Some(remote_commit.as_str())
-            {
+            let alt_id = parse_deploy_gvariant(&deploy_path).and_then(|d| d.alt_id);
+            if remote_commit_matches_deployed(&remote_commit, &r.commit, alt_id.as_deref()) {
                 continue;
             }
 
@@ -1491,6 +1490,17 @@ impl CatalogBackend for FlatpakBackend {
     }
 
     async fn list_updates(&self) -> Result<Vec<UpdateItem>> {
+        let installed_refs = self.list_installed_refs(true).unwrap_or_default();
+        let mut deployed_map: HashMap<
+            (InstallScope, String, String),
+            (&InstalledFlatpakRef, Option<String>),
+        > = HashMap::with_capacity(installed_refs.len());
+        for r in &installed_refs {
+            let alt_id = parse_deploy_gvariant(&r.metadata_path.with_file_name("deploy"))
+                .and_then(|d| d.alt_id);
+            deployed_map.insert((r.scope, r.app_id.clone(), r.branch.clone()), (r, alt_id));
+        }
+
         let mut items = Vec::new();
         for scope in [InstallScope::System, InstallScope::User] {
             let out = tokio::process::Command::new("flatpak")
@@ -1498,7 +1508,7 @@ impl CatalogBackend for FlatpakBackend {
                     "remote-ls",
                     "--updates",
                     scope_cli_flag(scope),
-                    "--columns=application,branch,origin,version,download-size,installed-size,description",
+                    "--columns=application,branch,origin,version,commit,description",
                 ])
                 .output()
                 .await;
@@ -1508,32 +1518,77 @@ impl CatalogBackend for FlatpakBackend {
             }
             for line in String::from_utf8_lossy(&out.stdout).lines() {
                 let cols: Vec<&str> = line.split('\t').collect();
-                if cols.len() < 4 || cols[0].trim().is_empty() {
+                if cols.len() < 5 || cols[0].trim().is_empty() {
                     continue;
                 }
                 let app_id = cols[0].trim().to_string();
+                let branch = cols[1].trim().to_string();
                 let origin = cols[2].trim().to_string();
                 let ver = cols[3].trim().to_string();
+                let remote_commit = cols[4].trim();
+
+                // Lookup exact or fallback installed ref + OCI `alt-id` to suppress upstream
+                // `flatpak remote-ls --updates` false positives on Fedora OCI remotes.
+                let matched_deployed: Option<(&InstalledFlatpakRef, Option<String>)> = deployed_map
+                    .get(&(scope, app_id.clone(), branch.clone()))
+                    .cloned()
+                    .or_else(|| {
+                        installed_refs
+                            .iter()
+                            .find(|r| r.scope == scope && r.app_id == app_id)
+                            .map(|r| {
+                                let alt = parse_deploy_gvariant(
+                                    &r.metadata_path.with_file_name("deploy"),
+                                )
+                                .and_then(|d| d.alt_id);
+                                (r, alt)
+                            })
+                    });
+
+                if let Some((inst, ref alt_id)) = matched_deployed
+                    && remote_commit_matches_deployed(
+                        remote_commit,
+                        &inst.commit,
+                        alt_id.as_deref(),
+                    )
+                {
+                    continue;
+                }
+
+                let installed_evr = matched_deployed
+                    .as_ref()
+                    .map(|(inst, _)| inst.commit.chars().take(12).collect());
+                let install_bytes = matched_deployed
+                    .as_ref()
+                    .map(|(inst, _)| inst.install_bytes)
+                    .unwrap_or(0);
+                let arch = matched_deployed
+                    .as_ref()
+                    .map(|(inst, _)| inst.arch.clone())
+                    .unwrap_or_else(|| std::env::consts::ARCH.to_string());
+
                 items.push(UpdateItem {
                     canonical_id: app_id.clone(),
                     pkg_name: app_id,
-                    arch: std::env::consts::ARCH.to_string(),
+                    arch,
                     source_kind: SourceKind::Flatpak,
                     origin,
                     scope,
-                    installed_evr: None,
-                    available_evr: if ver.is_empty() {
-                        cols[1].trim().to_string()
-                    } else {
+                    installed_evr,
+                    available_evr: if !ver.is_empty() {
                         ver
+                    } else if !remote_commit.is_empty() {
+                        remote_commit.chars().take(12).collect()
+                    } else {
+                        branch
                     },
                     download_bytes: 0,
-                    install_bytes: 0,
+                    install_bytes,
                     is_security: false,
                     advisory_ids: Vec::new(),
                     requires_reboot_hint: false,
                     provides_shared_libs: false,
-                    summary: cols.get(6).copied().unwrap_or_default().trim().to_string(),
+                    summary: cols.get(5).copied().unwrap_or_default().trim().to_string(),
                 });
             }
         }
@@ -1550,6 +1605,30 @@ fn scope_cli_flag(scope: InstallScope) -> &'static str {
         InstallScope::System => "--system",
         InstallScope::User => "--user",
     }
+}
+
+/// True when a remote commit/digest (full 64-char hex or `flatpak remote-ls` 12-char prefix)
+/// matches either the locally deployed OSTree `commit` or Fedora OCI `alt-id` digest.
+pub fn remote_commit_matches_deployed(
+    remote_commit: &str,
+    local_commit: &str,
+    local_alt_id: Option<&str>,
+) -> bool {
+    let rc = remote_commit.trim().to_ascii_lowercase();
+    if rc.len() < 7 {
+        return false;
+    }
+    let lc = local_commit.trim().to_ascii_lowercase();
+    if !lc.is_empty() && (lc.starts_with(&rc) || rc.starts_with(&lc)) {
+        return true;
+    }
+    if let Some(alt_raw) = local_alt_id {
+        let alt = alt_raw.trim().to_ascii_lowercase();
+        if !alt.is_empty() && (alt.starts_with(&rc) || rc.starts_with(&alt)) {
+            return true;
+        }
+    }
+    false
 }
 
 async fn run_flatpak(args: &[&str]) -> Result<String> {
@@ -3259,5 +3338,29 @@ mod tests {
         assert_eq!(updates.len(), 1);
         assert_eq!(updates[0].pkg_name, "org.example.One");
         assert_eq!(updates[0].available_evr, &new_hex[..12]);
+    }
+
+    #[test]
+    fn oci_alt_id_prefix_suppresses_false_positive_remote_ls_updates() {
+        // Real Fedora 45 OCI scenario: `flatpak remote-ls --updates` outputs 12-char OCI digest
+        // (`31d2a2a4b5c1`) which differs from local OSTree `commit` (`bd1e73102a06...`) but matches
+        // deployed `alt-id` (`31d2a2a4b5c1f5d6...`).
+        assert!(remote_commit_matches_deployed(
+            "31d2a2a4b5c1",
+            "bd1e73102a06bfbeca637cff97d5bc18d273313fde5f0843ca2b0d9d4ef4bfa1",
+            Some("31d2a2a4b5c1f5d6f513033d76ac6ccdf66067969c2a26035c1b8bfc04591afa"),
+        ));
+        // Direct OSTree commit prefix match
+        assert!(remote_commit_matches_deployed(
+            "4e2136d05cd5",
+            "4e2136d05cd56307e652e5ed7ec3befd0789c81e20cd1a4ecfc8ebdd75cbf3e6",
+            None,
+        ));
+        // Genuine update (neither commit nor alt-id matches)
+        assert!(!remote_commit_matches_deployed(
+            "999988887777",
+            "bd1e73102a06bfbeca637cff97d5bc18d273313fde5f0843ca2b0d9d4ef4bfa1",
+            Some("31d2a2a4b5c1f5d6f513033d76ac6ccdf66067969c2a26035c1b8bfc04591afa"),
+        ));
     }
 }

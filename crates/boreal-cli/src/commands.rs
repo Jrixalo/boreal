@@ -1080,8 +1080,116 @@ async fn cmd_install(
     }
 }
 
-/// Execute an RPM transaction via `Dnf5Backend::with_session` (`Goal.resolve` + `Goal.do_transaction`).
+/// Run `dnf5 <args...>` as root in CLI mode: directly when UID == 0, or via `sudo` inheriting
+/// the user's terminal (`sudo -A` automatically when stdin is not a TTY and `SUDO_ASKPASS` is set).
+pub(crate) async fn run_sudo_dnf5_cli(args: &[String]) -> Result<()> {
+    let is_root = std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find_map(|l| l.strip_prefix("Uid:"))
+                .and_then(|r| r.split_whitespace().nth(1))
+                .and_then(|u| u.parse::<u32>().ok())
+        })
+        == Some(0);
+
+    let status = if is_root {
+        tokio::process::Command::new("dnf5")
+            .args(args)
+            .status()
+            .await
+            .context("failed to execute dnf5")?
+    } else {
+        use std::io::IsTerminal as _;
+        let mut cmd = tokio::process::Command::new("sudo");
+        if !std::io::stdin().is_terminal() && std::env::var_os("SUDO_ASKPASS").is_some() {
+            cmd.arg("-A");
+        }
+        cmd.arg("--").arg("dnf5").args(args);
+        cmd.status().await.context("failed to execute sudo dnf5")?
+    };
+
+    if !status.success() {
+        bail!("sudo dnf5 exited with status {status}");
+    }
+    Ok(())
+}
+
+/// Build CLI `dnf5` arguments equivalent to a [`TxRequest`] for `sudo` fallback execution.
+fn build_dnf5_cli_args_for_req(req: &TxRequest) -> Result<Vec<String>> {
+    let mut args = Vec::new();
+    match req.operation {
+        TxOperation::Install => {
+            args.push("install".to_string());
+            args.push("-y".to_string());
+            if req.allow_erasing {
+                args.push("--allowerasing".to_string());
+            }
+            if let Some(weak) = req.install_weak_deps {
+                args.push(format!(
+                    "--setopt=install_weak_deps={}",
+                    if weak { "True" } else { "False" }
+                ));
+            }
+            args.push("--".to_string());
+            args.extend(req.targets.clone());
+        }
+        TxOperation::Remove => {
+            args.push("remove".to_string());
+            args.push("-y".to_string());
+            args.push("--".to_string());
+            args.extend(req.targets.clone());
+        }
+        TxOperation::Upgrade if !req.offline => {
+            args.push("upgrade".to_string());
+            args.push("-y".to_string());
+            if let Some(weak) = req.install_weak_deps {
+                args.push(format!(
+                    "--setopt=install_weak_deps={}",
+                    if weak { "True" } else { "False" }
+                ));
+            }
+            if !req.targets.is_empty() {
+                args.push("--".to_string());
+                args.extend(req.targets.clone());
+            }
+        }
+        TxOperation::OfflineUpgrade | TxOperation::Upgrade => {
+            args.push("offline-upgrade".to_string());
+            args.push("download".to_string());
+            args.push("-y".to_string());
+            if let Some(weak) = req.install_weak_deps {
+                args.push(format!(
+                    "--setopt=install_weak_deps={}",
+                    if weak { "True" } else { "False" }
+                ));
+            }
+        }
+        other => bail!("unsupported dnf5 CLI fallback operation: {other:?}"),
+    }
+    Ok(args)
+}
+
+/// Execute an RPM transaction via `Dnf5Backend::with_session` (`Goal.resolve` + `Goal.do_transaction`),
+/// automatically falling back to `sudo dnf5` whenever Polkit requires administrator elevation
+/// (e.g. removals, offline upgrades, local RPM sideloads, or desktop sessions without a Polkit agent).
 pub(crate) async fn execute_dnf5_transaction(dnf: &Dnf5Backend, req: &TxRequest) -> Result<()> {
+    // Removals, offline-upgrades, and local `.rpm` files require `auth_admin_keep` on Fedora 45,
+    // which fails over D-Bus without a graphical Polkit agent; invoke `sudo dnf5` directly when
+    // running interactively or fall back automatically on any D-Bus authorization error.
+    let needs_admin = matches!(
+        req.operation,
+        TxOperation::Remove | TxOperation::OfflineUpgrade
+    ) || req.offline
+        || req
+            .targets
+            .iter()
+            .any(|t| t.ends_with(".rpm") || Path::new(t).is_file());
+    if needs_admin {
+        let cli_args = build_dnf5_cli_args_for_req(req)?;
+        return run_sudo_dnf5_cli(&cli_args).await;
+    }
+
     let mut session_opts = OpenSessionOptions::default();
     if let Some(weak) = req.install_weak_deps {
         session_opts.config.insert(
@@ -1090,87 +1198,107 @@ pub(crate) async fn execute_dnf5_transaction(dnf: &Dnf5Backend, req: &TxRequest)
         );
     }
     let req_clone = req.clone();
-    dnf.with_session(session_opts, |session| async move {
-        let key_guard = Dnf5Backend::spawn_key_import_handler(
-            &session,
-            Duration::from_secs(15),
-            |_key| async move { Ok(false) },
-        )
-        .await?;
+    let dbus_res = dnf
+        .with_session(session_opts, |session| async move {
+            let key_guard = Dnf5Backend::spawn_key_import_handler(
+                &session,
+                Duration::from_secs(15),
+                |_key| async move { Ok(false) },
+            )
+            .await?;
 
-        let rpm_proxy = zbus::Proxy::new(
-            session.connection(),
-            DNF5_BUS_NAME,
-            session.path().as_ref(),
-            DNF5_IFACE_RPM,
-        )
-        .await?;
-        let goal_proxy = zbus::Proxy::new(
-            session.connection(),
-            DNF5_BUS_NAME,
-            session.path().as_ref(),
-            DNF5_IFACE_GOAL,
-        )
-        .await?;
+            let rpm_proxy = zbus::Proxy::new(
+                session.connection(),
+                DNF5_BUS_NAME,
+                session.path().as_ref(),
+                DNF5_IFACE_RPM,
+            )
+            .await?;
+            let goal_proxy = zbus::Proxy::new(
+                session.connection(),
+                DNF5_BUS_NAME,
+                session.path().as_ref(),
+                DNF5_IFACE_GOAL,
+            )
+            .await?;
 
-        let mut opts: HashMap<&str, Value<'_>> = HashMap::new();
-        opts.insert("interactive", Value::from(true));
-        match req_clone.operation {
-            TxOperation::Install => {
-                rpm_proxy
-                    .call::<_, _, ()>("install", &(req_clone.targets.clone(), opts))
-                    .await?;
+            let mut opts: HashMap<&str, Value<'_>> = HashMap::new();
+            opts.insert("interactive", Value::from(true));
+            match req_clone.operation {
+                TxOperation::Install => {
+                    rpm_proxy
+                        .call::<_, _, ()>("install", &(req_clone.targets.clone(), opts))
+                        .await?;
+                }
+                TxOperation::Remove => {
+                    rpm_proxy
+                        .call::<_, _, ()>("remove", &(req_clone.targets.clone(), opts))
+                        .await?;
+                }
+                TxOperation::Upgrade | TxOperation::OfflineUpgrade => {
+                    rpm_proxy
+                        .call::<_, _, ()>("upgrade", &(req_clone.targets.clone(), opts))
+                        .await?;
+                }
+                other => {
+                    key_guard.abort();
+                    bail!("unsupported direct dnf5 operation: {:?}", other);
+                }
             }
-            TxOperation::Remove => {
-                rpm_proxy
-                    .call::<_, _, ()>("remove", &(req_clone.targets.clone(), opts))
-                    .await?;
-            }
-            TxOperation::Upgrade | TxOperation::OfflineUpgrade => {
-                rpm_proxy
-                    .call::<_, _, ()>("upgrade", &(req_clone.targets.clone(), opts))
-                    .await?;
-            }
-            other => {
+
+            let mut resolve_opts: HashMap<&str, Value<'_>> = HashMap::new();
+            resolve_opts.insert("allow_erasing", Value::from(req_clone.allow_erasing));
+            resolve_opts.insert("interactive", Value::from(true));
+            type GoalItem = (
+                String,
+                String,
+                String,
+                HashMap<String, OwnedValue>,
+                HashMap<String, OwnedValue>,
+            );
+            let (_items, code): (Vec<GoalItem>, u32) =
+                goal_proxy.call("resolve", &(resolve_opts,)).await?;
+            if code == 2 {
+                let probs: Vec<String> = goal_proxy
+                    .call("get_transaction_problems_string", &())
+                    .await
+                    .unwrap_or_default();
                 key_guard.abort();
-                bail!("unsupported direct dnf5 operation: {:?}", other);
+                bail!("dnf5 Goal.resolve failed: {}", probs.join("; "));
+            }
+
+            let mut tx_opts: HashMap<&str, Value<'_>> = HashMap::new();
+            tx_opts.insert("interactive", Value::from(true));
+            tx_opts.insert("offline", Value::from(req_clone.offline));
+            tx_opts.insert("downloadonly", Value::from(req_clone.download_only));
+            tx_opts.insert("comment", Value::from("boreal cli transaction"));
+            let res = goal_proxy
+                .call::<_, _, ()>("do_transaction", &(tx_opts,))
+                .await;
+            key_guard.abort();
+            res.context("org.rpm.dnf.v0.Goal.do_transaction failed")?;
+            Ok(())
+        })
+        .await;
+
+    match dbus_res {
+        Ok(()) => Ok(()),
+        Err(err) => {
+            let msg = format!("{err:#}").to_ascii_lowercase();
+            if msg.contains("not authorized")
+                || msg.contains("authorization")
+                || msg.contains("policykit")
+                || msg.contains("polkit")
+                || msg.contains("accessdenied")
+                || msg.contains("interactive authentication")
+            {
+                let cli_args = build_dnf5_cli_args_for_req(req)?;
+                run_sudo_dnf5_cli(&cli_args).await
+            } else {
+                Err(err)
             }
         }
-
-        let mut resolve_opts: HashMap<&str, Value<'_>> = HashMap::new();
-        resolve_opts.insert("allow_erasing", Value::from(req_clone.allow_erasing));
-        resolve_opts.insert("interactive", Value::from(true));
-        type GoalItem = (
-            String,
-            String,
-            String,
-            HashMap<String, OwnedValue>,
-            HashMap<String, OwnedValue>,
-        );
-        let (_items, code): (Vec<GoalItem>, u32) =
-            goal_proxy.call("resolve", &(resolve_opts,)).await?;
-        if code == 2 {
-            let probs: Vec<String> = goal_proxy
-                .call("get_transaction_problems_string", &())
-                .await
-                .unwrap_or_default();
-            key_guard.abort();
-            bail!("dnf5 Goal.resolve failed: {}", probs.join("; "));
-        }
-
-        let mut tx_opts: HashMap<&str, Value<'_>> = HashMap::new();
-        tx_opts.insert("interactive", Value::from(true));
-        tx_opts.insert("offline", Value::from(req_clone.offline));
-        tx_opts.insert("downloadonly", Value::from(req_clone.download_only));
-        tx_opts.insert("comment", Value::from("boreal cli transaction"));
-        let res = goal_proxy
-            .call::<_, _, ()>("do_transaction", &(tx_opts,))
-            .await;
-        key_guard.abort();
-        res.context("org.rpm.dnf.v0.Goal.do_transaction failed")?;
-        Ok(())
-    })
-    .await
+    }
 }
 
 fn print_resolved_plan(plan: &ResolvedPlan, palette: &Palette) {
@@ -3372,19 +3500,11 @@ async fn cmd_undo(cli: &Cli, palette: &Palette, args: &UndoArgs) -> Result<Borea
     }
 
     if !cli.dry_run && cli.yes {
-        let mut cmd = tokio::process::Command::new("dnf5");
-        cmd.arg("history").arg("undo").arg("-y");
-        for flag in &plan.recommended_flags {
-            cmd.arg(flag);
-        }
-        cmd.arg("--").arg(plan.history_id.to_string());
-        let out = cmd.output().await?;
-        if !out.status.success() {
-            bail!(
-                "dnf5 history undo failed: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            );
-        }
+        let mut dnf_args = vec!["history".to_string(), "undo".to_string(), "-y".to_string()];
+        dnf_args.extend(plan.recommended_flags.clone());
+        dnf_args.push("--".to_string());
+        dnf_args.push(plan.history_id.to_string());
+        run_sudo_dnf5_cli(&dnf_args).await?;
         println!(
             "{} Undid DNF5 transaction #{}",
             palette.bold_green("OK:"),

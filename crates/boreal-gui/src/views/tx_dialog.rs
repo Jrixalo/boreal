@@ -14,6 +14,7 @@
 //! and one-click Fix-It error recovery with live `on_retry` / `on_gpg_decision` callbacks.
 
 use crate::state::{AppContext, format_bytes};
+use crate::sudo_askpass::{SudoCmdOutcome, SudoPromptHandle};
 use crate::views::fixit::{FixItCallbacks, classify_error_to_fixit, open_fixit_dialog};
 use crate::views::widgets::{
     build_pill, jx_alert, jx_section_overline, plain_action_row, plain_pref_group,
@@ -131,6 +132,9 @@ pub enum TxActionKind {
     Lane2Updates {
         plan: TwoLanePlan,
     },
+    RpmUpgradeLive {
+        items: Vec<UpdateItem>,
+    },
     BlueprintApply {
         blueprint_name: String,
         file_hint: Option<String>,
@@ -175,7 +179,9 @@ impl TxPreviewSpec {
         self.supports_recommends_toggle
             && matches!(
                 self.action,
-                TxActionKind::RpmInstall { .. } | TxActionKind::Lane2Updates { .. }
+                TxActionKind::RpmInstall { .. }
+                    | TxActionKind::Lane2Updates { .. }
+                    | TxActionKind::RpmUpgradeLive { .. }
             )
     }
 
@@ -364,6 +370,13 @@ impl TxPreviewSpec {
                         .to_string()
                 }
             }
+            TxActionKind::RpmUpgradeLive { .. } => {
+                if include_recommends {
+                    "sudo dnf5 upgrade -y --setopt=install_weak_deps=True".to_string()
+                } else {
+                    "sudo dnf5 upgrade -y --setopt=install_weak_deps=False".to_string()
+                }
+            }
             TxActionKind::BlueprintApply { file_hint, .. } => {
                 let path = file_hint.as_deref().unwrap_or("workstation.yaml");
                 format!("boreal blueprint apply {}", shell_quote(path))
@@ -462,6 +475,16 @@ impl TxPreviewSpec {
                     "offline_upgrade",
                     InstallScope::System,
                     UpdateLane::Lane2OfflineReboot,
+                    serde_json::to_string(&ids).unwrap_or_else(|_| "[]".into()),
+                )
+            }
+            TxActionKind::RpmUpgradeLive { items } => {
+                let ids: Vec<&str> = items.iter().map(|i| i.pkg_name.as_str()).collect();
+                (
+                    "dnf5",
+                    "live_upgrade",
+                    InstallScope::System,
+                    UpdateLane::Lane1Live,
                     serde_json::to_string(&ids).unwrap_or_else(|_| "[]".into()),
                 )
             }
@@ -956,6 +979,11 @@ fn open_tx_dialog_internal(ctx: &Rc<AppContext>, spec: TxPreviewSpec, auto_execu
                     req.install_weak_deps = Some(val);
                     Some(req)
                 }
+                TxActionKind::RpmUpgradeLive { .. } => {
+                    let mut req = TxRequest::upgrade_all(false);
+                    req.install_weak_deps = Some(val);
+                    Some(req)
+                }
                 _ => None,
             };
 
@@ -1141,6 +1169,7 @@ fn open_tx_dialog_internal(ctx: &Rc<AppContext>, spec: TxPreviewSpec, auto_execu
 
             let action_bg = snap.action.clone();
             let paths_bg = ctx_e.paths.clone();
+            let sudo_bg = ctx_e.sudo();
             let line_tx_bg = line_tx.clone();
             let backend_bg = backend_name.to_string();
             let op_bg = op_name.to_string();
@@ -1150,9 +1179,15 @@ fn open_tx_dialog_internal(ctx: &Rc<AppContext>, spec: TxPreviewSpec, auto_execu
                 // Record transaction lifecycle directly in local StateDb (never double-enqueue to boreald!).
                 let local_tx_id =
                     record_local_tx_start(&paths_bg, &backend_bg, &op_bg, scope, lane, &targets_bg);
-                let outcome =
-                    execute_tx_action(action_bg, weak_deps, ack_downgrade, line_tx_bg, cancel_rx)
-                        .await;
+                let outcome = execute_tx_action(
+                    action_bg,
+                    sudo_bg,
+                    weak_deps,
+                    ack_downgrade,
+                    line_tx_bg,
+                    cancel_rx,
+                )
+                .await;
                 if let Some(ref tx_id) = local_tx_id {
                     record_local_tx_finish(&paths_bg, tx_id, &outcome);
                 }
@@ -1513,6 +1548,7 @@ async fn wait_for_cancel(cancel_rx: &mut watch::Receiver<bool>) {
 
 async fn execute_tx_action(
     action: TxActionKind,
+    sudo: SudoPromptHandle,
     include_recommends: bool,
     acknowledge_downgrade_risk: bool,
     log_tx: mpsc::UnboundedSender<String>,
@@ -1530,26 +1566,27 @@ async fn execute_tx_action(
             scope,
         } => {
             let scope_flag = scope_cli_flag(scope);
-            match run_streaming_command(
-                "flatpak",
-                &[
-                    "install",
-                    scope_flag,
-                    "-y",
-                    "--noninteractive",
-                    &origin,
-                    &target,
-                ],
-                &log_tx,
-                &mut cancel_rx,
-            )
-            .await
+            match sudo
+                .run_flatpak_streaming(
+                    scope,
+                    &[
+                        "install",
+                        scope_flag,
+                        "-y",
+                        "--noninteractive",
+                        &origin,
+                        &target,
+                    ],
+                    &log_tx,
+                    &mut cancel_rx,
+                )
+                .await
             {
-                CmdOutcome::Ok => {
+                SudoCmdOutcome::Ok => {
                     TxExecOutcome::Succeeded(format!("Installed {display_name} ({origin})"))
                 }
-                CmdOutcome::Canceled => TxExecOutcome::Canceled,
-                CmdOutcome::Err(e) => TxExecOutcome::Failed(e),
+                SudoCmdOutcome::Canceled => TxExecOutcome::Canceled,
+                SudoCmdOutcome::Err(e) => TxExecOutcome::Failed(e),
             }
         }
         TxActionKind::FlatpakInstallFile {
@@ -1561,26 +1598,27 @@ async fn execute_tx_action(
             let scope_flag = scope_cli_flag(scope);
             let mode_flag = if is_bundle { "--bundle" } else { "--from" };
             let path_str = path.to_string_lossy().to_string();
-            match run_streaming_command(
-                "flatpak",
-                &[
-                    "install",
-                    scope_flag,
-                    "-y",
-                    "--noninteractive",
-                    mode_flag,
-                    &path_str,
-                ],
-                &log_tx,
-                &mut cancel_rx,
-            )
-            .await
+            match sudo
+                .run_flatpak_streaming(
+                    scope,
+                    &[
+                        "install",
+                        scope_flag,
+                        "-y",
+                        "--noninteractive",
+                        mode_flag,
+                        &path_str,
+                    ],
+                    &log_tx,
+                    &mut cancel_rx,
+                )
+                .await
             {
-                CmdOutcome::Ok => {
+                SudoCmdOutcome::Ok => {
                     TxExecOutcome::Succeeded(format!("Installed {display_name} via Flatpak"))
                 }
-                CmdOutcome::Canceled => TxExecOutcome::Canceled,
-                CmdOutcome::Err(e) => TxExecOutcome::Failed(e),
+                SudoCmdOutcome::Canceled => TxExecOutcome::Canceled,
+                SudoCmdOutcome::Err(e) => TxExecOutcome::Failed(e),
             }
         }
         TxActionKind::FlatpakAddRemote {
@@ -1591,26 +1629,27 @@ async fn execute_tx_action(
         } => {
             let scope_flag = scope_cli_flag(scope);
             let path_str = path.to_string_lossy().to_string();
-            match run_streaming_command(
-                "flatpak",
-                &[
-                    "remote-add",
-                    scope_flag,
-                    "--if-not-exists",
-                    "--from",
-                    &remote_name,
-                    &path_str,
-                ],
-                &log_tx,
-                &mut cancel_rx,
-            )
-            .await
+            match sudo
+                .run_flatpak_streaming(
+                    scope,
+                    &[
+                        "remote-add",
+                        scope_flag,
+                        "--if-not-exists",
+                        "--from",
+                        &remote_name,
+                        &path_str,
+                    ],
+                    &log_tx,
+                    &mut cancel_rx,
+                )
+                .await
             {
-                CmdOutcome::Ok => TxExecOutcome::Succeeded(format!(
+                SudoCmdOutcome::Ok => TxExecOutcome::Succeeded(format!(
                     "Added Flatpak remote `{remote_name}` ({display_name})"
                 )),
-                CmdOutcome::Canceled => TxExecOutcome::Canceled,
-                CmdOutcome::Err(e) => TxExecOutcome::Failed(e),
+                SudoCmdOutcome::Canceled => TxExecOutcome::Canceled,
+                SudoCmdOutcome::Err(e) => TxExecOutcome::Failed(e),
             }
         }
         TxActionKind::FlatpakRemove {
@@ -1652,10 +1691,13 @@ async fn execute_tx_action(
                 args.push("--delete-data");
             }
             args.push(&app_id);
-            match run_streaming_command("flatpak", &args, &log_tx, &mut cancel_rx).await {
-                CmdOutcome::Ok => TxExecOutcome::Succeeded(format!("Removed {display_name}")),
-                CmdOutcome::Canceled => TxExecOutcome::Canceled,
-                CmdOutcome::Err(e) => TxExecOutcome::Failed(e),
+            match sudo
+                .run_flatpak_streaming(scope, &args, &log_tx, &mut cancel_rx)
+                .await
+            {
+                SudoCmdOutcome::Ok => TxExecOutcome::Succeeded(format!("Removed {display_name}")),
+                SudoCmdOutcome::Canceled => TxExecOutcome::Canceled,
+                SudoCmdOutcome::Err(e) => TxExecOutcome::Failed(e),
             }
         }
         TxActionKind::FlatpakMigrate { plan, dry_run } => {
@@ -1727,7 +1769,7 @@ async fn execute_tx_action(
                 Err(fail) => {
                     if is_local_rpm && fail.problems.is_empty() {
                         let _ = log_tx.send(format!(
-                            "Note: dnf5daemon could not pre-inspect local RPM ({}); continuing via pkexec dnf5…",
+                            "Note: dnf5daemon could not pre-inspect local RPM ({}); continuing via sudo dnf5…",
                             fail.summary
                         ));
                     } else {
@@ -1741,7 +1783,6 @@ async fn execute_tx_action(
             }
 
             let mut args: Vec<String> = vec![
-                "dnf5".to_string(),
                 "install".to_string(),
                 "-y".to_string(),
                 format!(
@@ -1755,29 +1796,31 @@ async fn execute_tx_action(
             args.push("--".to_string());
             args.extend(targets.clone());
             let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
-            match run_streaming_command("pkexec", &arg_refs, &log_tx, &mut cancel_rx).await {
-                CmdOutcome::Ok => {
+            match sudo
+                .run_streaming("dnf5", &arg_refs, &log_tx, &mut cancel_rx)
+                .await
+            {
+                SudoCmdOutcome::Ok => {
                     TxExecOutcome::Succeeded(format!("Installed RPM(s): {}", targets.join(", ")))
                 }
-                CmdOutcome::Canceled => TxExecOutcome::Canceled,
-                CmdOutcome::Err(e) => TxExecOutcome::Failed(e),
+                SudoCmdOutcome::Canceled => TxExecOutcome::Canceled,
+                SudoCmdOutcome::Err(e) => TxExecOutcome::Failed(e),
             }
         }
         TxActionKind::RpmRemove { targets } => {
-            let mut args: Vec<String> = vec![
-                "dnf5".to_string(),
-                "remove".to_string(),
-                "-y".to_string(),
-                "--".to_string(),
-            ];
+            let mut args: Vec<String> =
+                vec!["remove".to_string(), "-y".to_string(), "--".to_string()];
             args.extend(targets.clone());
             let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
-            match run_streaming_command("pkexec", &arg_refs, &log_tx, &mut cancel_rx).await {
-                CmdOutcome::Ok => {
+            match sudo
+                .run_streaming("dnf5", &arg_refs, &log_tx, &mut cancel_rx)
+                .await
+            {
+                SudoCmdOutcome::Ok => {
                     TxExecOutcome::Succeeded(format!("Removed RPM(s): {}", targets.join(", ")))
                 }
-                CmdOutcome::Canceled => TxExecOutcome::Canceled,
-                CmdOutcome::Err(e) => TxExecOutcome::Failed(e),
+                SudoCmdOutcome::Canceled => TxExecOutcome::Canceled,
+                SudoCmdOutcome::Err(e) => TxExecOutcome::Failed(e),
             }
         }
         TxActionKind::RpmUndo {
@@ -1791,17 +1834,20 @@ async fn execute_tx_action(
                 );
             }
             let id_str = history_id.to_string();
-            let mut args: Vec<&str> = vec!["dnf5", "history", "undo", "-y"];
+            let mut args: Vec<&str> = vec!["history", "undo", "-y"];
             if allow_erasing {
                 args.push("--allowerasing");
             }
             args.push(&id_str);
-            match run_streaming_command("pkexec", &args, &log_tx, &mut cancel_rx).await {
-                CmdOutcome::Ok => TxExecOutcome::Succeeded(format!(
+            match sudo
+                .run_streaming("dnf5", &args, &log_tx, &mut cancel_rx)
+                .await
+            {
+                SudoCmdOutcome::Ok => TxExecOutcome::Succeeded(format!(
                     "Reverted DNF5 history transaction #{history_id}"
                 )),
-                CmdOutcome::Canceled => TxExecOutcome::Canceled,
-                CmdOutcome::Err(e) => TxExecOutcome::Failed(e),
+                SudoCmdOutcome::Canceled => TxExecOutcome::Canceled,
+                SudoCmdOutcome::Err(e) => TxExecOutcome::Failed(e),
             }
         }
         TxActionKind::HomebrewInstall {
@@ -1842,8 +1888,26 @@ async fn execute_tx_action(
                 .collect();
             let rpm_pkgs: Vec<String> = items
                 .iter()
-                .filter(|i| i.source_kind == SourceKind::Rpm && !i.pkg_name.is_empty())
+                .filter(|i| {
+                    i.source_kind == SourceKind::Rpm
+                        && !i.origin.eq_ignore_ascii_case("fwupd")
+                        && !i.canonical_id.starts_with("fwupd:")
+                        && !i.pkg_name.is_empty()
+                })
                 .map(|i| i.pkg_name.clone())
+                .collect();
+            let fwupd_devs: Vec<String> = items
+                .iter()
+                .filter(|i| {
+                    i.origin.eq_ignore_ascii_case("fwupd") || i.canonical_id.starts_with("fwupd:")
+                })
+                .map(|i| {
+                    i.canonical_id
+                        .strip_prefix("fwupd:")
+                        .unwrap_or(&i.pkg_name)
+                        .to_string()
+                })
+                .filter(|s| !s.is_empty())
                 .collect();
 
             let mut updated = 0usize;
@@ -1853,10 +1917,13 @@ async fn execute_tx_action(
                 for id in &fp_sys {
                     args.push(id.as_str());
                 }
-                match run_streaming_command("flatpak", &args, &log_tx, &mut cancel_rx).await {
-                    CmdOutcome::Ok => updated += fp_sys.len(),
-                    CmdOutcome::Canceled => return TxExecOutcome::Canceled,
-                    CmdOutcome::Err(e) => return TxExecOutcome::Failed(e),
+                match sudo
+                    .run_flatpak_streaming(InstallScope::System, &args, &log_tx, &mut cancel_rx)
+                    .await
+                {
+                    SudoCmdOutcome::Ok => updated += fp_sys.len(),
+                    SudoCmdOutcome::Canceled => return TxExecOutcome::Canceled,
+                    SudoCmdOutcome::Err(e) => return TxExecOutcome::Failed(e),
                 }
             }
             if !fp_user.is_empty() {
@@ -1864,10 +1931,13 @@ async fn execute_tx_action(
                 for id in &fp_user {
                     args.push(id.as_str());
                 }
-                match run_streaming_command("flatpak", &args, &log_tx, &mut cancel_rx).await {
-                    CmdOutcome::Ok => updated += fp_user.len(),
-                    CmdOutcome::Canceled => return TxExecOutcome::Canceled,
-                    CmdOutcome::Err(e) => return TxExecOutcome::Failed(e),
+                match sudo
+                    .run_flatpak_streaming(InstallScope::User, &args, &log_tx, &mut cancel_rx)
+                    .await
+                {
+                    SudoCmdOutcome::Ok => updated += fp_user.len(),
+                    SudoCmdOutcome::Canceled => return TxExecOutcome::Canceled,
+                    SudoCmdOutcome::Err(e) => return TxExecOutcome::Failed(e),
                 }
             }
             if !brew_pkgs.is_empty() {
@@ -1885,83 +1955,179 @@ async fn execute_tx_action(
                 }
             }
             if !rpm_pkgs.is_empty() {
-                let mut args: Vec<&str> = vec!["dnf5", "upgrade", "-y", "--"];
+                let mut args: Vec<&str> = vec!["upgrade", "-y", "--"];
                 for p in &rpm_pkgs {
                     args.push(p.as_str());
                 }
-                match run_streaming_command("pkexec", &args, &log_tx, &mut cancel_rx).await {
-                    CmdOutcome::Ok => updated += rpm_pkgs.len(),
-                    CmdOutcome::Canceled => return TxExecOutcome::Canceled,
-                    CmdOutcome::Err(e) => return TxExecOutcome::Failed(e),
+                match sudo
+                    .run_streaming("dnf5", &args, &log_tx, &mut cancel_rx)
+                    .await
+                {
+                    SudoCmdOutcome::Ok => updated += rpm_pkgs.len(),
+                    SudoCmdOutcome::Canceled => return TxExecOutcome::Canceled,
+                    SudoCmdOutcome::Err(e) => return TxExecOutcome::Failed(e),
+                }
+            }
+            for dev_id in &fwupd_devs {
+                match sudo
+                    .run_streaming(
+                        "fwupdmgr",
+                        &["update", "-y", dev_id.as_str()],
+                        &log_tx,
+                        &mut cancel_rx,
+                    )
+                    .await
+                {
+                    SudoCmdOutcome::Ok => updated += 1,
+                    SudoCmdOutcome::Canceled => return TxExecOutcome::Canceled,
+                    SudoCmdOutcome::Err(e) => return TxExecOutcome::Failed(e),
                 }
             }
 
             if updated == 0 {
                 let _ = log_tx.send(
-                    "Selected Lane 1 items did not map to Flatpak/Homebrew/RPM targets."
+                    "Selected Lane 1 items did not map to Flatpak/Homebrew/RPM/fwupd targets."
                         .to_string(),
                 );
             }
             TxExecOutcome::Succeeded(format!("Updated {updated} selected Lane 1 item(s)"))
         }
         TxActionKind::Lane2Updates { plan } => {
-            let _ = log_tx.send(format!(
-                "Checking Lane 2 offline plan ({} item(s), install_weak_deps={include_recommends})…",
-                plan.lane2_offline_reboot.len()
-            ));
-            let mut req = TxRequest::upgrade_all(true);
-            req.operation = TxOperation::OfflineUpgrade;
-            req.install_weak_deps = Some(include_recommends);
-            let dnf = Dnf5Backend::new();
-            let plan_res = tokio::select! {
-                r = dnf.plan_goal(&req) => r,
-                _ = wait_for_cancel(&mut cancel_rx) => return TxExecOutcome::Canceled,
-            };
-            match plan_res {
-                Ok(resolved) => {
-                    let _ = log_tx.send(format!(
-                        "Verified {} offline RPM delta(s) · download {}",
-                        resolved.deltas.len(),
-                        format_bytes(resolved.total_download_bytes)
-                    ));
-                }
-                Err(fail) => {
-                    for p in &fail.problems {
-                        let _ = log_tx.send(format!("  - {p}"));
+            let has_rpms = plan.lane2_offline_reboot.iter().any(|i| {
+                i.source_kind == SourceKind::Rpm
+                    && !i.origin.eq_ignore_ascii_case("fwupd")
+                    && !i.canonical_id.starts_with("fwupd:")
+            });
+            let has_fwupd = plan.lane2_offline_reboot.iter().any(|i| {
+                i.origin.eq_ignore_ascii_case("fwupd") || i.canonical_id.starts_with("fwupd:")
+            });
+            let has_bootc = plan
+                .lane2_offline_reboot
+                .iter()
+                .any(|i| i.source_kind == SourceKind::Bootc);
+            let has_ostree = plan
+                .lane2_offline_reboot
+                .iter()
+                .any(|i| i.source_kind == SourceKind::RpmOstree);
+
+            if has_rpms {
+                let _ = log_tx.send(format!(
+                    "Checking Lane 2 offline RPM plan (install_weak_deps={include_recommends})…"
+                ));
+                let mut req = TxRequest::upgrade_all(true);
+                req.operation = TxOperation::OfflineUpgrade;
+                req.install_weak_deps = Some(include_recommends);
+                let dnf = Dnf5Backend::new();
+                let plan_res = tokio::select! {
+                    r = dnf.plan_goal(&req) => r,
+                    _ = wait_for_cancel(&mut cancel_rx) => return TxExecOutcome::Canceled,
+                };
+                match plan_res {
+                    Ok(resolved) => {
+                        let _ = log_tx.send(format!(
+                            "Verified {} offline RPM delta(s) · download {}",
+                            resolved.deltas.len(),
+                            format_bytes(resolved.total_download_bytes)
+                        ));
                     }
-                    return TxExecOutcome::Failed(fail.summary);
+                    Err(fail) => {
+                        for p in &fail.problems {
+                            let _ = log_tx.send(format!("  - {p}"));
+                        }
+                        return TxExecOutcome::Failed(fail.summary);
+                    }
+                }
+                let weak_opt = format!(
+                    "--setopt=install_weak_deps={}",
+                    if include_recommends { "True" } else { "False" }
+                );
+                match sudo
+                    .run_streaming(
+                        "dnf5",
+                        &["offline-upgrade", "download", "-y", &weak_opt],
+                        &log_tx,
+                        &mut cancel_rx,
+                    )
+                    .await
+                {
+                    SudoCmdOutcome::Ok => {}
+                    SudoCmdOutcome::Canceled => return TxExecOutcome::Canceled,
+                    SudoCmdOutcome::Err(e) => return TxExecOutcome::Failed(e),
                 }
             }
+
+            if has_bootc {
+                match sudo
+                    .run_streaming("bootc", &["upgrade"], &log_tx, &mut cancel_rx)
+                    .await
+                {
+                    SudoCmdOutcome::Ok => {}
+                    SudoCmdOutcome::Canceled => return TxExecOutcome::Canceled,
+                    SudoCmdOutcome::Err(e) => return TxExecOutcome::Failed(e),
+                }
+            } else if has_ostree {
+                match sudo
+                    .run_streaming("rpm-ostree", &["upgrade"], &log_tx, &mut cancel_rx)
+                    .await
+                {
+                    SudoCmdOutcome::Ok => {}
+                    SudoCmdOutcome::Canceled => return TxExecOutcome::Canceled,
+                    SudoCmdOutcome::Err(e) => return TxExecOutcome::Failed(e),
+                }
+            }
+
+            if has_fwupd {
+                match sudo
+                    .run_streaming("fwupdmgr", &["update", "-y"], &log_tx, &mut cancel_rx)
+                    .await
+                {
+                    SudoCmdOutcome::Ok => {}
+                    SudoCmdOutcome::Canceled => return TxExecOutcome::Canceled,
+                    SudoCmdOutcome::Err(e) => return TxExecOutcome::Failed(e),
+                }
+            }
+
+            TxExecOutcome::Succeeded(
+                "Staged Lane 2 system update cleanly — applies on next restart".to_string(),
+            )
+        }
+        TxActionKind::RpmUpgradeLive { items } => {
+            let _ = log_tx.send(format!(
+                "Applying {} RPM update(s) live via sudo dnf5 upgrade (install_weak_deps={include_recommends})…",
+                items.len()
+            ));
             let weak_opt = format!(
                 "--setopt=install_weak_deps={}",
                 if include_recommends { "True" } else { "False" }
             );
-            match run_streaming_command(
-                "pkexec",
-                &["dnf5", "offline-upgrade", "download", "-y", &weak_opt],
-                &log_tx,
-                &mut cancel_rx,
-            )
-            .await
+            match sudo
+                .run_streaming(
+                    "dnf5",
+                    &["upgrade", "-y", &weak_opt],
+                    &log_tx,
+                    &mut cancel_rx,
+                )
+                .await
             {
-                CmdOutcome::Ok => TxExecOutcome::Succeeded(
-                    "Staged Lane 2 offline update cleanly — applies on next restart".to_string(),
-                ),
-                CmdOutcome::Canceled => TxExecOutcome::Canceled,
-                CmdOutcome::Err(e) => TxExecOutcome::Failed(e),
+                SudoCmdOutcome::Ok => {
+                    TxExecOutcome::Succeeded("Applied RPM system updates live".to_string())
+                }
+                SudoCmdOutcome::Canceled => TxExecOutcome::Canceled,
+                SudoCmdOutcome::Err(e) => TxExecOutcome::Failed(e),
             }
         }
         TxActionKind::BlueprintApply {
             blueprint_name,
             drift,
             ..
-        } => execute_blueprint_apply(&blueprint_name, &drift, &log_tx, &mut cancel_rx).await,
+        } => execute_blueprint_apply(&blueprint_name, &drift, &sudo, &log_tx, &mut cancel_rx).await,
     }
 }
 
 async fn execute_blueprint_apply(
     blueprint_name: &str,
     drift: &BlueprintDrift,
+    sudo: &SudoPromptHandle,
     log_tx: &mpsc::UnboundedSender<String>,
     cancel_rx: &mut watch::Receiver<bool>,
 ) -> TxExecOutcome {
@@ -1996,31 +2162,33 @@ async fn execute_blueprint_apply(
         let is_homebrew = src_lower == "homebrew" || src_lower == "brew";
 
         if is_flatpak {
-            let scope_flag = if app.scope.as_deref() == Some("user") {
-                "--user"
+            let bp_scope = if app.scope.as_deref() == Some("user") {
+                InstallScope::User
             } else {
-                "--system"
+                InstallScope::System
             };
+            let scope_flag = scope_cli_flag(bp_scope);
             let _ = log_tx.send(format!(
                 "[app/flatpak] Installing {} from {} ({scope_flag})…",
                 app.id, app.source
             ));
-            match run_streaming_command(
-                "flatpak",
-                &[
-                    "install",
-                    scope_flag,
-                    "-y",
-                    "--noninteractive",
-                    &app.source,
-                    &app.id,
-                ],
-                log_tx,
-                cancel_rx,
-            )
-            .await
+            match sudo
+                .run_flatpak_streaming(
+                    bp_scope,
+                    &[
+                        "install",
+                        scope_flag,
+                        "-y",
+                        "--noninteractive",
+                        &app.source,
+                        &app.id,
+                    ],
+                    log_tx,
+                    cancel_rx,
+                )
+                .await
             {
-                CmdOutcome::Ok => {
+                SudoCmdOutcome::Ok => {
                     converged += 1;
                     let _ = log_tx.send(format!("  [OK] Installed Flatpak {}", app.id));
                     if !app.permissions.filesystems.is_empty()
@@ -2048,8 +2216,8 @@ async fn execute_blueprint_apply(
                         }
                     }
                 }
-                CmdOutcome::Canceled => return TxExecOutcome::Canceled,
-                CmdOutcome::Err(e) => {
+                SudoCmdOutcome::Canceled => return TxExecOutcome::Canceled,
+                SudoCmdOutcome::Err(e) => {
                     let msg = format!("Flatpak install {} failed: {e}", app.id);
                     let _ = log_tx.send(format!("  [ERR] {msg}"));
                     failures.push(msg);
@@ -2089,20 +2257,20 @@ async fn execute_blueprint_apply(
             rpm_batch.len(),
             rpm_batch.join(", ")
         ));
-        let mut args: Vec<&str> = vec!["dnf5", "install", "-y", "--"];
+        let mut args: Vec<&str> = vec!["install", "-y", "--"];
         for p in &rpm_batch {
             args.push(p.as_str());
         }
-        match run_streaming_command("pkexec", &args, log_tx, cancel_rx).await {
-            CmdOutcome::Ok => {
+        match sudo.run_streaming("dnf5", &args, log_tx, cancel_rx).await {
+            SudoCmdOutcome::Ok => {
                 converged += rpm_batch.len();
                 let _ = log_tx.send(format!(
                     "  [OK] Installed {} RPM package(s)",
                     rpm_batch.len()
                 ));
             }
-            CmdOutcome::Canceled => return TxExecOutcome::Canceled,
-            CmdOutcome::Err(e) => {
+            SudoCmdOutcome::Canceled => return TxExecOutcome::Canceled,
+            SudoCmdOutcome::Err(e) => {
                 let msg = format!("RPM install failed: {e}");
                 let _ = log_tx.send(format!("  [ERR] {msg}"));
                 failures.push(msg);
@@ -2325,20 +2493,20 @@ async fn execute_blueprint_apply(
             cli_rpm_batch.len(),
             cli_rpm_batch.join(", ")
         ));
-        let mut args: Vec<&str> = vec!["dnf5", "install", "-y", "--"];
+        let mut args: Vec<&str> = vec!["install", "-y", "--"];
         for c in &cli_rpm_batch {
             args.push(c.as_str());
         }
-        match run_streaming_command("pkexec", &args, log_tx, cancel_rx).await {
-            CmdOutcome::Ok => {
+        match sudo.run_streaming("dnf5", &args, log_tx, cancel_rx).await {
+            SudoCmdOutcome::Ok => {
                 converged += cli_rpm_batch.len();
                 let _ = log_tx.send(format!(
                     "  [OK] Installed {} RPM CLI tool(s)",
                     cli_rpm_batch.len()
                 ));
             }
-            CmdOutcome::Canceled => return TxExecOutcome::Canceled,
-            CmdOutcome::Err(e) => {
+            SudoCmdOutcome::Canceled => return TxExecOutcome::Canceled,
+            SudoCmdOutcome::Err(e) => {
                 let msg = format!("CLI RPM install failed: {e}");
                 let _ = log_tx.send(format!("  [ERR] {msg}"));
                 failures.push(msg);

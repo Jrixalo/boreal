@@ -12,6 +12,7 @@ mod daemon_client;
 mod icons;
 mod perf;
 mod state;
+mod sudo_askpass;
 mod theme;
 mod views;
 mod window;
@@ -33,7 +34,12 @@ use tracing_subscriber::EnvFilter;
 const APP_STYLE_CSS: &str = include_str!("style.css");
 
 fn main() -> glib::ExitCode {
-    // VERY FIRST LINES OF fn main() — strictly single-threaded BEFORE any Tokio runtime,
+    // Immediate fast-path when invoked by `sudo -A` as Boreal's own `SUDO_ASKPASS` helper.
+    if let Some(code) = sudo_askpass::maybe_run_askpass_helper() {
+        std::process::exit(code);
+    }
+
+    // VERY FIRST LINES OF GUI main() — strictly single-threaded BEFORE any Tokio runtime,
     // tracing subscriber, or gtk4::init()!
     let main_enter = Instant::now();
     let gpu_decision = boreal_media::apply_pre_gtk_gpu_policy();

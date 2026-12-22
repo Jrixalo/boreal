@@ -939,6 +939,7 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
             let job = ctx_p.start_activity("Clean unused Flatpak runtimes", "flatpak");
             let cw = Rc::downgrade(&ctx_p);
             let btn_weak = btn.downgrade();
+            let sudo = ctx_p.sudo();
             ctx_p.spawn_bg(
                 async move {
                     let fp = FlatpakBackend::new();
@@ -946,8 +947,17 @@ fn render_doctor_snapshot(ctx: &Rc<AppContext>, body: &gtk4::Box, snap: DoctorSn
                         .uninstall_unused(InstallScope::User)
                         .await
                         .map_err(|e| e.to_string());
-                    let sys_res = fp
-                        .uninstall_unused(InstallScope::System)
+                    let sys_res = sudo
+                        .run_flatpak_capture(
+                            InstallScope::System,
+                            &[
+                                "uninstall",
+                                "--system",
+                                "--unused",
+                                "-y",
+                                "--noninteractive",
+                            ],
+                        )
                         .await
                         .map_err(|e| e.to_string());
                     (user_res, sys_res)
