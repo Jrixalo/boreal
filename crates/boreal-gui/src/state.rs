@@ -65,8 +65,8 @@ impl UiColorScheme {
     pub fn label(self) -> &'static str {
         match self {
             Self::System => "Follow Desktop System",
-            Self::Dark => "Frosted Espresso (Dark)",
-            Self::Light => "Warm Paper (Light)",
+            Self::Dark => "JX Dark (Coral & Cream)",
+            Self::Light => "JX Light (Warm Paper)",
         }
     }
 
@@ -2124,7 +2124,7 @@ mod tests {
         let css = include_str!("style.css");
         assert!(css.contains("@card_bg_color"));
         assert!(css.contains("@accent_bg_color"));
-        assert!(css.contains("@borders"));
+        assert!(css.contains("@jx_border"));
         assert!(css.contains("@success_color"));
         assert!(css.contains("@warning_color"));
         assert!(css.contains("@error_color"));
@@ -2134,6 +2134,14 @@ mod tests {
         assert!(
             !css.contains('#'),
             "style.css must reference dynamic @jx_* and Libadwaita tokens only (no raw hex)"
+        );
+        assert!(
+            !css.contains("linear-gradient") && !css.contains("radial-gradient"),
+            "style.css must stay flat (no gradients or shiny effects)"
+        );
+        assert!(
+            !css.contains("box-shadow: 0") && !css.contains("box-shadow: inset"),
+            "style.css must not use decorative elevation or inset shadows"
         );
     }
 

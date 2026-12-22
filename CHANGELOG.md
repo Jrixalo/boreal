@@ -2,6 +2,20 @@
 
 All notable user-facing changes to **Boreal** are documented in this file.
 
+## [0.3.1] — 2026-12-22
+
+### Fixed
+- **Top Bar Alignment:** Sidebar and content header bars now render at the exact same height with a continuous bottom border.
+- **Sidebar Seam:** Removed the stray 1px vertical divider between the left navigation sidebar and the main window.
+- **Panel Color Mismatch:** Header bar, sidebar, status bar, and main canvas now use the same flat `@jx_canvas` color; no more mixed charcoal/transparent surfaces.
+
+### Changed
+- **Flat JX Design System Styling:** Removed the window glow gradients, header sheen gradient, hero/category gradients, card hover shadows, and toast elevation shadows. Panels, cards, buttons, inputs, badges, borders, and radii now follow the flat Jrixalo Design System JX tokens and foundations (`6/9/16/999` radii, `@jx_border` hairlines, tonal badge mixes).
+- **Theme Naming:** Preferences and About now label the palettes **JX Dark (Coral & Cream)** and **JX Light (Warm Paper)** to match the design system.
+- **Docs & Screenshots:** Refreshed README, User Guide, CHANGELOG, all README screenshots, and the release installer default tag for v0.3.1.
+
+---
+
 ## [0.3.0] — 2026-12-22
 
 ### Added

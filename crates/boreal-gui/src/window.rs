@@ -1097,13 +1097,13 @@ fn build_primary_menu_button(
     let btn_light = make_inline_theme_btn(
         "boreal-sun-symbolic",
         "Light",
-        "Warm Paper light theme",
+        "JX Light theme (Warm Paper)",
         cur_scheme == UiColorScheme::Light,
     );
     let btn_dark = make_inline_theme_btn(
         "boreal-moon-symbolic",
         "Dark",
-        "Frosted Espresso dark theme",
+        "JX Dark theme (Coral & Cream)",
         cur_scheme == UiColorScheme::Dark,
     );
     btn_light.set_group(Some(&btn_sys));

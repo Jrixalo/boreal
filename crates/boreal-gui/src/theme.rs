@@ -1,4 +1,4 @@
-//! Jrixalo Design System v2.0.1 ("Frosted Espresso") dynamic theme engine for GTK4 / Libadwaita.
+//! Jrixalo Design System v2.0.1 (JX flat palette: Coral & Cream dark / Warm Paper light) theme engine for GTK4 / Libadwaita.
 //!
 //! Source of truth: `Jrixalo/jrixalo-design-system` (`ui/themes.json` -> `"jx"`, `ui/foundations.json`,
 //! `tools/build.py` GTK4 target).
@@ -70,52 +70,13 @@ pub const JX_LIGHT: JxPalette = JxPalette {
 pub fn build_theme_css(dark: bool, high_contrast: bool) -> String {
     let p = if dark { JX_DARK } else { JX_LIGHT };
 
-    // Subtle tonal companions derived strictly from the active JX palette.
-    let (
-        sidebar_bg,
-        header_bg,
-        header_sheen,
-        glow_warm,
-        glow_accent,
-        hairline,
-        card_hover_bg,
-        console_bg,
-        shadow_color,
-    ) = if dark {
-        (
-            "#1B1B1E",
-            "rgba(21, 21, 23, 0.90)",
-            "rgba(255, 243, 223, 0.04)",
-            "rgba(255, 243, 223, 0.075)",
-            "rgba(255, 112, 85, 0.11)",
-            if high_contrast {
-                "rgba(149, 143, 134, 0.72)"
-            } else {
-                "rgba(111, 107, 102, 0.42)"
-            },
-            "rgba(255, 243, 223, 0.045)",
-            "#121214",
-            "rgba(0, 0, 0, 0.32)",
-        )
-    } else {
-        (
-            "#F5ECEA",
-            "rgba(251, 246, 245, 0.92)",
-            "rgba(255, 255, 255, 0.65)",
-            "rgba(255, 255, 255, 0.70)",
-            "rgba(174, 50, 30, 0.065)",
-            if high_contrast {
-                "rgba(133, 133, 134, 0.78)"
-            } else {
-                "rgba(143, 143, 144, 0.42)"
-            },
-            "rgba(21, 21, 23, 0.03)",
-            "#F3ECEB",
-            "rgba(21, 21, 23, 0.12)",
-        )
-    };
-
     let border_token = if high_contrast { p.outline } else { p.border };
+    // Used only for native modal dimming (never for decorative glows or panel tinting).
+    let modal_shade = if dark {
+        "rgba(0, 0, 0, 0.32)"
+    } else {
+        "rgba(21, 21, 23, 0.12)"
+    };
 
     format!(
         "/* Generated dynamically by theme.rs from Jrixalo Design System v2.0.1 (jx) */
@@ -134,40 +95,35 @@ pub fn build_theme_css(dark: bool, high_contrast: bool) -> String {
 @define-color jx_warning {warning};
 @define-color jx_info {info};
 
-@define-color jx_sidebar_bg {sidebar_bg};
-@define-color jx_header_bg {header_bg};
-@define-color jx_header_sheen {header_sheen};
-@define-color jx_glow_warm {glow_warm};
-@define-color jx_glow_accent {glow_accent};
-@define-color jx_hairline {hairline};
-@define-color jx_card_hover_bg {card_hover_bg};
-@define-color jx_console_bg {console_bg};
-@define-color jx_shadow {shadow_color};
-
-/* Libadwaita semantic overrides wired cleanly to JX v2.0.1 tokens */
+/* Libadwaita semantic overrides wired cleanly to JX v2.0.1 tokens (flat, no glow) */
 @define-color window_bg_color @jx_canvas;
 @define-color window_fg_color @jx_ink;
 @define-color view_bg_color @jx_canvas;
 @define-color view_fg_color @jx_ink;
-@define-color headerbar_bg_color @jx_header_bg;
+@define-color headerbar_bg_color @jx_canvas;
 @define-color headerbar_fg_color @jx_ink;
 @define-color headerbar_backdrop_color @jx_canvas;
-@define-color headerbar_border_color @jx_hairline;
-@define-color sidebar_bg_color @jx_sidebar_bg;
+@define-color headerbar_border_color @jx_border;
+@define-color headerbar_shade_color transparent;
+@define-color headerbar_darker_shade_color transparent;
+@define-color sidebar_bg_color @jx_canvas;
 @define-color sidebar_fg_color @jx_ink;
-@define-color sidebar_backdrop_color @jx_sidebar_bg;
-@define-color sidebar_shade_color @jx_shadow;
-@define-color secondary_sidebar_bg_color @jx_sidebar_bg;
+@define-color sidebar_backdrop_color @jx_canvas;
+@define-color sidebar_shade_color transparent;
+@define-color sidebar_border_color transparent;
+@define-color secondary_sidebar_bg_color @jx_canvas;
 @define-color secondary_sidebar_fg_color @jx_ink;
-@define-color secondary_sidebar_backdrop_color @jx_sidebar_bg;
-@define-color secondary_sidebar_shade_color @jx_shadow;
+@define-color secondary_sidebar_backdrop_color @jx_canvas;
+@define-color secondary_sidebar_shade_color transparent;
+@define-color secondary_sidebar_border_color transparent;
 @define-color card_bg_color @jx_surface;
 @define-color card_fg_color @jx_ink;
-@define-color card_shade_color @jx_shadow;
+@define-color card_shade_color transparent;
 @define-color thumbnail_bg_color @jx_surface;
 @define-color thumbnail_fg_color @jx_ink;
 @define-color popover_bg_color @jx_surface;
 @define-color popover_fg_color @jx_ink;
+@define-color popover_shade_color transparent;
 @define-color dialog_bg_color @jx_surface;
 @define-color dialog_fg_color @jx_ink;
 @define-color accent_bg_color @jx_accent;
@@ -186,7 +142,7 @@ pub fn build_theme_css(dark: bool, high_contrast: bool) -> String {
 @define-color destructive_fg_color @jx_on_accent;
 @define-color destructive_color @jx_danger;
 @define-color borders @jx_border;
-@define-color shade_color @jx_shadow;
+@define-color shade_color {modal_shade};
 ",
         canvas = p.canvas,
         surface = p.surface,

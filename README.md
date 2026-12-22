@@ -8,19 +8,19 @@
 
 Browse Flatpaks, native Fedora apps, fonts, add-ons, and terminal tools in one calm interface — with instant search, built-in sandbox permissions, safe updates, and zero background bloat when closed.
 
-[![Release](https://img.shields.io/badge/release-v0.3.0-FF7055?style=flat-square)](https://github.com/Jrixalo/boreal/releases/tag/v0.3.0)
+[![Release](https://img.shields.io/badge/release-v0.3.1-FF7055?style=flat-square)](https://github.com/Jrixalo/boreal/releases/tag/v0.3.1)
 [![Fedora 45+](https://img.shields.io/badge/Fedora-45%2B-51A2DA?style=flat-square&logo=fedora&logoColor=white)](https://fedoraproject.org/)
 [![GTK4 & Libadwaita](https://img.shields.io/badge/UI-GTK4%20%C2%B7%20Libadwaita-4A86CF?style=flat-square)](https://gtk.org/)
 [![Built in Rust](https://img.shields.io/badge/Rust-2024%20Edition-B7410E?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-3FB950?style=flat-square)](LICENSE)
 
-[Why Boreal](#-why-boreal) · [Screenshots](#-screenshots) · [Features](#-everything-in-one-place) · [Quick Install](#-install-on-fedora) · [What's New](#-whats-new-in-v030) · [Documentation](#-documentation)
+[Why Boreal](#-why-boreal) · [Screenshots](#-screenshots) · [Features](#-everything-in-one-place) · [Quick Install](#-install-on-fedora) · [What's New](#-whats-new-in-v031) · [Documentation](#-documentation)
 
 <br />
 
-<img src="docs/screenshots/explore-dark.png" width="92%" alt="Boreal Explore view in Frosted Espresso Dark theme" />
+<img src="docs/screenshots/explore-dark.png" width="92%" alt="Boreal Explore view in the flat JX Dark theme" />
 
-<sub><i>Explore curated Fedora Picks, Flatpaks, and native RPM applications — styled in <b>Frosted Espresso</b>.</i></sub>
+<sub><i>Explore curated Fedora Picks, Flatpaks, and native RPM applications — styled in the flat <b>JX Dark</b> palette.</i></sub>
 
 </div>
 
@@ -34,7 +34,7 @@ Most Linux app stores either feel sluggish, keep heavy processes running in the 
 - **Flatpaks, Fedora RPMs & local files together** — Install verified Flathub apps, native Fedora packages, fonts, extensions, `.rpm`, `.flatpak`, `.flatpakref`, or `.AppImage` downloads from one place.
 - **Safer, calmer updates** — Regular app updates install right away without forcing a restart. System libraries, drivers, and firmware updates wait neatly for reboot with clear safety checks for split `/boot` and Btrfs setups.
 - **Instant search that stays relevant** — Press `Ctrl+K` for sub-10 ms search across desktop apps and command-line tools, with typo tolerance that filters out unrelated noise.
-- **Warm Light & Dark themes** — Built from the ground up with **Frosted Espresso** (Dark) and **Warm Paper** (Light) palettes that adapt seamlessly to your desktop.
+- **Flat Light & Dark themes** — Built on the **Jrixalo Design System JX** palette: **JX Dark (Coral & Cream)** and **JX Light (Warm Paper)**, with flat surfaces, crisp borders, and no glow or shadow effects.
 - **AI Tools built in** — A curated AI hub for ChatGPT, Google Antigravity, private local chat assistants, and open-source AI coding agents, with official vendor download links and Boreal's verified installer.
 
 ---
@@ -44,12 +44,12 @@ Most Linux app stores either feel sluggish, keep heavy processes running in the 
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/screenshots/categories-dark.png" alt="Boreal Categories view in Frosted Espresso Dark" /><br />
-      <sub><b>Browse by Category — Frosted Espresso (Dark)</b></sub>
+      <img src="docs/screenshots/categories-dark.png" alt="Boreal Categories view in JX Dark" /><br />
+      <sub><b>Browse by Category — JX Dark (Coral &amp; Cream)</b></sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/screenshots/categories-light.png" alt="Boreal Categories view in Warm Paper Light" /><br />
-      <sub><b>Browse by Category — Warm Paper (Light)</b></sub>
+      <img src="docs/screenshots/categories-light.png" alt="Boreal Categories view in JX Light" /><br />
+      <sub><b>Browse by Category — JX Light (Warm Paper)</b></sub>
     </td>
   </tr>
   <tr>
@@ -85,8 +85,8 @@ Most Linux app stores either feel sluggish, keep heavy processes running in the 
       <sub><b>System, Knowledge, Fonts & Extensions</b></sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/screenshots/detail-light.png" alt="Application detail view in Warm Paper Light" /><br />
-      <sub><b>App Detail — Warm Paper (Light)</b></sub>
+      <img src="docs/screenshots/detail-light.png" alt="Application detail view in JX Light" /><br />
+      <sub><b>App Detail — JX Light (Warm Paper)</b></sub>
     </td>
   </tr>
   <tr>
@@ -143,8 +143,8 @@ Non-interactive options are also supported:
 
 ```bash
 ./install.sh --prefix /custom/prefix
-./install.sh --version v0.3.0
-./install.sh --bundle ./boreal-0.3.0-linux-x86_64.tar.gz
+./install.sh --version v0.3.1
+./install.sh --bundle ./boreal-0.3.1-linux-x86_64.tar.gz
 ```
 
 To keep your catalog refreshed automatically in the background (lightweight and battery-aware):
@@ -193,14 +193,14 @@ boreal tui                       # Full interactive terminal storefront
 
 ---
 
-## 🎉 What's New in v0.3.0
+## 🎉 What's New in v0.3.1
 
-See the full release notes in [CHANGELOG.md](CHANGELOG.md). Highlights of **v0.3.0**:
+See the full release notes in [CHANGELOG.md](CHANGELOG.md). Highlights of **v0.3.1**:
 
-- **AI Tools Hub:** A curated Explore tab featuring **ChatGPT**, **Google Antigravity**, local AI chat assistants, and open-source AI coding agents with one-click Flathub installs and curated Fedora CLI tools.
-- **Official Vendor Downloads:** ChatGPT downloads OpenAI's official Fedora RPM and opens Boreal's verified Sideload Inspector; Google Antigravity opens Google's official downloads or copies the official CLI installer command — always clearly labeled as official vendor/proprietary software.
-- **Smarter AI Search:** Typing `chatgpt`, `openai`, `codex`, `antigravity`, or `google` in the store search shows official vendor cards alongside catalog results.
-- **Easier Installs & Fixes:** One-command release installer with checksum verification, downloadable RPMs/SRPM, working desktop **Updates** and **Installed** actions, and user-scoped data discovery fixes.
+- **Flat JX Design System Theme:** Canvas, surfaces, borders, radii, and controls now match the flat **Jrixalo Design System JX** palette (`Coral & Cream` dark / `Warm Paper` light). The palette labels in Preferences and About were updated to match.
+- **Aligned Window Chrome:** The sidebar header and main content header now share one exact height and border line, all three panels sit on the same flat `@jx_canvas` surface, and the stray 1px sidebar divider is gone.
+- **No More Shiny Effects:** Removed the window glow gradients, header sheen, hero and category gradients, card hover shadows, and toast/elevation shadows.
+- **Refreshed Visuals:** All README and documentation screenshots were recaptured with the flat theme, and docs/CHANGELOG/release metadata were updated for the patch.
 
 ---
 
@@ -238,4 +238,4 @@ See the full release notes in [CHANGELOG.md](CHANGELOG.md). Highlights of **v0.3
 
 * Licensed under the **GNU General Public License v3.0 or later ([`GPL-3.0-or-later`](LICENSE))**.
 * AppStream metadata ([`dev.boreal.Store.metainfo.xml`](packaging/desktop/dev.boreal.Store.metainfo.xml)) is licensed under `CC0-1.0`.
-* UI styling follows the **Jrixalo Design System v2.0.1** (*Frosted Espresso* Dark & *Warm Paper* Light).
+* UI styling follows the **Jrixalo Design System v2.0.1 (JX)**: flat surfaces, *Coral & Cream* dark and *Warm Paper* light palettes.

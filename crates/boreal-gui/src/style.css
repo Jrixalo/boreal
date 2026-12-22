@@ -1,9 +1,10 @@
-/* Boreal — Jrixalo Design System v2.0.1 ("Frosted Espresso") Libadwaita Stylesheet
+/* Boreal — Jrixalo Design System v2.0.1 (JX flat palette) Libadwaita Stylesheet
  *
  * Strictly references dynamic `@jx_*` and Libadwaita semantic variables provided by `theme.rs`.
- * Uses tonal surface elevation and whisper-soft hairlines (never noisy chalky wireframes),
- * Fedora 45's native Adwaita Sans (Inter 4) + Adwaita Mono typography, chromeless headerbar
- * controls, frameless raster app icons, and borderless tonal status badges.
+ * Flat surfaces, crisp `@jx_border` outlines, and the JX radius scale (6/9/16/999) with no
+ * gradients, glows, or decorative shadows. Uses Fedora 45's native Adwaita Sans (Inter 4) +
+ * Adwaita Mono typography, chromeless headerbar controls, frameless raster app icons, and
+ * borderless tonal status badges.
  */
 
 /* ==================== Window & Dialog Backdrop ==================== */
@@ -16,9 +17,7 @@
 window.jx,
 window.jx.background {
   background-color: @jx_canvas;
-  background-image:
-    radial-gradient(ellipse 68% 54% at 12% 6%, @jx_glow_warm, transparent 70%),
-    radial-gradient(ellipse 60% 52% at 88% 88%, @jx_glow_accent, transparent 72%);
+  background-image: none;
 }
 
 .jx floating-sheet,
@@ -31,11 +30,11 @@ window.jx dialog .background {
 /* ==================== HeaderBar, Window Controls & Sidebar Chrome ==================== */
 
 .jx headerbar {
-  background-color: @jx_header_bg;
-  background-image: linear-gradient(to bottom, @jx_header_sheen, transparent);
-  border-bottom: 1px solid @jx_hairline;
+  background-color: @jx_canvas;
+  background-image: none;
+  border-bottom: 1px solid @jx_border;
   box-shadow: none;
-  min-height: 48px;
+  min-height: 54px;
 }
 
 .jx headerbar:backdrop {
@@ -52,7 +51,7 @@ window.jx dialog .background {
   color: @jx_ink;
   border: 1px solid transparent;
   box-shadow: none;
-  border-radius: 8px;
+  border-radius: 9px;
   min-height: 32px;
   padding: 4px 10px;
 }
@@ -60,14 +59,14 @@ window.jx dialog .background {
 .jx headerbar button:not(.suggested-action):not(.destructive-action):hover,
 .jx headerbar togglebutton:not(.suggested-action):hover,
 .jx headerbar menubutton > button:hover {
-  background-color: @jx_card_hover_bg;
+  background-color: alpha(@jx_ink, 0.07);
 }
 
 .jx headerbar togglebutton:not(.suggested-action):checked,
 .jx headerbar menubutton > button:checked {
-  background-color: @jx_soft;
+  background-color: @jx_raised;
   color: @jx_accent;
-  border-color: alpha(@jx_accent, 0.28);
+  border-color: @jx_border;
 }
 
 /* Native circular window minimize / maximize / close controls (zero outer rectangular border!) */
@@ -114,18 +113,19 @@ window.jx dialog .background {
   margin-bottom: 2px;
   padding: 0;
   border: none;
+  border-left: 3px solid transparent;
   transition: background-color 120ms ease, color 120ms ease;
 }
 
 .jx list.navigation-sidebar > row:hover {
-  background-color: @jx_card_hover_bg;
+  background-color: alpha(@jx_ink, 0.07);
 }
 
 .jx list.navigation-sidebar > row:selected {
   background-color: @jx_soft;
   color: @jx_ink;
   font-weight: 600;
-  box-shadow: inset 3px 0 0 0 @jx_accent;
+  border-left-color: @jx_accent;
 }
 
 .jx list.navigation-sidebar > row:selected image {
@@ -235,11 +235,16 @@ window.jx dialog .background {
   background-image: none;
   background-color: @jx_raised;
   color: @jx_ink;
-  border: 1px solid alpha(@jx_border, 0.34);
+  border: 1px solid @jx_border;
   border-radius: 9px;
   min-height: 34px;
   padding: 6px 14px;
   font-weight: 600;
+}
+
+.jx .jx-btn-secondary:hover,
+.jx dialog actionbar button:not(.suggested-action):not(.destructive-action):not(.flat):hover {
+  border-color: @jx_accent;
 }
 
 /* Primary CTA — WCAG AA contrast using @jx_on_accent, crisp 9px control radius */
@@ -263,7 +268,7 @@ window.jx dialog .background {
 
 .jx button.suggested-action:hover {
   background-image: none;
-  background-color: mix(@jx_accent, @jx_on_accent, 0.09);
+  background-color: mix(@jx_accent, @jx_on_accent, 0.06);
 }
 
 .jx button.suggested-action:active {
@@ -273,9 +278,9 @@ window.jx dialog .background {
 
 .jx button.destructive-action {
   background-image: none;
-  background-color: alpha(@jx_danger, 0.13);
+  background-color: @jx_raised;
   color: @jx_danger;
-  border: 1px solid alpha(@jx_danger, 0.45);
+  border: 1px solid @jx_danger;
   border-radius: 9px;
   min-height: 36px;
   font-weight: 600;
@@ -287,7 +292,7 @@ window.jx dialog .background {
 }
 
 .jx button.destructive-action:hover {
-  background-color: alpha(@jx_danger, 0.22);
+  background-color: mix(@jx_raised, @jx_danger, 0.12);
 }
 
 .jx button.pill {
@@ -299,34 +304,34 @@ window.jx dialog .background {
 
 .jx entry,
 .jx searchentry {
-  background-color: @jx_surface;
+  background-color: @jx_canvas;
   color: @jx_ink;
-  border: 1px solid alpha(@jx_border, 0.38);
+  border: 1px solid @jx_outline;
   border-radius: 9px;
-  min-height: 34px;
+  min-height: 26px;
   padding: 2px 10px;
   box-shadow: none;
   transition: border-color 120ms ease, background-color 120ms ease;
 }
 
 .jx headerbar searchentry {
-  background-color: alpha(@jx_surface, 0.92);
-  border-color: alpha(@jx_border, 0.32);
+  background-color: @jx_canvas;
+  border-color: @jx_outline;
 }
 
 .jx entry:focus-within,
 .jx searchentry:focus-within {
   border-color: @jx_accent;
-  background-color: @jx_surface;
+  background-color: @jx_canvas;
 }
 
 /* ==================== ViewSwitcher ==================== */
 
 .jx viewswitcher {
-  background-color: @jx_surface;
-  border: 1px solid alpha(@jx_border, 0.24);
+  background-color: @jx_canvas;
+  border: none;
   border-radius: 12px;
-  padding: 3px;
+  padding: 4px;
 }
 
 .jx viewswitcher button {
@@ -344,12 +349,12 @@ window.jx dialog .background {
 }
 
 .jx viewswitcher button:hover {
-  background-color: @jx_card_hover_bg;
+  background-color: alpha(@jx_ink, 0.07);
   color: @jx_ink;
 }
 
 .jx viewswitcher button:checked {
-  background-color: @jx_soft;
+  background-color: @jx_raised;
   color: @jx_accent;
 }
 
@@ -364,13 +369,13 @@ window.jx dialog .background {
 .jx list.boxed-list {
   background-color: @jx_surface;
   color: @jx_ink;
-  border: 1px solid alpha(@jx_border, 0.24);
-  border-radius: 14px;
+  border: 1px solid @jx_border;
+  border-radius: 16px;
   box-shadow: none;
 }
 
 .jx list.boxed-list > row {
-  border-bottom: 1px solid alpha(@jx_border, 0.16);
+  border-bottom: 1px solid @jx_border;
   transition: background-color 120ms ease;
 }
 
@@ -379,7 +384,7 @@ window.jx dialog .background {
 }
 
 .jx list.boxed-list > row:hover {
-  background-color: @jx_card_hover_bg;
+  background-color: alpha(@jx_ink, 0.07);
 }
 
 .jx row .subtitle {
@@ -393,15 +398,15 @@ window.jx dialog .background {
 .jx .boreal-section-card {
   background-color: @jx_surface;
   color: @jx_ink;
-  border: 1px solid alpha(@jx_border, 0.24);
+  border: 1px solid @jx_border;
   border-radius: 16px;
   padding: 16px;
 }
 
 .jx .jx-empty {
-  background-color: alpha(@jx_surface, 0.45);
+  background-color: transparent;
   color: @jx_ink;
-  border: 1px dashed alpha(@jx_border, 0.45);
+  border: 1px dashed @jx_border;
   border-radius: 16px;
   padding: 28px 24px;
 }
@@ -409,27 +414,27 @@ window.jx dialog .background {
 .jx .jx-stat {
   background-color: @jx_surface;
   color: @jx_ink;
-  border: 1px solid alpha(@jx_border, 0.24);
-  border-radius: 12px;
-  padding: 12px 14px;
+  border: 1px solid @jx_border;
+  border-radius: 16px;
+  padding: 14px 16px;
 }
 
 .jx .jx-alert {
-  background-color: @jx_surface;
+  background-color: mix(@jx_surface, @jx_accent, 0.09);
   color: @jx_ink;
-  border: 1px solid alpha(@jx_border, 0.22);
+  border: none;
   border-left: 3px solid @jx_accent;
-  border-radius: 9px;
+  border-radius: 6px;
   padding: 12px 14px;
 }
 
 .jx .jx-alert.tone-info {
-  background-color: mix(@jx_surface, @jx_info, 0.08);
+  background-color: mix(@jx_surface, @jx_info, 0.09);
   border-left-color: @jx_info;
 }
 
 .jx .jx-alert.tone-success {
-  background-color: mix(@jx_surface, @jx_success, 0.08);
+  background-color: mix(@jx_surface, @jx_success, 0.09);
   border-left-color: @jx_success;
 }
 
@@ -447,9 +452,9 @@ window.jx dialog .background {
 
 .jx .boreal-hero {
   background-color: @jx_surface;
-  background-image: linear-gradient(125deg, alpha(@jx_accent, 0.14), alpha(@jx_soft, 0.42) 48%, transparent 92%);
+  background-image: none;
   color: @jx_ink;
-  border: 1px solid alpha(@jx_accent, 0.28);
+  border: 1px solid @jx_border;
   border-radius: 16px;
   padding: 18px 20px;
 }
@@ -458,8 +463,8 @@ window.jx dialog .background {
 .jx .jx-app-icon-tile {
   background-color: @jx_raised;
   color: @jx_ink;
-  border: 1px solid alpha(@jx_border, 0.22);
-  border-radius: 12px;
+  border: 1px solid @jx_border;
+  border-radius: 9px;
   padding: 6px;
 }
 
@@ -469,31 +474,31 @@ window.jx dialog .background {
 }
 
 .jx .jx-app-icon-tile.tile-sm {
-  border-radius: 9px;
+  border-radius: 6px;
   padding: 4px;
 }
 
 .jx .jx-app-icon-tile.tile-tone-accent {
   background-color: mix(@jx_surface, @jx_accent, 0.13);
-  border-color: alpha(@jx_accent, 0.24);
+  border-color: @jx_border;
   color: @jx_accent;
 }
 
 .jx .jx-app-icon-tile.tile-tone-info {
   background-color: mix(@jx_surface, @jx_info, 0.13);
-  border-color: alpha(@jx_info, 0.24);
+  border-color: @jx_border;
   color: @jx_info;
 }
 
 .jx .jx-app-icon-tile.tile-tone-success {
   background-color: mix(@jx_surface, @jx_success, 0.13);
-  border-color: alpha(@jx_success, 0.24);
+  border-color: @jx_border;
   color: @jx_success;
 }
 
 .jx .jx-app-icon-tile.tile-tone-neutral {
   background-color: @jx_raised;
-  border-color: alpha(@jx_border, 0.22);
+  border-color: @jx_border;
   color: @jx_ink;
 }
 
@@ -508,15 +513,15 @@ window.jx dialog .background {
 .jx .boreal-card {
   background-color: @jx_surface;
   color: @jx_ink;
-  border: 1px solid alpha(@jx_border, 0.22);
-  border-radius: 14px;
+  border: 1px solid @jx_border;
+  border-radius: 16px;
   padding: 14px;
-  transition: background-color 120ms ease, border-color 120ms ease, box-shadow 180ms ease;
+  transition: background-color 120ms ease, border-color 120ms ease;
 }
 
 .jx .boreal-card-button {
   padding: 0;
-  border-radius: 14px;
+  border-radius: 16px;
   background-color: transparent;
   background-image: none;
   border: none;
@@ -524,9 +529,8 @@ window.jx dialog .background {
 }
 
 .jx .boreal-card-button:hover .boreal-card {
-  border-color: alpha(@jx_accent, 0.58);
-  background-color: mix(@jx_surface, @jx_ink, 0.025);
-  box-shadow: 0 6px 18px @jx_shadow;
+  border-color: @jx_accent;
+  background-color: @jx_surface;
 }
 
 .jx .boreal-card-button:focus-visible {
@@ -547,13 +551,13 @@ window.jx dialog .background {
 
 .jx .pill-tier1,
 .jx .pill-safe {
-  background-color: mix(@jx_surface, @jx_success, 0.14);
+  background-color: mix(@jx_surface, @jx_success, 0.09);
   color: @jx_success;
 }
 
 .jx .pill-tier2,
 .jx .pill-accent {
-  background-color: mix(@jx_surface, @jx_accent, 0.15);
+  background-color: mix(@jx_surface, @jx_accent, 0.09);
   color: @jx_accent;
 }
 
@@ -565,18 +569,18 @@ window.jx dialog .background {
 
 .jx .pill-tier4,
 .jx .pill-warn {
-  background-color: mix(@jx_surface, @jx_warning, 0.15);
+  background-color: mix(@jx_surface, @jx_warning, 0.09);
   color: @jx_warning;
 }
 
 .jx .pill-tier5,
 .jx .pill-danger {
-  background-color: mix(@jx_surface, @jx_danger, 0.15);
+  background-color: mix(@jx_surface, @jx_danger, 0.09);
   color: @jx_danger;
 }
 
 .jx .pill-info {
-  background-color: mix(@jx_surface, @jx_info, 0.14);
+  background-color: mix(@jx_surface, @jx_info, 0.09);
   color: @jx_info;
 }
 
@@ -590,21 +594,21 @@ window.jx dialog .background {
 
 .jx .boreal-trust-pill {
   background-color: @jx_surface;
-  border: 1px solid alpha(@jx_border, 0.24);
-  border-radius: 12px;
+  border: 1px solid @jx_border;
+  border-radius: 16px;
   padding: 10px 12px;
   font-weight: 600;
   transition: border-color 120ms ease, background-color 120ms ease;
 }
 
 .jx .boreal-trust-pill:hover {
-  border-color: alpha(@jx_accent, 0.55);
-  background-color: mix(@jx_surface, @jx_ink, 0.025);
+  border-color: @jx_accent;
+  background-color: @jx_surface;
 }
 
 .jx .boreal-subbar {
-  background-color: @jx_surface;
-  border: 1px solid alpha(@jx_border, 0.22);
+  background-color: @jx_canvas;
+  border: none;
   border-radius: 12px;
   padding: 4px;
 }
@@ -615,7 +619,7 @@ window.jx dialog .background {
   color: @jx_muted;
   border: none;
   box-shadow: none;
-  border-radius: 8px;
+  border-radius: 9px;
   padding: 5px 12px;
   min-height: 30px;
   font-size: 13px;
@@ -624,21 +628,21 @@ window.jx dialog .background {
 }
 
 .jx .boreal-tab-pill:hover {
-  background-color: @jx_card_hover_bg;
+  background-color: alpha(@jx_ink, 0.07);
   color: @jx_ink;
 }
 
 .jx .boreal-tab-pill:checked {
-  background-color: @jx_soft;
+  background-color: @jx_raised;
   color: @jx_accent;
 }
 
 .jx .boreal-filter-toggle {
   background-image: none;
-  background-color: @jx_surface;
+  background-color: @jx_raised;
   color: @jx_muted;
-  border: 1px solid alpha(@jx_border, 0.26);
-  border-radius: 10px;
+  border: 1px solid @jx_border;
+  border-radius: 9px;
   padding: 5px 12px;
   min-height: 34px;
   font-size: 13px;
@@ -647,21 +651,21 @@ window.jx dialog .background {
 
 .jx .boreal-filter-toggle:hover {
   color: @jx_ink;
-  border-color: alpha(@jx_border, 0.48);
+  border-color: @jx_accent;
 }
 
 .jx .boreal-filter-toggle:checked {
-  background-color: @jx_soft;
+  background-color: @jx_raised;
   color: @jx_accent;
-  border-color: alpha(@jx_accent, 0.38);
+  border-color: @jx_accent;
 }
 
 .jx .boreal-filter-chip {
   background-image: none;
   background-color: @jx_raised;
   color: @jx_muted;
-  border: 1px solid transparent;
-  border-radius: 8px;
+  border: 1px solid @jx_border;
+  border-radius: 9px;
   padding: 4px 10px;
   min-height: 28px;
   font-size: 12.5px;
@@ -671,12 +675,13 @@ window.jx dialog .background {
 
 .jx .boreal-filter-chip:hover {
   color: @jx_ink;
-  background-color: mix(@jx_raised, @jx_ink, 0.06);
+  border-color: @jx_accent;
 }
 
 .jx .boreal-filter-chip:checked {
   background-color: @jx_accent;
   color: @jx_on_accent;
+  border-color: transparent;
 }
 
 /* ==================== Category Showcase Bento & Drill-Down Banner ==================== */
@@ -684,36 +689,15 @@ window.jx dialog .background {
 .jx .cat-showcase-card {
   background-color: @jx_surface;
   color: @jx_ink;
-  border: 1px solid alpha(@jx_border, 0.24);
+  border: 1px solid @jx_border;
   border-radius: 16px;
   padding: 15px 16px;
-  transition: background-color 120ms ease, border-color 120ms ease, box-shadow 180ms ease;
-}
-
-.jx .cat-showcase-card.cat-tone-coral {
-  background-image: radial-gradient(circle at 12% 14%, alpha(@jx_accent, 0.11), transparent 62%);
-}
-
-.jx .cat-showcase-card.cat-tone-sky {
-  background-image: radial-gradient(circle at 12% 14%, alpha(@jx_info, 0.10), transparent 62%);
-}
-
-.jx .cat-showcase-card.cat-tone-mint {
-  background-image: radial-gradient(circle at 12% 14%, alpha(@jx_success, 0.10), transparent 62%);
-}
-
-.jx .cat-showcase-card.cat-tone-amber {
-  background-image: radial-gradient(circle at 12% 14%, alpha(@jx_warning, 0.10), transparent 62%);
-}
-
-.jx .cat-showcase-card.cat-tone-slate {
-  background-image: radial-gradient(circle at 12% 14%, alpha(@jx_ink, 0.045), transparent 62%);
+  transition: background-color 120ms ease, border-color 120ms ease;
 }
 
 .jx .boreal-card-button:hover .cat-showcase-card {
-  border-color: alpha(@jx_accent, 0.56);
-  background-color: mix(@jx_surface, @jx_ink, 0.025);
-  box-shadow: 0 8px 22px @jx_shadow;
+  border-color: @jx_accent;
+  background-color: @jx_surface;
 }
 
 .jx .cat-count-pill {
@@ -727,20 +711,20 @@ window.jx dialog .background {
 }
 
 .jx .boreal-card-button:hover .cat-count-pill {
-  background-color: @jx_soft;
+  background-color: @jx_raised;
   color: @jx_accent;
 }
 
 .jx .cat-preview-strip {
   margin-top: 2px;
   padding-top: 10px;
-  border-top: 1px solid alpha(@jx_border, 0.16);
+  border-top: 1px solid @jx_border;
 }
 
 .jx .cat-font-specimen {
   background-color: @jx_raised;
-  border: 1px solid alpha(@jx_border, 0.24);
-  border-radius: 10px;
+  border: 1px solid @jx_border;
+  border-radius: 9px;
   padding: 4px 10px;
   font-size: 13px;
   font-weight: 700;
@@ -750,9 +734,9 @@ window.jx dialog .background {
 
 .jx .boreal-cat-banner {
   background-color: @jx_surface;
-  background-image: linear-gradient(125deg, alpha(@jx_accent, 0.11), alpha(@jx_soft, 0.36) 44%, transparent 90%);
+  background-image: none;
   color: @jx_ink;
-  border: 1px solid alpha(@jx_border, 0.28);
+  border: 1px solid @jx_border;
   border-radius: 16px;
   padding: 16px 18px;
 }
@@ -760,7 +744,7 @@ window.jx dialog .background {
 /* ==================== Progress Bars & Storage Footprint ==================== */
 
 .jx progressbar trough {
-  background-color: alpha(@jx_border, 0.28);
+  background-color: @jx_border;
   border-radius: 999px;
   min-height: 8px;
 }
@@ -802,8 +786,8 @@ window.jx dialog .background {
 
 .jx .boreal-activity-bar,
 .jx .boreal-status-bar {
-  background-color: @jx_header_bg;
-  border-top: 1px solid @jx_hairline;
+  background-color: @jx_canvas;
+  border-top: 1px solid @jx_border;
   min-height: 32px;
   padding: 2px 10px;
 }
@@ -821,7 +805,7 @@ window.jx dialog .background {
 .jx .boreal-status-btn:hover,
 .jx .boreal-status-btn:checked {
   color: @jx_ink;
-  background-color: @jx_card_hover_bg;
+  background-color: alpha(@jx_ink, 0.07);
 }
 
 .jx .jx-status-dot {
@@ -850,27 +834,26 @@ window.jx dialog .background {
 .jx .jx-kbd {
   background-color: @jx_canvas;
   color: @jx_ink;
-  border: 1px solid alpha(@jx_border, 0.45);
+  border: 1px solid @jx_border;
   border-radius: 6px;
   padding: 2px 7px;
   min-width: 22px;
   font-family: "Adwaita Mono", "Noto Sans Mono", monospace;
   font-size: 11.5px;
   font-weight: 600;
-  box-shadow: inset 0 -1px 0 0 alpha(@jx_border, 0.35);
 }
 
 .jx .jx-theme-switcher {
   background-color: @jx_canvas;
-  border: 1px solid alpha(@jx_border, 0.35);
-  border-radius: 9px;
-  padding: 3px;
+  border: none;
+  border-radius: 12px;
+  padding: 4px;
 }
 
 .jx .jx-theme-btn {
   min-height: 28px;
   padding: 3px 10px;
-  border-radius: 6px;
+  border-radius: 9px;
   font-size: 12px;
   font-weight: 600;
   background-image: none;
@@ -881,11 +864,11 @@ window.jx dialog .background {
 
 .jx .jx-theme-btn:hover {
   color: @jx_ink;
-  background-color: @jx_card_hover_bg;
+  background-color: alpha(@jx_ink, 0.07);
 }
 
 .jx .jx-theme-btn:checked {
-  background-color: @jx_soft;
+  background-color: @jx_raised;
   color: @jx_accent;
 }
 
@@ -900,24 +883,24 @@ window.jx dialog .background {
 }
 
 .jx .boreal-activity-drawer {
-  background-color: @jx_sidebar_bg;
-  border-top: 1px solid @jx_hairline;
+  background-color: @jx_canvas;
+  border-top: 1px solid @jx_border;
   padding: 12px 16px;
 }
 
 .jx .boreal-console {
   font-family: "Adwaita Mono", "Noto Sans Mono", monospace;
   font-size: 12.5px;
-  background-color: @jx_console_bg;
+  background-color: @jx_canvas;
   color: @jx_ink;
-  border: 1px solid alpha(@jx_border, 0.32);
-  border-radius: 9px;
+  border: 1px solid @jx_border;
+  border-radius: 6px;
   padding: 8px;
 }
 
 .jx .boreal-console textview,
 .jx .boreal-console textview text {
-  background-color: @jx_console_bg;
+  background-color: @jx_canvas;
   color: @jx_ink;
   font-family: "Adwaita Mono", "Noto Sans Mono", monospace;
   font-feature-settings: "tnum" 1;
@@ -926,9 +909,9 @@ window.jx dialog .background {
 .jx .boreal-code {
   font-family: "Adwaita Mono", "Noto Sans Mono", monospace;
   font-size: 12.5px;
-  background-color: @jx_console_bg;
+  background-color: @jx_canvas;
   color: @jx_ink;
-  border: 1px solid alpha(@jx_border, 0.25);
+  border: 1px solid @jx_border;
   border-radius: 6px;
   padding: 4px 10px;
 }
@@ -946,7 +929,7 @@ window.jx dialog .background {
 }
 
 .jx .boreal-lane-badge-live {
-  background-color: mix(@jx_surface, @jx_success, 0.15);
+  background-color: mix(@jx_surface, @jx_success, 0.09);
   color: @jx_success;
   border: none;
   border-radius: 6px;
@@ -956,7 +939,7 @@ window.jx dialog .background {
 }
 
 .jx .boreal-lane-badge-reboot {
-  background-color: mix(@jx_surface, @jx_warning, 0.16);
+  background-color: mix(@jx_surface, @jx_warning, 0.09);
   color: @jx_warning;
   border: none;
   border-radius: 6px;
@@ -968,14 +951,13 @@ window.jx dialog .background {
 .jx toast {
   background-color: @jx_surface;
   color: @jx_ink;
-  border: 1px solid alpha(@jx_border, 0.38);
+  border: 1px solid @jx_border;
   border-left: 3px solid @jx_accent;
-  border-radius: 9px;
-  box-shadow: 0 8px 24px @jx_shadow;
+  border-radius: 6px;
 }
 
 .jx separator {
-  background-color: alpha(@borders, 0.24);
+  background-color: @jx_border;
 }
 
 .jx .jx-legacy-semantic-ref {

@@ -46,7 +46,9 @@ pub fn open_preferences_dialog(ctx: &Rc<AppContext>, initial_page: Option<&str>)
 
     let grp_theme = plain_pref_group(
         "Color Palette & Appearance",
-        Some("Frosted Espresso charcoal and warm paper themes, following your desktop"),
+        Some(
+            "Jrixalo Design System JX flat palette (Coral & Cream dark, Warm Paper light), following your desktop",
+        ),
     );
 
     let current_scheme = ctx.ui_settings.borrow().color_scheme;
@@ -1258,20 +1260,19 @@ pub fn open_about_dialog(ctx: &Rc<AppContext>) {
         .debug_info(&debug_info)
         .debug_info_filename("boreal-diagnostics.txt")
         .release_notes(
-            "<p>Boreal 0.3.0:</p>\
+            "<p>Boreal 0.3.1:</p>\
              <ul>\
-               <li>AI Tools hub with official ChatGPT and Google Antigravity vendor downloads</li>\
-               <li>Verified ChatGPT RPM download flow and AI vendor search suggestions</li>\
-               <li>Curated local AI chat assistants and AI coding CLI agents</li>\
-               <li>Desktop Updates/Installed actions and user-install catalog discovery fixes</li>\
-               <li>Easy one-command GitHub release installation and refreshed documentation</li>\
+               <li>Aligned header bar, sidebar, and main window panels on one flat JX surface color</li>\
+               <li>Removed the window glow, header sheen, card shadows, and gradient effects</li>\
+               <li>Matched borders, radii, controls, and colors to the Jrixalo Design System JX palette</li>\
+               <li>Updated documentation, screenshots, and release installer references</li>\
              </ul>",
         )
         .build();
     about.add_css_class("jx");
     about.add_credit_section(
         Some("Design System"),
-        &["Jrixalo Design System v2.0.1 (Frosted Espresso)"],
+        &["Jrixalo Design System v2.0.1 (JX)"],
     );
     about.add_credit_section(
         Some("Architecture and Engineering"),
