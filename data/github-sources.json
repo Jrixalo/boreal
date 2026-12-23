@@ -1,0 +1,655 @@
+{
+  "schema_version": 1,
+  "sources": [
+    {
+      "owner": "Aider-AI",
+      "repo": "aider",
+      "category": "AI & Local Models"
+    },
+    {
+      "owner": "cline",
+      "repo": "cline",
+      "category": "AI & Local Models"
+    },
+    {
+      "owner": "Comfy-Org",
+      "repo": "ComfyUI",
+      "category": "AI & Local Models"
+    },
+    {
+      "owner": "ggml-org",
+      "repo": "llama.cpp",
+      "category": "AI & Local Models"
+    },
+    {
+      "owner": "ggml-org",
+      "repo": "whisper.cpp",
+      "category": "AI & Local Models"
+    },
+    {
+      "owner": "huggingface",
+      "repo": "transformers",
+      "category": "AI & Local Models"
+    },
+    {
+      "owner": "langchain-ai",
+      "repo": "langchain",
+      "category": "AI & Local Models"
+    },
+    {
+      "owner": "lobehub",
+      "repo": "lobehub",
+      "category": "AI & Local Models"
+    },
+    {
+      "owner": "mozilla-ai",
+      "repo": "any-llm",
+      "category": "AI & Local Models"
+    },
+    {
+      "owner": "mudler",
+      "repo": "LocalAI",
+      "category": "AI & Local Models"
+    },
+    {
+      "owner": "nomic-ai",
+      "repo": "gpt4all",
+      "category": "AI & Local Models"
+    },
+    {
+      "owner": "ollama",
+      "repo": "ollama",
+      "category": "AI & Local Models"
+    },
+    {
+      "owner": "open-webui",
+      "repo": "open-webui",
+      "category": "AI & Local Models"
+    },
+    {
+      "owner": "openai",
+      "repo": "whisper",
+      "category": "AI & Local Models"
+    },
+    {
+      "owner": "OpenHands",
+      "repo": "OpenHands",
+      "category": "AI & Local Models"
+    },
+    {
+      "owner": "vllm-project",
+      "repo": "vllm",
+      "category": "AI & Local Models"
+    },
+    {
+      "owner": "borgbackup",
+      "repo": "borg",
+      "category": "Backup & Sync"
+    },
+    {
+      "owner": "kopia",
+      "repo": "kopia",
+      "category": "Backup & Sync"
+    },
+    {
+      "owner": "linuxmint",
+      "repo": "warpinator",
+      "category": "Backup & Sync"
+    },
+    {
+      "owner": "localsend",
+      "repo": "localsend",
+      "category": "Backup & Sync"
+    },
+    {
+      "owner": "rclone",
+      "repo": "rclone",
+      "category": "Backup & Sync"
+    },
+    {
+      "owner": "restic",
+      "repo": "restic",
+      "category": "Backup & Sync"
+    },
+    {
+      "owner": "syncthing",
+      "repo": "syncthing",
+      "category": "Backup & Sync"
+    },
+    {
+      "owner": "ajeetdsouza",
+      "repo": "zoxide",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "alacritty",
+      "repo": "alacritty",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "astral-sh",
+      "repo": "ruff",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "astral-sh",
+      "repo": "uv",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "bootandy",
+      "repo": "dust",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "BurntSushi",
+      "repo": "ripgrep",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "casey",
+      "repo": "just",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "charmbracelet",
+      "repo": "glow",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "charmbracelet",
+      "repo": "gum",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "ClementTsang",
+      "repo": "bottom",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "cli",
+      "repo": "cli",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "dalance",
+      "repo": "procs",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "denoland",
+      "repo": "deno",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "direnv",
+      "repo": "direnv",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "eza-community",
+      "repo": "eza",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "ghostty-org",
+      "repo": "ghostty",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "git",
+      "repo": "git",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "golang",
+      "repo": "go",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "helix-editor",
+      "repo": "helix",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "jesseduffield",
+      "repo": "lazydocker",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "jesseduffield",
+      "repo": "lazygit",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "jqlang",
+      "repo": "jq",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "junegunn",
+      "repo": "fzf",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "kovidgoyal",
+      "repo": "kitty",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "microsoft",
+      "repo": "terminal",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "microsoft",
+      "repo": "vscode",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "mikefarah",
+      "repo": "yq",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "neovide",
+      "repo": "neovide",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "neovim",
+      "repo": "neovim",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "nodejs",
+      "repo": "node",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "nushell",
+      "repo": "nushell",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "oven-sh",
+      "repo": "bun",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "pre-commit",
+      "repo": "pre-commit",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "python",
+      "repo": "cpython",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "rust-lang",
+      "repo": "rust",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "sharkdp",
+      "repo": "bat",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "sharkdp",
+      "repo": "fd",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "sharkdp",
+      "repo": "hyperfine",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "starship",
+      "repo": "starship",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "tmux",
+      "repo": "tmux",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "wezterm",
+      "repo": "wezterm",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "zed-industries",
+      "repo": "zed",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "zellij-org",
+      "repo": "zellij",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "ziglang",
+      "repo": "zig",
+      "category": "Developer Tools"
+    },
+    {
+      "owner": "blender",
+      "repo": "blender",
+      "category": "Media & Graphics"
+    },
+    {
+      "owner": "excalidraw",
+      "repo": "excalidraw",
+      "category": "Media & Graphics"
+    },
+    {
+      "owner": "FFmpeg",
+      "repo": "FFmpeg",
+      "category": "Media & Graphics"
+    },
+    {
+      "owner": "FreeCAD",
+      "repo": "FreeCAD",
+      "category": "Media & Graphics"
+    },
+    {
+      "owner": "HandBrake",
+      "repo": "HandBrake",
+      "category": "Media & Graphics"
+    },
+    {
+      "owner": "ImageMagick",
+      "repo": "ImageMagick",
+      "category": "Media & Graphics"
+    },
+    {
+      "owner": "KDE",
+      "repo": "kdenlive",
+      "category": "Media & Graphics"
+    },
+    {
+      "owner": "KDE",
+      "repo": "krita",
+      "category": "Media & Graphics"
+    },
+    {
+      "owner": "kovidgoyal",
+      "repo": "calibre",
+      "category": "Media & Graphics"
+    },
+    {
+      "owner": "mltframework",
+      "repo": "shotcut",
+      "category": "Media & Graphics"
+    },
+    {
+      "owner": "mpv-player",
+      "repo": "mpv",
+      "category": "Media & Graphics"
+    },
+    {
+      "owner": "obsproject",
+      "repo": "obs-studio",
+      "category": "Media & Graphics"
+    },
+    {
+      "owner": "openscad",
+      "repo": "openscad",
+      "category": "Media & Graphics"
+    },
+    {
+      "owner": "penpot",
+      "repo": "penpot",
+      "category": "Media & Graphics"
+    },
+    {
+      "owner": "RawTherapee",
+      "repo": "RawTherapee",
+      "category": "Media & Graphics"
+    },
+    {
+      "owner": "scribusproject",
+      "repo": "scribus",
+      "category": "Media & Graphics"
+    },
+    {
+      "owner": "yt-dlp",
+      "repo": "yt-dlp",
+      "category": "Media & Graphics"
+    },
+    {
+      "owner": "AppFlowy-IO",
+      "repo": "AppFlowy",
+      "category": "Productivity & Office"
+    },
+    {
+      "owner": "johnfactotum",
+      "repo": "foliate",
+      "category": "Productivity & Office"
+    },
+    {
+      "owner": "laurent22",
+      "repo": "joplin",
+      "category": "Productivity & Office"
+    },
+    {
+      "owner": "logseq",
+      "repo": "logseq",
+      "category": "Productivity & Office"
+    },
+    {
+      "owner": "marktext",
+      "repo": "marktext",
+      "category": "Productivity & Office"
+    },
+    {
+      "owner": "mattermost",
+      "repo": "mattermost",
+      "category": "Productivity & Office"
+    },
+    {
+      "owner": "ONLYOFFICE",
+      "repo": "DesktopEditors",
+      "category": "Productivity & Office"
+    },
+    {
+      "owner": "pwmt",
+      "repo": "zathura",
+      "category": "Productivity & Office"
+    },
+    {
+      "owner": "TriliumNext",
+      "repo": "Trilium",
+      "category": "Productivity & Office"
+    },
+    {
+      "owner": "Zettlr",
+      "repo": "Zettlr",
+      "category": "Productivity & Office"
+    },
+    {
+      "owner": "bitwarden",
+      "repo": "clients",
+      "category": "Security & Privacy"
+    },
+    {
+      "owner": "cryptomator",
+      "repo": "cryptomator",
+      "category": "Security & Privacy"
+    },
+    {
+      "owner": "FiloSottile",
+      "repo": "age",
+      "category": "Security & Privacy"
+    },
+    {
+      "owner": "gopasspw",
+      "repo": "gopass",
+      "category": "Security & Privacy"
+    },
+    {
+      "owner": "mullvad",
+      "repo": "mullvadvpn-app",
+      "category": "Security & Privacy"
+    },
+    {
+      "owner": "privacyguides",
+      "repo": "privacyguides.org",
+      "category": "Security & Privacy"
+    },
+    {
+      "owner": "signalapp",
+      "repo": "Signal-Desktop",
+      "category": "Security & Privacy"
+    },
+    {
+      "owner": "tailscale",
+      "repo": "tailscale",
+      "category": "Security & Privacy"
+    },
+    {
+      "owner": "veracrypt",
+      "repo": "VeraCrypt",
+      "category": "Security & Privacy"
+    },
+    {
+      "owner": "WireGuard",
+      "repo": "wireguard-tools",
+      "category": "Security & Privacy"
+    },
+    {
+      "owner": "aria2",
+      "repo": "aria2",
+      "category": "System & Networking"
+    },
+    {
+      "owner": "aristocratos",
+      "repo": "btop",
+      "category": "System & Networking"
+    },
+    {
+      "owner": "balena-io",
+      "repo": "etcher",
+      "category": "System & Networking"
+    },
+    {
+      "owner": "bottlesdevs",
+      "repo": "Bottles",
+      "category": "System & Networking"
+    },
+    {
+      "owner": "caddyserver",
+      "repo": "caddy",
+      "category": "System & Networking"
+    },
+    {
+      "owner": "docker",
+      "repo": "compose",
+      "category": "System & Networking"
+    },
+    {
+      "owner": "fastfetch-cli",
+      "repo": "fastfetch",
+      "category": "System & Networking"
+    },
+    {
+      "owner": "flathub",
+      "repo": "flathub",
+      "category": "System & Networking"
+    },
+    {
+      "owner": "flatpak",
+      "repo": "flatpak",
+      "category": "System & Networking"
+    },
+    {
+      "owner": "flattool",
+      "repo": "warehouse",
+      "category": "System & Networking"
+    },
+    {
+      "owner": "GNOME",
+      "repo": "gtk",
+      "category": "System & Networking"
+    },
+    {
+      "owner": "GNOME",
+      "repo": "libadwaita",
+      "category": "System & Networking"
+    },
+    {
+      "owner": "htop-dev",
+      "repo": "htop",
+      "category": "System & Networking"
+    },
+    {
+      "owner": "kubernetes",
+      "repo": "kubernetes",
+      "category": "System & Networking"
+    },
+    {
+      "owner": "netdata",
+      "repo": "netdata",
+      "category": "System & Networking"
+    },
+    {
+      "owner": "nginx",
+      "repo": "nginx",
+      "category": "System & Networking"
+    },
+    {
+      "owner": "pbatard",
+      "repo": "rufus",
+      "category": "System & Networking"
+    },
+    {
+      "owner": "pi-hole",
+      "repo": "pi-hole",
+      "category": "System & Networking"
+    },
+    {
+      "owner": "podman-container-tools",
+      "repo": "podman",
+      "category": "System & Networking"
+    },
+    {
+      "owner": "qbittorrent",
+      "repo": "qBittorrent",
+      "category": "System & Networking"
+    },
+    {
+      "owner": "systemd",
+      "repo": "systemd",
+      "category": "System & Networking"
+    },
+    {
+      "owner": "tchx84",
+      "repo": "Flatseal",
+      "category": "System & Networking"
+    },
+    {
+      "owner": "torvalds",
+      "repo": "linux",
+      "category": "System & Networking"
+    },
+    {
+      "owner": "traefik",
+      "repo": "traefik",
+      "category": "System & Networking"
+    },
+    {
+      "owner": "transmission",
+      "repo": "transmission",
+      "category": "System & Networking"
+    },
+    {
+      "owner": "ventoy",
+      "repo": "Ventoy",
+      "category": "System & Networking"
+    }
+  ]
+}

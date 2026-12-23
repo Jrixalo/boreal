@@ -8,6 +8,14 @@ All notable user-facing changes to **Boreal** are documented in this file.
 
 ---
 
+## [0.3.7] — 2026-12-23
+
+### Added
+- **GitHub Repository Sources:** Add GitHub repositories by `owner/repo`, `github.com/owner/repo`, or GitHub URL (including `.git` and repository sub-pages) as sources in Preferences → Sources or via `boreal github add|list|remove|enable|disable`. Inputs are validated, deduplicated case-insensitively, persisted locally in `~/.config/boreal/github-repos.json`, and can be enabled, disabled, opened on GitHub (with destination confirmation) or removed.
+- **130 Bundled Curated GitHub Sources:** Fresh profiles receive a curated list of 130 verified, active GitHub repositories across Developer Tools, Media & Graphics, AI & Local Models, Security & Privacy, Backup & Sync, System & Networking, and Productivity & Office (`data/github-sources.json`). Each source displays its category, can be toggled or removed like a user-added source, and changes persist to `github-repos.json`. Adding, listing, toggling and removing sources makes no network request.
+
+---
+
 ## [0.3.6] — 2026-12-23
 
 ### Added

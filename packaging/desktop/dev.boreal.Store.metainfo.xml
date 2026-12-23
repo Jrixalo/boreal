@@ -80,6 +80,11 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.3.7" date="2026-12-23">
+      <description>
+        <p>GitHub repository sources: add GitHub repositories by owner/repo or GitHub URL in Preferences → Sources or with the offline `boreal github add|list|remove|enable|disable` commands. Fresh profiles include 130 bundled curated GitHub repositories across developer tools, media, AI, security, backup, system and productivity categories, each with enable/disable, open-on-GitHub and remove controls; custom sources and changes persist in ~/.config/boreal/github-repos.json.</p>
+      </description>
+    </release>
     <release version="0.3.6" date="2026-12-23">
       <description>
         <p>Privacy, trust and transparency release: native Legal &amp; Privacy centre with Privacy Policy, Terms, GPL licence, offline third-party licence explorer, warranty disclaimers, trademarks, security reporting, live data management and sanitised diagnostic export; first-launch welcome screen shown once per profile; contextual safety notices for unverified apps, sideloaded packages, third-party repositories, privileged operations, firmware updates, migrations, removal and external websites; complete data-flow audit and legal documentation; offline CLI legal, license, licenses and privacy status commands.</p>

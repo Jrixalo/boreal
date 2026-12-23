@@ -21,7 +21,7 @@ boreal sync
 boreal-gui
 ```
 
-This downloads the latest prebuilt release bundle, verifies its SHA-256 checksum, and installs Boreal into `~/.local`. It can also install a specific version (`--version v0.3.6`), a custom prefix (`--prefix DIR`), or a manually downloaded tarball (`--bundle PATH`). Remove it cleanly with:
+This downloads the latest prebuilt release bundle, verifies its SHA-256 checksum, and installs Boreal into `~/.local`. It can also install a specific version (`--version v0.3.7`), a custom prefix (`--prefix DIR`), or a manually downloaded tarball (`--bundle PATH`). Remove it cleanly with:
 
 ```bash
 curl -fsSL https://github.com/Jrixalo/boreal/releases/latest/download/install.sh | bash -s -- --uninstall
@@ -71,6 +71,26 @@ boreal sync
 boreal doctor
 boreal-gui
 ```
+
+### GitHub repository sources
+
+Boreal can keep GitHub repositories as named software sources alongside Flatpak remotes and DNF5 repositories:
+
+- Fresh profiles start with **130 bundled curated GitHub repositories** across Developer Tools, Media & Graphics, AI & Local Models, Security & Privacy, Backup & Sync, System & Networking, and Productivity & Office (from `data/github-sources.json`). Each row shows its canonical `owner/repo`, HTTPS URL and category, an enabled/disabled switch, a button to open the repository on GitHub (with destination confirmation) and a remove action.
+- To add your own, open **Preferences → Sources → GitHub Repositories** and choose **Add GitHub Repo…**. Enter either `owner/repo` (for example `Jrixalo/boreal`) or a GitHub URL (`https://github.com/owner/repo`, with optional `.git`, trailing slash, or repository sub-page). Invalid or non-GitHub URLs are rejected, duplicates (including bundled curated entries) are detected case-insensitively, and the dialog previews the canonical URL before adding.
+- Sources are stored locally in `~/.config/boreal/github-repos.json`; the bundled curated list is used until your first add, remove or toggle, after which the resulting list is persisted. Changes persist across restarts.
+- The same source list is available from the offline CLI:
+
+```bash
+boreal github add owner/repo
+boreal github add https://github.com/owner/repo
+boreal github list
+boreal github disable owner/repo
+boreal github enable owner/repo
+boreal github remove owner/repo
+```
+
+`boreal github list --json` emits the configured sources for scripts. Adding, listing, toggling and removing sources performs no network requests; opening a repository on GitHub only happens when you confirm the external destination in the GUI.
 
 ---
 

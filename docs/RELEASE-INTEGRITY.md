@@ -13,7 +13,7 @@ paid services or external accounts.
 Create a deterministic source tarball from a commit or tag:
 
 ```console
-./scripts/release-provenance.py make-source v0.3.6 /tmp/boreal-source
+./scripts/release-provenance.py make-source v0.3.7 /tmp/boreal-source
 ```
 
 The script uses `git archive` and `gzip -n`, writes

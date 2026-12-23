@@ -87,6 +87,7 @@ pub async fn dispatch(cli: &Cli) -> Result<BorealExitCode> {
         Command::License => cmd_license(cli, &palette),
         Command::Licenses(args) => cmd_licenses(cli, &palette, args),
         Command::Privacy(args) => cmd_privacy(cli, &paths, &palette, args),
+        Command::Github(args) => cmd_github(cli, &paths, &palette, args),
         Command::Tui(args) => {
             tui::run_tui(paths, args.tab).await?;
             Ok(BorealExitCode::Success)
@@ -5625,6 +5626,217 @@ fn cmd_privacy(
             println!(
                 "Clear eligible local caches with `boreal clean --cache`; see `boreal legal privacy` for full details."
             );
+            Ok(BorealExitCode::Success)
+        }
+    }
+}
+
+// ============================================================================
+// GitHub Repository Sources (offline config, zero daemon / zero GTK)
+// ============================================================================
+
+fn github_error_exit(err: &boreal_core::github_sources::GitHubRepoError) -> BorealExitCode {
+    use boreal_core::github_sources::GitHubRepoError;
+    match err {
+        GitHubRepoError::InvalidFormat
+        | GitHubRepoError::InvalidOwner(_)
+        | GitHubRepoError::InvalidRepo(_)
+        | GitHubRepoError::AlreadyAdded(_) => BorealExitCode::Usage,
+        GitHubRepoError::NotFound(_) | GitHubRepoError::Io(_) | GitHubRepoError::Json(_) => {
+            BorealExitCode::Error
+        }
+    }
+}
+
+fn cmd_github(
+    cli: &Cli,
+    paths: &BorealPaths,
+    palette: &Palette,
+    args: &GithubArgs,
+) -> Result<BorealExitCode> {
+    use boreal_core::github_sources::{
+        GitHubRepoError, GitHubRepoSource, GitHubRepoStore, now_unix, parse_github_repo_input,
+    };
+
+    let mut store = GitHubRepoStore::load_for_paths(paths);
+    match &args.action {
+        GithubAction::List => {
+            let repos: Vec<GitHubRepoSource> = store.list().into_iter().cloned().collect();
+            if emit_if_structured(&repos, cli.json, cli.yaml)? {
+                return Ok(BorealExitCode::Success);
+            }
+            println!("{}", palette.bold_cyan("BOREAL GITHUB REPOSITORY SOURCES"));
+            println!(
+                "{} configured · store: {}",
+                repos.len(),
+                GitHubRepoStore::store_path(paths).display()
+            );
+            if repos.is_empty() {
+                println!();
+                println!(
+                    "No GitHub repository sources configured. Add one with `boreal github add owner/repo`."
+                );
+                return Ok(BorealExitCode::Success);
+            }
+            println!();
+            let headers = ["REPOSITORY", "URL", "STATUS", "ID"];
+            let rows: Vec<Vec<String>> = repos
+                .iter()
+                .map(|r| {
+                    vec![
+                        r.full_name.clone(),
+                        r.url.clone(),
+                        if r.enabled {
+                            "enabled".to_string()
+                        } else {
+                            "disabled".to_string()
+                        },
+                        r.id.clone(),
+                    ]
+                })
+                .collect();
+            print!("{}", render_table(&headers, &rows, palette));
+            Ok(BorealExitCode::Success)
+        }
+        GithubAction::Add { repo } => {
+            let result = if cli.dry_run {
+                parse_github_repo_input(repo, true, now_unix()).and_then(|source| {
+                    if store.find(&source.full_name).is_some() {
+                        Err(GitHubRepoError::AlreadyAdded(source.full_name))
+                    } else {
+                        Ok(source)
+                    }
+                })
+            } else {
+                store.add_input(repo, now_unix())
+            };
+            let source = match result {
+                Ok(source) => source,
+                Err(err) => {
+                    eprintln!("error: {err}");
+                    return Ok(github_error_exit(&err));
+                }
+            };
+            if !cli.dry_run
+                && let Err(err) = store.save_for_paths(paths)
+            {
+                eprintln!("error: {err}");
+                return Ok(github_error_exit(&err));
+            }
+            let payload = serde_json::json!({
+                "dry_run": cli.dry_run,
+                "action": "add",
+                "repository": source,
+                "repositories": store.list(),
+            });
+            if emit_if_structured(&payload, cli.json, cli.yaml)? {
+                return Ok(BorealExitCode::Success);
+            }
+            if cli.dry_run {
+                println!(
+                    "Would add GitHub repository source {} ({})",
+                    source.full_name, source.url
+                );
+            } else {
+                println!(
+                    "{} GitHub repository source {} ({})",
+                    palette.bold_green("Added"),
+                    source.full_name,
+                    source.url
+                );
+            }
+            Ok(BorealExitCode::Success)
+        }
+        GithubAction::Remove { repo } => {
+            let removed = if cli.dry_run {
+                match store.find(repo) {
+                    Some(found) => Ok(found.clone()),
+                    None => Err(GitHubRepoError::NotFound(repo.trim().to_string())),
+                }
+            } else {
+                store.remove_input(repo)
+            };
+            let removed = match removed {
+                Ok(source) => source,
+                Err(err) => {
+                    eprintln!("error: {err}");
+                    return Ok(github_error_exit(&err));
+                }
+            };
+            if !cli.dry_run
+                && let Err(err) = store.save_for_paths(paths)
+            {
+                eprintln!("error: {err}");
+                return Ok(github_error_exit(&err));
+            }
+            let payload = serde_json::json!({
+                "dry_run": cli.dry_run,
+                "action": "remove",
+                "repository": removed,
+                "repositories": store.list(),
+            });
+            if emit_if_structured(&payload, cli.json, cli.yaml)? {
+                return Ok(BorealExitCode::Success);
+            }
+            if cli.dry_run {
+                println!(
+                    "Would remove GitHub repository source {}",
+                    removed.full_name
+                );
+            } else {
+                println!(
+                    "{} GitHub repository source {}",
+                    palette.bold_green("Removed"),
+                    removed.full_name
+                );
+            }
+            Ok(BorealExitCode::Success)
+        }
+        GithubAction::Enable { repo } | GithubAction::Disable { repo } => {
+            let enabled = matches!(args.action, GithubAction::Enable { .. });
+            let updated = if cli.dry_run {
+                match store.find(repo) {
+                    Some(found) => Ok(found.clone()),
+                    None => Err(GitHubRepoError::NotFound(repo.trim().to_string())),
+                }
+            } else {
+                store.set_enabled_input(repo, enabled)
+            };
+            let updated = match updated {
+                Ok(source) => source,
+                Err(err) => {
+                    eprintln!("error: {err}");
+                    return Ok(github_error_exit(&err));
+                }
+            };
+            if !cli.dry_run
+                && let Err(err) = store.save_for_paths(paths)
+            {
+                eprintln!("error: {err}");
+                return Ok(github_error_exit(&err));
+            }
+            let payload = serde_json::json!({
+                "dry_run": cli.dry_run,
+                "action": if enabled { "enable" } else { "disable" },
+                "repository": updated,
+                "repositories": store.list(),
+            });
+            if emit_if_structured(&payload, cli.json, cli.yaml)? {
+                return Ok(BorealExitCode::Success);
+            }
+            if cli.dry_run {
+                println!(
+                    "Would {} GitHub repository source {}",
+                    if enabled { "enable" } else { "disable" },
+                    updated.full_name
+                );
+            } else {
+                println!(
+                    "{} GitHub repository source {}",
+                    palette.bold_green(if enabled { "Enabled" } else { "Disabled" }),
+                    updated.full_name
+                );
+            }
             Ok(BorealExitCode::Success)
         }
     }

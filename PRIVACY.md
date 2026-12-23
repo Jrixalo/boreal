@@ -5,7 +5,7 @@
 
 **Document version:** 1.0
 **Last updated:** 2026-12-23
-**Applies to:** Boreal 0.3.6 and later documentation revisions
+**Applies to:** Boreal 0.3.7 and later documentation revisions
 
 ## Summary
 
@@ -218,9 +218,14 @@ call the local `boreal search --json` command or session D-Bus service.
 ## 11. Local configuration
 
 Interface preferences are stored in `~/.config/boreal/ui-settings.json` (or
-the platform XDG configuration path). Boreal also reads system configuration
-for Flatpak remotes, DNF5 repositories and PKI/GPG keyrings. Configuration is
-local; no configuration is uploaded by Boreal.
+the platform XDG configuration path). GitHub repository sources are stored in
+`~/.config/boreal/github-repos.json`: fresh profiles start from a bundled
+curated list (embedded in the application from `data/github-sources.json`) and
+the list is written to the config file once you add, remove or toggle a
+source (including `boreal github add`). Listing, adding, enabling, disabling
+or removing sources is local and makes no network request. Boreal also reads system
+configuration for Flatpak remotes, DNF5 repositories and PKI/GPG keyrings.
+Configuration is local; no configuration is uploaded by Boreal.
 
 ## 12. Diagnostic exports
 

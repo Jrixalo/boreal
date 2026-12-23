@@ -3,6 +3,7 @@
 pub mod blueprint;
 pub mod data_management;
 pub mod db;
+pub mod github_sources;
 pub mod i18n;
 pub mod identity;
 pub mod layout;

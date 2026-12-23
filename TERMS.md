@@ -5,7 +5,7 @@
 
 **Document version:** 1.0
 **Last updated:** 2026-12-23
-**Applies to:** Boreal 0.3.6 and later documentation revisions
+**Applies to:** Boreal 0.3.7 and later documentation revisions
 
 ## Summary
 

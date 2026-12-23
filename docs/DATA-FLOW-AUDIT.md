@@ -6,7 +6,7 @@
 **Audit version:** 1.0
 **Last updated:** 2026-12-23
 **Scope:** workspace crates, executables, helper, daemon, plugin and installation
-scripts at Boreal 0.3.6.
+scripts at Boreal 0.3.7.
 
 This audit records actual data flows found in the source tree. It distinguishes
 Boreal-controlled behaviour from independent third-party services and system
@@ -30,6 +30,15 @@ function names; line numbers may move as code evolves.
   services) when invoked.
 - Diagnostic export (About dialog and Legal & Privacy preview) now uses
   sanitised output by default (`crates/boreal-core/src/privacy.rs`).
+- GitHub repository sources (`crates/boreal-core/src/github_sources.rs`) are
+  parsed, deduplicated and stored locally in `~/.config/boreal/github-repos.json`
+  by the GUI Sources page and `boreal github` commands. Fresh profiles start from
+  the bundled curated list embedded from `data/github-sources.json` (130 active
+  repositories verified at build time); the list is written to the config file
+  on the first add, remove or toggle. Adding, listing, toggling and removing
+  sources makes no network request; the only external action is opening the
+  repository URL in the default browser after the destination-confirmation
+  dialog.
 - The Legal & Privacy centre, first-launch welcome screen, embedded legal
   documents, offline Third-Party Licence Explorer (`data/third-party-licenses.json`,
   `crates/boreal-core/src/third_party.rs`), and CLI commands `boreal legal`,
@@ -63,7 +72,7 @@ function names; line numbers may move as code evolves.
 | 17 | Privileged helper and sudo elevation | `boreal-helper` system D-Bus service; GUI `sudo_askpass` bridge | Perform Polkit-authorized repository/DNF5/bootc/staged-RPM actions; `sudo -A` fallback for system Flatpak/dnf5 commands requiring password | Local system D-Bus/polkit; local subprocesses (`dnf5`, `flatpak`, `bootc`); `sudo` askpass socket under `$XDG_RUNTIME_DIR` (token-protected) | Local privilege boundary; executed tools may contact remote repos | User authorises elevated action | User-initiated | No password persistence; helper state/coordination in `state.db`, staged RPM cache `/var/cache/boreal-helper/rpms` | Staged RPMs short TTL/cleanup; transaction journal local | Cancel/deny auth; Polkit/SELinux policy; sudo prompt explains reason | `crates/boreal-helper/src/{service,polkit,validate}.rs`, `crates/boreal-gui/src/sudo_askpass.rs`, `packaging/polkit`, `packaging/selinux` |
 | 18 | Environment variables and subprocess execution | All crates | Detect paths, desktop, GPU/theme/network; invoke package tools/privileged actions | Local environment and child processes (`flatpak`, `dnf5`, `rpm`, `bootc`, `systemctl`, `gsettings`, `brew`, `distrobox`, `toolbox`, `mise`, `sudo`, `curl` for remote blueprint) | Local; child tools may access network depending on operation | App startup, host probes, package operations | Automatic for probes; user-initiated for operations | Environment values not persisted except sanitised diagnostics; subprocess stdout/stderr used for operation results/console | Transient | Inspect source/config; avoid operations; environment controls; no telemetry | `crates/boreal-backends/src/{flatpak,dnf5,host,devtools,coexistence,appimage}.rs`, `crates/boreal-gui/src/sudo_askpass.rs`, `crates/boreal-gui/src/views/tx_dialog.rs`, `crates/boreal-cli/src/blueprint_apply.rs` |
 | 19 | Diagnostics and troubleshooting text | GUI About dialog / Legal & Privacy Data Management; CLI `doctor`/`status` | Help user debug Boreal; preview/copy/save report | Local display/clipboard/user-selected file; CLI stdout | Local (no upload) | User opens About/Data Management export or runs doctor/status | User-initiated | Clipboard/file chosen by user; `state.db` catalogue/daemon state referenced; no server | User-managed file/clipboard; nothing uploaded automatically | Preview sanitised report; copy/save manually; no upload; redaction removes usernames/hostnames/IP/MAC/serials/tokens/cookies/credentials/sensitive env/query params | `crates/boreal-core/src/privacy.rs` (`sanitize_diagnostics`), `crates/boreal-gui/src/views/dialogs.rs` (`open_about_dialog`), `crates/boreal-gui/src/views/legal.rs`, `crates/boreal-cli/src/commands.rs` (`cmd_doctor`, `cmd_status`) |
-| 20 | Local configuration | GUI preferences, CLI settings/state | Persist UI preferences (theme, mode, status-bar, default tab, auto sync, library search, first-launch acknowledgement) | Local config file | Local | User changes preferences or finishes welcome | User-initiated | `~/.config/boreal/ui-settings.json` | Persists until changed or reset | Reset preferences/restore welcome in Data Management; delete file | `crates/boreal-gui/src/state.rs` (`UiSettings`, `load_for_paths`, `save_for_paths`) |
+| 20 | Local configuration | GUI preferences, CLI settings/state, GitHub source list | Persist UI preferences (theme, mode, status-bar, default tab, auto sync, library search, first-launch acknowledgement) and user-added GitHub repository sources | Local config files | Local | User changes preferences, finishes welcome, or adds/toggles/removes a GitHub repository source | User-initiated | `~/.config/boreal/ui-settings.json`, `~/.config/boreal/github-repos.json` | Persists until changed or reset; GitHub sources until removed | Reset preferences/restore welcome in Data Management; add/remove sources in Preferences → Sources or `boreal github`; delete files | `crates/boreal-gui/src/state.rs` (`UiSettings`, `load_for_paths`, `save_for_paths`), `crates/boreal-core/src/github_sources.rs` (`GitHubRepoStore`), `crates/boreal-gui/src/views/dialogs.rs`, `crates/boreal-cli/src/commands.rs` (`cmd_github`) |
 | 21 | Background services and desktop integrations | `boreald` (D-Bus activation, idle exit), `boreal-sync.timer` if enabled, GNOME Shell search provider, KRunner plugin, pop-launcher plugin | On-demand session service, periodic local sync when user enables timer, local search integration | Local D-Bus / local `boreal search --json`; no external telemetry | Local | D-Bus activation/desktop search/user-enabled timer | User-triggered or explicitly enabled timer; daemon exits after idle timeout | Systemd user units, desktop files, state DB; search-provider config files | Units/files persist until uninstall; timer only if enabled | Disable/remove timer; uninstall; no auto network apart from sync rules | `crates/boreald/src/{service,main,sync_main,search_providers}.rs`, `packaging/systemd/user/*`, `packaging/desktop/*`, `packaging/pop-launcher/*` |
 | 22 | External website links | GUI About, legal centre, vendor dialog, detail/vendor links, blueprint/document links | Open user-selected documentation/vendor pages in default browser | External `http(s)` URLs displayed by Boreal or in catalogue/vendor metadata | External (browser request reveals IP/user agent to site) | User clicks external link/button | User-initiated | Browser history/cookies controlled by browser, not Boreal | Browser-controlled | Do not click; inspect displayed URL/tooltip; Boreal blocks non-HTTP(S) schemes | `crates/boreal-gui/src/views/vendor_apps.rs` (`open_uri`), `crates/boreal-gui/src/views/detail.rs` (`launch_safe_url`), `crates/boreal-gui/src/views/legal.rs` |
 
@@ -80,8 +89,9 @@ function names; line numbers may move as code evolves.
 - `~/.local/share/boreal/`: `snapshots/` (Flatpak app-data snapshots),
   `migrations/` (migration backups/snapshots), `appimages/` (integrated
   AppImages), `vendor.d/`, `curated.d/`, locales and installed desktop assets.
-- `~/.config/boreal/`: `ui-settings.json` preferences (and optional user
-  overrides in `curated.d/`/`vendor.d/` if present).
+- `~/.config/boreal/`: `ui-settings.json` preferences, `github-repos.json`
+  user-added GitHub repository sources, and optional user overrides in
+  `curated.d/`/`vendor.d/` if present.
 - Flatpak/DNF5 system state (`/var/lib/flatpak`, `~/.local/share/flatpak`,
   `/var/lib/dnf`, rpmdb, `/var/cache/libdnf5`) is read and operated on through
   system tools; Boreal does not copy package downloads into its own database

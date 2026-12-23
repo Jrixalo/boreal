@@ -589,6 +589,18 @@ fn parses_all_cli_subcommands_and_global_flags() {
         &["boreal", "privacy"],
         &["boreal", "privacy", "status"],
         &["boreal", "privacy", "status", "--json"],
+        &["boreal", "github", "add", "Jrixalo/boreal"],
+        &[
+            "boreal",
+            "github",
+            "add",
+            "https://github.com/Jrixalo/boreal",
+        ],
+        &["boreal", "github", "list"],
+        &["boreal", "github", "list", "--json"],
+        &["boreal", "github", "remove", "Jrixalo/boreal"],
+        &["boreal", "github", "enable", "Jrixalo/boreal"],
+        &["boreal", "github", "disable", "Jrixalo/boreal"],
         &["boreal", "tui", "--tab", "updates"],
     ];
 
@@ -2658,6 +2670,115 @@ async fn legal_license_and_privacy_commands_run_offline_with_correct_exit_codes(
     let cli = Cli::parse_from(["boreal", "--root", root, "privacy", "status"]);
     assert_eq!(dispatch(&cli).await.unwrap(), BorealExitCode::Success);
     assert!(!tmp.path.join("cache").exists());
+}
+
+#[tokio::test]
+async fn github_source_commands_add_list_toggle_remove_and_validate() {
+    use boreal_core::github_sources::{GitHubRepoStore, curated_github_sources};
+    let curated_len = curated_github_sources().len();
+    let tmp = TestTempDir::new("github-cli");
+    let root = tmp.path.to_str().unwrap();
+    let run = |args: &[&str]| {
+        let mut argv = vec!["boreal", "--root", root, "--no-color"];
+        argv.extend_from_slice(args);
+        Cli::parse_from(argv)
+    };
+    // Empty list succeeds.
+    assert_eq!(
+        dispatch(&run(&["github", "list"])).await.unwrap(),
+        BorealExitCode::Success
+    );
+    // Dry-run previews without creating the config file.
+    assert_eq!(
+        dispatch(&run(&["--dry-run", "github", "add", "Jrixalo/boreal"]))
+            .await
+            .unwrap(),
+        BorealExitCode::Success
+    );
+    assert!(!GitHubRepoStore::store_path(&BorealPaths::from_root(&tmp.path)).exists());
+    // Add by owner/repo, then add by URL dedupes case-insensitively.
+    assert_eq!(
+        dispatch(&run(&["github", "add", "Jrixalo/boreal"]))
+            .await
+            .unwrap(),
+        BorealExitCode::Success
+    );
+    assert_eq!(
+        dispatch(&run(&[
+            "github",
+            "add",
+            "https://github.com/jrixalo/BOREAL"
+        ]))
+        .await
+        .unwrap(),
+        BorealExitCode::Usage
+    );
+    // Add by GitHub URL and verify persistence.
+    assert_eq!(
+        dispatch(&run(&[
+            "github",
+            "add",
+            "https://www.github.com/owner/tool.git"
+        ]))
+        .await
+        .unwrap(),
+        BorealExitCode::Success
+    );
+    let paths = BorealPaths::from_root(&tmp.path);
+    assert!(GitHubRepoStore::store_path(&paths).is_file());
+    let store = GitHubRepoStore::load_for_paths(&paths);
+    assert_eq!(store.len(), curated_len + 2);
+    assert!(store.find("Jrixalo/boreal").is_some());
+    assert!(store.find("https://github.com/owner/tool").is_some());
+    // List / toggle / structured output succeed.
+    for args in [
+        vec!["github", "list", "--json"],
+        vec!["github", "disable", "Jrixalo/boreal"],
+        vec!["github", "list"],
+        vec!["github", "enable", "Jrixalo/boreal"],
+    ] {
+        assert_eq!(
+            dispatch(&run(&args)).await.unwrap(),
+            BorealExitCode::Success,
+            "{args:?}"
+        );
+    }
+    assert!(
+        GitHubRepoStore::load_for_paths(&paths)
+            .find("Jrixalo/boreal")
+            .unwrap()
+            .enabled
+    );
+    // Invalid input is usage error 2; removing unknown repo is runtime error 1.
+    assert_eq!(
+        dispatch(&run(&["github", "add", "not a repo"]))
+            .await
+            .unwrap(),
+        BorealExitCode::Usage
+    );
+    assert_eq!(
+        dispatch(&run(&["github", "add", "https://gitlab.com/a/b"]))
+            .await
+            .unwrap(),
+        BorealExitCode::Usage
+    );
+    assert_eq!(
+        dispatch(&run(&["github", "remove", "owner/missing"]))
+            .await
+            .unwrap(),
+        BorealExitCode::Error
+    );
+    // Remove by URL works and leaves curated defaults plus the other added source.
+    assert_eq!(
+        dispatch(&run(&["github", "remove", "https://github.com/owner/tool"]))
+            .await
+            .unwrap(),
+        BorealExitCode::Success
+    );
+    let store = GitHubRepoStore::load_for_paths(&paths);
+    assert_eq!(store.len(), curated_len + 1);
+    assert!(store.find("owner/tool").is_none());
+    assert!(store.find("Jrixalo/boreal").is_some());
 }
 
 #[test]

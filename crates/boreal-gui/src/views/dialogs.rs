@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Jrixalo
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Standard Desktop Application Dialogs for Boreal (Jrixalo Design System v2.0.1):
-//! - **Preferences & Software Sources (`Ctrl+,`)**: Searchable 3-page `adw::PreferencesDialog`
+//! - **Preferences & Software Sources (`Ctrl+,`)**: Searchable 4-page `adw::PreferencesDialog`
 //!   covering Appearance & Theme (`System` / `Dark` / `Light`), Startup Workspace Mode, Status Bar,
-//!   Catalog & Media Cache management, live Flatpak Remotes, live Fedora/DNF5 Repositories, and
-//!   Two-Lane Update / Workstation Environment diagnostics.
+//!   Catalog & Media Cache management, GitHub repository sources, live Flatpak Remotes, live
+//!   Fedora/DNF5 Repositories, Two-Lane Update / Workstation Environment diagnostics, and
+//!   Legal & Privacy.
 //! - **Keyboard Shortcuts (`Ctrl+?` / `Ctrl+/`)**: Filterable Shortcuts reference dialog rendering
 //!   sculpted `.jx-kbd` keycap badges across Navigation, Search, Packages, and Window controls.
 //! - **About Boreal**: `adw::AboutDialog` with Boreal's custom vector emblem, GPL-3.0-or-later
@@ -17,22 +18,26 @@ use crate::views::legal::{LegalSection, open_legal_centre_dialog};
 use crate::views::power::prompt_sideload_file;
 use crate::views::widgets::{
     build_pill, confirm_open_external_url, jx_section_overline, plain_action_row,
-    plain_expander_row, plain_pref_group, plain_switch_row, present_jx_dialog,
+    plain_alert_dialog, plain_expander_row, plain_pref_group, plain_switch_row, present_jx_dialog,
 };
 use boreal_backends::{Dnf5Backend, FlatpakBackend, HostProbe, RepoDescriptor};
 use boreal_core::InstallScope;
+use boreal_core::github_sources::{
+    GitHubRepoSource, GitHubRepoStore, now_unix, parse_github_repo_input,
+};
 use boreal_core::legal::COPYRIGHT_NOTICE;
 use boreal_core::privacy::sanitize_diagnostics;
 use boreal_media::GpuRenderDecision;
+use gtk4::gio;
 use gtk4::glib;
 use gtk4::prelude::*;
 use libadwaita as adw;
 use libadwaita::prelude::*;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-/// Present the 3-page Preferences & Software Sources dialog (`Ctrl+,`), optionally opening
-/// directly on `"appearance"`, `"sources"`, or `"system"`.
+/// Present the 4-page Preferences & Software Sources dialog (`Ctrl+,`), optionally opening
+/// directly on `"appearance"`, `"sources"`, `"system"` or `"legal"`.
 pub fn open_preferences_dialog(ctx: &Rc<AppContext>, initial_page: Option<&str>) {
     let prefs = adw::PreferencesDialog::builder()
         .title("Preferences & Software Sources")
@@ -374,6 +379,39 @@ pub fn open_preferences_dialog(ctx: &Rc<AppContext>, initial_page: Option<&str>)
         .title("Sources")
         .icon_name("boreal-repo-symbolic")
         .build();
+
+    // GitHub repository sources (owner/repo or GitHub URLs).
+    let grp_github = plain_pref_group(
+        "GitHub Repositories",
+        Some(
+            "Bundled curated GitHub repositories are listed by default; add your own by owner/repo or GitHub URL. Sources are stored locally in ~/.config/boreal/github-repos.json; no network request is made when adding or listing them.",
+        ),
+    );
+    let add_github_btn = gtk4::Button::builder()
+        .valign(gtk4::Align::Center)
+        .tooltip_text("Add a GitHub repository source by owner/repo or GitHub URL")
+        .child(
+            &adw::ButtonContent::builder()
+                .icon_name("boreal-plus-symbolic")
+                .label("Add GitHub Repo…")
+                .build(),
+        )
+        .build();
+    add_github_btn.update_property(&[gtk4::accessible::Property::Label(
+        "Add GitHub repository source",
+    )]);
+    grp_github.set_header_suffix(Some(&add_github_btn));
+    let github_rows: Rc<RefCell<Vec<gtk4::Widget>>> = Rc::new(RefCell::new(Vec::new()));
+    populate_github_repos_group(ctx, &grp_github, &github_rows);
+    page_sources.add(&grp_github);
+    {
+        let ctx_gh = Rc::clone(ctx);
+        let grp_weak = grp_github.downgrade();
+        let rows = Rc::clone(&github_rows);
+        add_github_btn.connect_clicked(move |_| {
+            open_add_github_repo_dialog(&ctx_gh, grp_weak.clone(), Rc::clone(&rows));
+        });
+    }
 
     let grp_flatpak = plain_pref_group(
         "Flatpak Remotes",
@@ -771,6 +809,327 @@ pub fn open_preferences_dialog(ctx: &Rc<AppContext>, initial_page: Option<&str>)
 
     let parent = ctx.window_widget();
     prefs.present(parent.as_ref());
+}
+
+type GitHubRows = Rc<RefCell<Vec<gtk4::Widget>>>;
+
+fn clear_github_rows(grp: &adw::PreferencesGroup, rows: &GitHubRows) {
+    for row in rows.borrow_mut().drain(..) {
+        grp.remove(&row);
+    }
+}
+
+fn populate_github_repos_group(
+    ctx: &Rc<AppContext>,
+    grp: &adw::PreferencesGroup,
+    rows: &GitHubRows,
+) {
+    clear_github_rows(grp, rows);
+    let store = GitHubRepoStore::load_for_paths(&ctx.paths);
+    let repos: Vec<GitHubRepoSource> = store.list().into_iter().cloned().collect();
+    if repos.is_empty() {
+        let empty = plain_action_row(
+            "No GitHub repositories added",
+            Some(
+                "Use 'Add GitHub Repo…' to add a repository by owner/repo or GitHub URL as a source",
+            ),
+        );
+        empty.add_prefix(&gtk4::Image::from_icon_name("boreal-info-symbolic"));
+        grp.add(&empty);
+        rows.borrow_mut()
+            .push(empty.clone().upcast::<gtk4::Widget>());
+        return;
+    }
+
+    for repo in repos {
+        let subtitle = if repo.category.trim().is_empty() {
+            repo.url.clone()
+        } else {
+            format!("{} · {}", repo.url, repo.category)
+        };
+        let row = plain_action_row(&repo.full_name, Some(&subtitle));
+        row.add_prefix(&gtk4::Image::from_icon_name("boreal-repo-symbolic"));
+        row.set_title_lines(1);
+        row.set_subtitle_lines(1);
+
+        let open_btn = gtk4::Button::builder()
+            .icon_name("boreal-external-symbolic")
+            .valign(gtk4::Align::Center)
+            .tooltip_text(format!("Open {} on GitHub", repo.full_name))
+            .css_classes(["flat"])
+            .build();
+        open_btn.update_property(&[gtk4::accessible::Property::Label(&format!(
+            "Open {} on GitHub",
+            repo.full_name
+        ))]);
+        {
+            let ctx_c = Rc::clone(ctx);
+            let url = repo.url.clone();
+            open_btn.connect_clicked(move |_| confirm_open_external_url(&ctx_c, &url));
+        }
+
+        let remove_btn = gtk4::Button::builder()
+            .icon_name("boreal-trash-symbolic")
+            .valign(gtk4::Align::Center)
+            .tooltip_text(format!("Remove GitHub source {}", repo.full_name))
+            .css_classes(["flat"])
+            .build();
+        remove_btn.update_property(&[gtk4::accessible::Property::Label(&format!(
+            "Remove GitHub source {}",
+            repo.full_name
+        ))]);
+        {
+            let ctx_c = Rc::clone(ctx);
+            let grp_w = grp.downgrade();
+            let rows_c = Rc::clone(rows);
+            let repo_c = repo.clone();
+            remove_btn.connect_clicked(move |_| {
+                let body = format!(
+                    "Remove {} from Boreal's configured GitHub sources?\n\nThis only removes the local source entry from ~/.config/boreal/github-repos.json. It does not modify, uninstall or delete anything on GitHub or in any installed application.",
+                    repo_c.full_name
+                );
+                let dlg = plain_alert_dialog("Remove GitHub Repository Source?", &body);
+                dlg.add_response("cancel", "Cancel");
+                dlg.add_response("remove", "Remove Source");
+                dlg.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
+                dlg.set_default_response(Some("cancel"));
+                dlg.set_close_response("cancel");
+                let ctx_d = Rc::clone(&ctx_c);
+                let grp_d = grp_w.clone();
+                let rows_d = Rc::clone(&rows_c);
+                let name = repo_c.full_name.clone();
+                let parent = ctx_d
+                    .window_widget()
+                    .unwrap_or_else(|| ctx_d.nav_view.clone().upcast::<gtk4::Widget>());
+                dlg.choose(&parent, None::<&gio::Cancellable>, move |resp| {
+                    if resp != "remove" {
+                        return;
+                    }
+                    let mut store = GitHubRepoStore::load_for_paths(&ctx_d.paths);
+                    let result = store.remove_input(&name).and_then(|removed| {
+                        store.save_for_paths(&ctx_d.paths).map(|_| removed)
+                    });
+                    match result {
+                        Ok(removed) => {
+                            if let Some(g) = grp_d.upgrade() {
+                                populate_github_repos_group(&ctx_d, &g, &rows_d);
+                            }
+                            ctx_d.toast(&format!(
+                                "Removed GitHub repository source {}",
+                                removed.full_name
+                            ));
+                        }
+                        Err(err) => {
+                            ctx_d.toast(&format!("Could not remove GitHub source: {err}"));
+                        }
+                    }
+                });
+            });
+        }
+
+        let sw = gtk4::Switch::builder()
+            .active(repo.enabled)
+            .valign(gtk4::Align::Center)
+            .tooltip_text(format!(
+                "Enable or disable GitHub source {}",
+                repo.full_name
+            ))
+            .build();
+        sw.update_property(&[gtk4::accessible::Property::Label(&format!(
+            "Toggle GitHub source {}",
+            repo.full_name
+        ))]);
+        {
+            let ctx_c = Rc::clone(ctx);
+            let repo_c = repo.clone();
+            sw.connect_state_set(move |_sw, want_enabled| {
+                let mut store = GitHubRepoStore::load_for_paths(&ctx_c.paths);
+                let result = store
+                    .set_enabled_input(&repo_c.full_name, want_enabled)
+                    .and_then(|_| store.save_for_paths(&ctx_c.paths));
+                match result {
+                    Ok(()) => {
+                        ctx_c.toast(&format!(
+                            "{} GitHub repository source {}",
+                            if want_enabled { "Enabled" } else { "Disabled" },
+                            repo_c.full_name
+                        ));
+                        glib::Propagation::Proceed
+                    }
+                    Err(err) => {
+                        ctx_c.toast(&format!("Could not update GitHub source: {err}"));
+                        glib::Propagation::Stop
+                    }
+                }
+            });
+        }
+
+        row.add_suffix(&open_btn);
+        row.add_suffix(&remove_btn);
+        row.add_suffix(&sw);
+        grp.add(&row);
+        rows.borrow_mut().push(row.clone().upcast::<gtk4::Widget>());
+    }
+}
+
+fn open_add_github_repo_dialog(
+    ctx: &Rc<AppContext>,
+    grp: glib::WeakRef<adw::PreferencesGroup>,
+    rows: GitHubRows,
+) {
+    let body = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(10)
+        .margin_top(18)
+        .margin_bottom(14)
+        .margin_start(20)
+        .margin_end(20)
+        .build();
+    body.append(
+        &gtk4::Label::builder()
+            .label("Enter a GitHub repository as owner/repo or paste its GitHub URL. Examples: Jrixalo/boreal · https://github.com/Jrixalo/boreal")
+            .xalign(0.0)
+            .wrap(true)
+            .wrap_mode(gtk4::pango::WrapMode::WordChar)
+            .max_width_chars(64)
+            .css_classes(["jx-editorial"])
+            .build(),
+    );
+    let entry = gtk4::Entry::builder()
+        .placeholder_text("owner/repo or https://github.com/owner/repo")
+        .hexpand(true)
+        .margin_top(4)
+        .build();
+    entry.update_property(&[gtk4::accessible::Property::Label(
+        "GitHub repository owner/repo or URL",
+    )]);
+    body.append(&entry);
+    let feedback = gtk4::Label::builder()
+        .label("Enter owner/repo or a GitHub repository URL")
+        .xalign(0.0)
+        .wrap(true)
+        .wrap_mode(gtk4::pango::WrapMode::WordChar)
+        .max_width_chars(60)
+        .css_classes(["caption", "dim-label"])
+        .build();
+    body.append(&feedback);
+
+    let footer = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(8)
+        .halign(gtk4::Align::End)
+        .margin_top(8)
+        .margin_bottom(8)
+        .margin_start(16)
+        .margin_end(16)
+        .build();
+    let cancel_btn = gtk4::Button::builder()
+        .label("Cancel")
+        .css_classes(["jx-btn-secondary"])
+        .build();
+    let add_btn = gtk4::Button::builder()
+        .label("Add Source")
+        .css_classes(["suggested-action"])
+        .sensitive(false)
+        .build();
+    add_btn.update_property(&[gtk4::accessible::Property::Label(
+        "Add GitHub repository source",
+    )]);
+    footer.append(&cancel_btn);
+    footer.append(&add_btn);
+
+    let (dialog, _toast_overlay) =
+        present_jx_dialog(ctx, "Add GitHub Repository", 520, 260, &body, Some(&footer));
+    {
+        let dlg_w = dialog.downgrade();
+        cancel_btn.connect_clicked(move |_| {
+            if let Some(d) = dlg_w.upgrade() {
+                d.close();
+            }
+        });
+    }
+    {
+        let ctx_v = Rc::clone(ctx);
+        let add_w = add_btn.downgrade();
+        let feedback_w = feedback.downgrade();
+        entry.connect_changed(move |e| {
+            let text = e.text();
+            let (Some(add_btn), Some(feedback)) = (add_w.upgrade(), feedback_w.upgrade()) else {
+                return;
+            };
+            if text.trim().is_empty() {
+                add_btn.set_sensitive(false);
+                feedback.set_label("Enter owner/repo or a GitHub repository URL");
+                return;
+            }
+            match parse_github_repo_input(&text, true, now_unix()) {
+                Ok(source) => {
+                    let exists = GitHubRepoStore::load_for_paths(&ctx_v.paths)
+                        .find(&source.full_name)
+                        .is_some();
+                    if exists {
+                        add_btn.set_sensitive(false);
+                        feedback.set_label(&format!(
+                            "{} is already added as a GitHub source.",
+                            source.full_name
+                        ));
+                    } else {
+                        add_btn.set_sensitive(true);
+                        feedback.set_label(&format!("Will add: {}", source.url));
+                    }
+                }
+                Err(err) => {
+                    add_btn.set_sensitive(false);
+                    feedback.set_label(&err.to_string());
+                }
+            }
+        });
+    }
+    {
+        let ctx_a = Rc::clone(ctx);
+        let entry_c = entry.clone();
+        let dlg_w = dialog.downgrade();
+        let grp_w = grp.clone();
+        let rows_c = Rc::clone(&rows);
+        let feedback_w = feedback.downgrade();
+        add_btn.connect_clicked(move |_| {
+            let input = entry_c.text().to_string();
+            let mut store = GitHubRepoStore::load_for_paths(&ctx_a.paths);
+            let result = store
+                .add_input(&input, now_unix())
+                .and_then(|source| store.save_for_paths(&ctx_a.paths).map(|_| source));
+            match result {
+                Ok(source) => {
+                    if let Some(g) = grp_w.upgrade() {
+                        populate_github_repos_group(&ctx_a, &g, &rows_c);
+                    }
+                    if let Some(d) = dlg_w.upgrade() {
+                        d.close();
+                    }
+                    ctx_a.toast(&format!(
+                        "Added GitHub repository source {}",
+                        source.full_name
+                    ));
+                }
+                Err(err) => {
+                    if let Some(f) = feedback_w.upgrade() {
+                        f.set_label(&err.to_string());
+                    }
+                }
+            }
+        });
+    }
+    {
+        let add_w = add_btn.downgrade();
+        entry.connect_activate(move |_| {
+            if let Some(btn) = add_w.upgrade()
+                && btn.is_sensitive()
+            {
+                btn.emit_clicked();
+            }
+        });
+    }
+    entry.grab_focus();
 }
 
 fn populate_flatpak_remotes_group(
@@ -1366,14 +1725,12 @@ pub fn open_about_dialog(ctx: &Rc<AppContext>) {
         .debug_info(&debug_info)
         .debug_info_filename("boreal-diagnostics.txt")
         .release_notes(
-            "<p>Boreal 0.3.6:</p>\
+            "<p>Boreal 0.3.7:</p>\
              <ul>\
-               <li>New native Legal &amp; Privacy centre with Privacy Policy, Terms, GPL licence, third-party licence explorer, disclaimers, trademarks, security reporting, data management and sanitised diagnostics</li>\
-               <li>First-launch welcome screen shown once per profile; existing profiles are not interrupted repeatedly</li>\
-               <li>Diagnostic reports are sanitised by default (paths, hostnames, IP/MAC addresses, IDs, tokens, cookies and sensitive query parameters redacted)</li>\
-               <li>Contextual safety notices for unverified apps, sideloaded packages, third-party repositories, privileged operations, firmware updates, migrations, removal and external websites</li>\
-               <li>New offline CLI commands: boreal legal, boreal license, boreal licenses (--search/--json) and boreal privacy status</li>\
-               <li>Source-level data-flow audit (docs/DATA-FLOW-AUDIT.md) and complete legal documentation</li>\
+               <li>GitHub repository sources: add repositories by owner/repo or GitHub URL in Preferences → Sources or with boreal github add/list/remove/enable/disable</li>\
+               <li>Fresh profiles include 130 bundled curated GitHub repositories across developer tools, media, AI, security, backup, system and productivity categories</li>\
+               <li>GitHub source rows support category labels, enable/disable, open on GitHub with destination confirmation, and removal; changes persist in ~/.config/boreal/github-repos.json</li>\
+               <li>No network request is made when adding, listing, toggling or removing GitHub sources</li>\
              </ul>",
         )
         .build();

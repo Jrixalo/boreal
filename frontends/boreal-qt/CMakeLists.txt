@@ -3,7 +3,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 project(boreal-qt
-    VERSION 0.3.6
+    VERSION 0.3.7
     DESCRIPTION "Thin Qt6/QML KDE Plasma Wayland frontend for Boreal (dev.boreal.Store1)"
     LANGUAGES CXX
 )

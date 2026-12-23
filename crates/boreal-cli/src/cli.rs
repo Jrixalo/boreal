@@ -139,8 +139,42 @@ pub enum Command {
     Licenses(LicensesArgs),
     /// Show the Privacy Policy or live local privacy status (`boreal privacy status`).
     Privacy(PrivacyArgs),
+    /// Manage GitHub repository sources configured for Boreal's store.
+    Github(GithubArgs),
     /// Launch the interactive Ratatui terminal UI.
     Tui(TuiArgs),
+}
+
+#[derive(Debug, Clone, Args)]
+pub struct GithubArgs {
+    #[command(subcommand)]
+    pub action: GithubAction,
+}
+
+#[derive(Debug, Clone, Subcommand)]
+pub enum GithubAction {
+    /// Add a GitHub repository source by `owner/repo`, `github.com/owner/repo`, or GitHub URL.
+    Add {
+        /// GitHub repository (`owner/repo` or `https://github.com/owner/repo`).
+        repo: String,
+    },
+    /// List configured GitHub repository sources.
+    List,
+    /// Remove a configured GitHub repository source.
+    Remove {
+        /// GitHub repository (`owner/repo` or GitHub URL).
+        repo: String,
+    },
+    /// Enable a configured GitHub repository source.
+    Enable {
+        /// GitHub repository (`owner/repo` or GitHub URL).
+        repo: String,
+    },
+    /// Disable a configured GitHub repository source.
+    Disable {
+        /// GitHub repository (`owner/repo` or GitHub URL).
+        repo: String,
+    },
 }
 
 #[derive(Debug, Clone, Args)]

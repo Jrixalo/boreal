@@ -206,7 +206,7 @@ dependencies = [
 
 [[package]]
 name = "boreal-appstream"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "blake3",
  "boreal-core",
@@ -222,7 +222,7 @@ dependencies = [
 
 [[package]]
 name = "boreal-backends"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -252,7 +252,7 @@ dependencies = [
 
 [[package]]
 name = "boreal-cli"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "anyhow",
  "boreal-appstream",
@@ -275,7 +275,7 @@ dependencies = [
 
 [[package]]
 name = "boreal-core"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "bitflags",
  "blake3",
@@ -296,7 +296,7 @@ dependencies = [
 
 [[package]]
 name = "boreal-gui"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "anyhow",
  "boreal-backends",
@@ -319,7 +319,7 @@ dependencies = [
 
 [[package]]
 name = "boreal-helper"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "anyhow",
  "boreal-core",
@@ -340,7 +340,7 @@ dependencies = [
 
 [[package]]
 name = "boreal-media"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "blake3",
  "boreal-core",
@@ -361,7 +361,7 @@ dependencies = [
 
 [[package]]
 name = "boreald"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "anyhow",
  "blake3",

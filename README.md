@@ -10,13 +10,13 @@
 
 Browse Flatpaks, native Fedora apps, fonts, add-ons, and terminal tools in one calm interface — with instant search, built-in sandbox permissions, safe updates, and zero background bloat when closed.
 
-[![Release](https://img.shields.io/badge/release-v0.3.6-FF7055?style=flat-square)](https://github.com/Jrixalo/boreal/releases/tag/v0.3.6)
+[![Release](https://img.shields.io/badge/release-v0.3.7-FF7055?style=flat-square)](https://github.com/Jrixalo/boreal/releases/tag/v0.3.7)
 [![Fedora 45+](https://img.shields.io/badge/Fedora-45%2B-51A2DA?style=flat-square&logo=fedora&logoColor=white)](https://fedoraproject.org/)
 [![GTK4 & Libadwaita](https://img.shields.io/badge/UI-GTK4%20%C2%B7%20Libadwaita-4A86CF?style=flat-square)](https://gtk.org/)
 [![Built in Rust](https://img.shields.io/badge/Rust-2024%20Edition-B7410E?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-3FB950?style=flat-square)](LICENSE)
 
-[Why Boreal](#-why-boreal) · [Screenshots](#-screenshots) · [Features](#-everything-in-one-place) · [Quick Install](#-install-on-fedora) · [What's New](#-whats-new-in-v036) · [Documentation](#-documentation)
+[Why Boreal](#-why-boreal) · [Screenshots](#-screenshots) · [Features](#-everything-in-one-place) · [Quick Install](#-install-on-fedora) · [What's New](#-whats-new-in-v037) · [Documentation](#-documentation)
 
 <br />
 
@@ -139,6 +139,7 @@ Most Linux app stores either feel sluggish, keep heavy processes running in the 
 | **Optional Power Mode (`Ctrl+Shift+D`)** | Keeps everyday browsing calm by default, and unfolds **CLI & Dev Tools** (`dnf5`, Homebrew, Distrobox, `mise`), **History & Recovery**, and **Workstation Blueprints** (`YAML` export/apply) whenever you want them. |
 | **AI Tools Hub** | Discover and install local AI chat assistants and coding agents, grab the official ChatGPT RPM through Boreal's verified installer, or open Google Antigravity's official downloads. |
 | **Legal & Privacy Centre** | Offline native centre with Privacy Policy, Terms, GPL licence, Third-Party Licence Explorer, warranty disclaimers, trademarks, security reporting, data management and sanitised diagnostics. No telemetry, analytics, advertising or accounts. |
+| **GitHub Repository Sources** | Fresh profiles include 130 bundled curated GitHub repositories (developer tools, media, AI, security, backup, system and productivity), and you can add any repository by `owner/repo` or GitHub URL under **Preferences → Sources** (or `boreal github add owner/repo`). Enable/disable, open on GitHub, or remove sources; changes are stored locally in `~/.config/boreal/github-repos.json`. |
 
 ---
 
@@ -166,8 +167,8 @@ Non-interactive options are also supported:
 
 ```bash
 ./install.sh --prefix /custom/prefix
-./install.sh --version v0.3.6
-./install.sh --bundle ./boreal-0.3.6-linux-x86_64.tar.gz
+./install.sh --version v0.3.7
+./install.sh --bundle ./boreal-0.3.7-linux-x86_64.tar.gz
 ```
 
 To keep your catalog refreshed automatically in the background (lightweight and battery-aware):
@@ -230,17 +231,15 @@ boreal tui                       # Full interactive terminal storefront
 
 ---
 
-## 🎉 What's New in v0.3.6
+## 🎉 What's New in v0.3.7
 
-See the full release notes in [CHANGELOG.md](CHANGELOG.md). Highlights of **v0.3.6**:
+See the full release notes in [CHANGELOG.md](CHANGELOG.md). Highlights of **v0.3.7**:
 
-- **Legal & Privacy Centre:** Settings → Legal & Privacy, the application menu, About Boreal and the first-launch welcome all open a native centre with Overview, Privacy Policy, Terms of Use, the GPL licence, an offline Third-Party Licence Explorer, Warranty & Disclaimers, Copyright & Trademarks, Security & Reporting, Data Management and Diagnostics & Export.
-- **Privacy by Default:** No telemetry, analytics, advertising or accounts; diagnostics are sanitised before preview, copy or save (usernames, home paths, hostnames, IP/MAC addresses, serials, IDs, tokens, cookies, credentials and sensitive query parameters are redacted) and never uploaded. See [PRIVACY.md](PRIVACY.md), [TERMS.md](TERMS.md), [DISCLAIMER.md](DISCLAIMER.md) and the source-level [data-flow audit](docs/DATA-FLOW-AUDIT.md).
-- **Transparency & Safety:** First-launch welcome shown once per profile (existing profiles are not interrupted), contextual notices for unverified apps, sideloaded packages, third-party repositories, privileged operations, firmware updates, migrations, removal and external websites.
-- **Data Management:** Live local storage usage (catalogue, icon/screenshot caches, downloads, transaction history, snapshots, config), open-folder actions, confirmed safe cache/history cleanup, preference reset and welcome replay.
-- **Offline CLI:** `boreal legal [privacy|terms|disclaimer|trademarks|license|security]`, `boreal license`, `boreal licenses [--search] [--license] [--kind] [--show] [--json]` and `boreal privacy status` work with zero GTK and no daemon.
-- **Licence Explorer:** Searchable, filterable, keyboard-navigable offline explorer of 383 bundled dependency and 7 system-library licences with deduplicated licence texts, attribution, SPDX expressions and verified upstream links.
-- **Includes v0.3.5:** migrate validation, history/undo IDs, honest storage accounting, clean pipes, install validation and host-aware GUI chrome.
+- **GitHub Repository Sources:** Add GitHub repositories by `owner/repo`, `github.com/owner/repo`, or GitHub URL under **Preferences → Sources → GitHub Repositories** or with `boreal github add|list|remove|enable|disable`.
+- **130 Curated GitHub Sources Included:** Fresh profiles start with a bundled curated list of 130 verified, active GitHub repositories across Developer Tools, Media & Graphics, AI & Local Models, Security & Privacy, Backup & Sync, System & Networking, and Productivity & Office. Each row shows its category, supports enable/disable, open-on-GitHub (with destination confirmation), and removal; custom additions and changes persist in `~/.config/boreal/github-repos.json`.
+- **Offline by Default:** Adding, listing, toggling and removing GitHub sources makes no network request; validation rejects non-GitHub hosts, malformed `owner/repo` values, and case-insensitive duplicates.
+- **Docs & Guards:** `boreal github` CLI coverage, JSON/YAML output, dry-run previews, input validation tests, curated-source integrity tests, and updated README/User Guide/Architecture/Privacy/Data-Flow Audit documentation.
+- **Includes v0.3.6:** Legal & Privacy centre, offline Third-Party Licence Explorer, first-launch welcome, data management, sanitised diagnostics, contextual safety notices, legal documentation and offline CLI legal commands.
 
 ---
 
